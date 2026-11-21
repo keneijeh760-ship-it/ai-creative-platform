@@ -1,0 +1,38 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: creative-postgres
+    environment:
+      POSTGRES_USER: creative
+      POSTGRES_PASSWORD: creative_local_only
+      POSTGRES_DB: creative_platform
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U creative -d creative_platform"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7
+    container_name: creative-redis
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+
+  temporal:
+    image: temporalio/temporal:latest
+    container_name: creative-temporal
+    command: ["server", "start-dev", "--ip", "0.0.0.0"]
+    ports:
+      - "7233:7233"
+      - "8233:8233"
+
+volumes:
+  postgres_data:
+  redis_data:
