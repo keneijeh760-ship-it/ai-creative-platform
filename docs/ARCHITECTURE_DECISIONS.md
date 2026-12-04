@@ -68,7 +68,12 @@ One editing session per project (`project_edit_leases`), 30 s heartbeat, 90 s ex
 `ai_models` rows describe provider, modality, operations, supported aspect ratios, max variations, credit weight, `is_mock`, `verified` and `enabled`. Routing: hard capability filter → rank by quality score, reliability, cost, latency → candidate list stored on the generation. Modes: `AUTO`, `RECOMMENDED` (UI shows the recommendation, user accepts), `MANUAL` (user picks). `locked: true` means **no fallback**. Fallback to the next compatible candidate happens only for technical failures and only if it fits within the reserved credits. The actual provider/model is recorded and shown.
 
 ## ADR-018: Mock providers are first-class but always labelled — Accepted
-`mock-image-v1` and `mock-creative-director-v1` let the full architecture run without provider costs. They are flagged `is_mock` in the registry, stamped on every agent run, generation and asset, watermarked "MOCK" in generated images and labelled "Mock" in the UI. A real OpenAI adapter exists but is `verified: false` and only enabled when `OPENAI_API_KEY` is set; it has not been tested against the live API. The choice of real providers remains an open product decision.
+`mock-image-v1` and `mock-creative-director-v1` let the full architecture run without provider costs. They are flagged `is_mock` in the registry, stamped on every agent run, generation and asset, watermarked "MOCK" in generated images and labelled "Mock" in the UI. A real OpenAI adapter exists but is `verified: false` and only enabled when `OPENAI_API_KEY` is set; it has not been tested against the live API.
+
+## ADR-024: Real provider selection — Accepted (4 Dec 2026, product owner), implementation deferred until API keys are available
+- Images: through aggregators, both **fal.ai** and **Replicate**, registered as separate models behind the existing router (fallback stays within the authorised candidate list).
+- Creative Director LLM: **Anthropic Claude** by default, **OpenAI** as fallback; both selectable in Advanced mode.
+- Each adapter ships `verified: false` and is only routable once its key is configured and it has been run against the live API. Credit weights for real models need product sign-off (no prices are invented).
 
 ## ADR-019: Transactional outbox for workflow dispatch — Accepted
 Commands that start durable work write an `outbox_events` row in the same transaction. The outbox dispatcher (hosted in the control-plane worker process) claims rows with `FOR UPDATE SKIP LOCKED`, starts Temporal workflows with deterministic IDs and marks rows processed; "already started" is treated as success. Availability times are set and compared using the database clock only (`available_at` is database-generated), because API hosts' clocks drift relative to the database. Failed deliveries back off exponentially; after 8 attempts the row is marked `FAILED` and the job is compensated (agent run failed, generation failed with its reservation released). The API process does not talk to Temporal directly.
@@ -88,7 +93,7 @@ The worker targets Python 3.12 managed by `uv` (the machine's system Python 3.10
 ---
 
 ## Open decisions (require product owner)
-- Real image/LLM providers, commercial terms and rights (ADR-018).
+- Commercial terms, rights and per-model credit weights for the chosen providers (ADR-024).
 - Plan prices, allowances, storage quotas, credit weights (ADR-016).
 - Whether brief interpretation should consume credits.
 - Production hosting/cloud provider, region and backup design.
