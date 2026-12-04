@@ -95,35 +95,42 @@ async function waitFor<T>(what: string, fn: () => Promise<T | null | undefined |
 describe('Temporal workflows: interpretation and generation', () => {
   let h: Harness;
   let connection: NativeConnection;
-  let controlWorker: Worker;
-  let aiWorker: Worker;
-  let running: Promise<unknown>;
+  let workers: { stop: () => Promise<void> } | null = null;
   let dispatcher: OutboxDispatcher;
 
-  beforeAll(async () => {
-    Runtime.install({ logger: new DefaultLogger(process.env.TEST_LOG_LEVEL ? 'WARN' : 'ERROR') });
-    h = await createHarness({ imports: [TemporalModule] });
-    // Events left by other suites belong to no worker in this run; keep them out of this suite's dispatcher.
-    await h.prisma.outboxEvent.updateMany({ where: { status: 'PENDING' }, data: { status: 'FAILED', lastError: 'Skipped by integration test setup' } });
-
+  /** Starts fresh control-plane and AI workers, as a process restart would. */
+  async function startWorkers(): Promise<{ stop: () => Promise<void> }> {
     const env = loadEnv();
-    connection = await NativeConnection.connect({ address: env.TEMPORAL_ADDRESS });
-    controlWorker = await Worker.create({
+    const control = await Worker.create({
       connection,
       namespace: env.TEMPORAL_NAMESPACE,
       taskQueue: env.TEMPORAL_CONTROL_TASK_QUEUE,
       workflowBundle: { codePath: join(__dirname, '..', '..', '.test-cache', 'workflow-bundle.js') },
       activities: h.app.get(ControlPlaneActivitiesService).activities(),
     });
-    aiWorker = await Worker.create({ connection, namespace: env.TEMPORAL_NAMESPACE, taskQueue: env.TEMPORAL_AI_TASK_QUEUE, activities });
-    running = Promise.all([controlWorker.run(), aiWorker.run()]);
+    const ai = await Worker.create({ connection, namespace: env.TEMPORAL_NAMESPACE, taskQueue: env.TEMPORAL_AI_TASK_QUEUE, activities });
+    const running = Promise.all([control.run(), ai.run()]);
+    return {
+      stop: async () => {
+        control.shutdown();
+        ai.shutdown();
+        await running;
+      },
+    };
+  }
+
+  beforeAll(async () => {
+    Runtime.install({ logger: new DefaultLogger(process.env.TEST_LOG_LEVEL ? 'WARN' : 'ERROR') });
+    h = await createHarness({ imports: [TemporalModule] });
+    // Events left by other suites belong to no worker in this run; keep them out of this suite's dispatcher.
+    await h.prisma.outboxEvent.updateMany({ where: { status: 'PENDING' }, data: { status: 'FAILED', lastError: 'Skipped by integration test setup' } });
+    connection = await NativeConnection.connect({ address: loadEnv().TEMPORAL_ADDRESS });
+    workers = await startWorkers();
     dispatcher = h.app.get(OutboxDispatcher);
   }, 120_000);
 
   afterAll(async () => {
-    controlWorker?.shutdown();
-    aiWorker?.shutdown();
-    await running;
+    await workers?.stop();
     await connection?.close();
     await h?.close();
   });
@@ -341,6 +348,94 @@ describe('Temporal workflows: interpretation and generation', () => {
     await h.http().get(`/v1/projects/${s.projectId}/assets/${asset.id}/download-url`).set(auth(s.u)).expect(404);
     const detail = await h.http().get(`/v1/projects/${s.projectId}`).set(auth(s.u)).expect(200);
     expect(detail.body.assets.map((a: { id: string }) => a.id)).not.toContain(asset.id);
+  });
+
+  it('treats duplicate generation requests, including concurrent ones, as one job with one reservation', async () => {
+    const s = await setup();
+    const before = await account(s.u.id);
+    const payload = { prompt: 'Only once', aspectRatio: '1:1', variations: 2, model: { mode: 'AUTO' } };
+    const idempotencyKey = randomUUID();
+    const expectedRevision = await s.revision();
+    const send = () =>
+      h.http().post(`/v1/projects/${s.projectId}/commands`).set(auth(s.u))
+        .send(command('GenerateImage', payload, { expectedRevision, leaseToken: s.lease, confirmed: true, idempotencyKey }));
+    const [a, b] = await Promise.all([send(), send()]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(a.body.result.generationId).toBe(b.body.result.generationId);
+    expect([a.body.replayed, b.body.replayed].sort()).toEqual([false, true]);
+    const retry = await send();
+    expect(retry.body).toMatchObject({ replayed: true, result: { generationId: a.body.result.generationId } });
+
+    expect(await h.prisma.generation.count({ where: { projectId: s.projectId } })).toBe(1);
+    expect(await h.prisma.outboxEvent.count({ where: { payload: { path: ['generationId'], equals: a.body.result.generationId } } })).toBe(1);
+    expect((await account(s.u.id)).reservedCredits - before.reservedCredits).toBe(2);
+    await dispatcher.drain();
+    await waitFor('generation', async () => (await h.prisma.generation.findUniqueOrThrow({ where: { id: a.body.result.generationId } })).completedAt);
+  });
+
+  it('refuses a generation the account cannot fund without changing any balance', async () => {
+    const s = await setup();
+    const before = await account(s.u.id);
+    const affordable = Math.floor(before.availableCredits / 4);
+    const started: string[] = [];
+    for (let i = 0; i < affordable; i++) started.push((await generate(s, { prompt: `Batch ${i}`, variations: 4 })).body.result.generationId);
+    const drained = await account(s.u.id);
+    expect(drained.availableCredits).toBe(before.availableCredits - affordable * 4);
+
+    const refused = await run(s, 'GenerateImage', { prompt: 'One too many', aspectRatio: '1:1', variations: 4, model: { mode: 'AUTO' } }, true);
+    expect(refused.body.error.code).toBe('INSUFFICIENT_CREDITS');
+    expect(await h.prisma.generation.count({ where: { projectId: s.projectId, prompt: 'One too many' } })).toBe(0);
+    expect(await account(s.u.id)).toMatchObject({ availableCredits: drained.availableCredits, reservedCredits: drained.reservedCredits });
+
+    await dispatcher.drain();
+    for (const id of started) await waitFor('batch', async () => (await h.prisma.generation.findUniqueOrThrow({ where: { id } })).completedAt, 60_000);
+    expect(await account(s.u.id)).toMatchObject({ availableCredits: drained.availableCredits, reservedCredits: before.reservedCredits });
+  });
+
+  it('resumes a generation after both workers restart, without duplicating outputs or charges', async () => {
+    fakeAi.image.set('mock-image-v1', 'slow');
+    const s = await setup();
+    const before = await account(s.u.id);
+    const res = await generate(s, { prompt: 'Survives restarts', variations: 3 });
+    const generationId: string = res.body.result.generationId;
+    await dispatcher.drain();
+    await waitFor('first image', async () => (await h.prisma.asset.count({ where: { generationId } })) >= 1);
+
+    await workers!.stop();
+    workers = null;
+    const pausedAt = await h.prisma.asset.count({ where: { generationId } });
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(await h.prisma.asset.count({ where: { generationId } })).toBe(pausedAt);
+    expect((await h.prisma.generation.findUniqueOrThrow({ where: { id: generationId } })).status).toBe('RUNNING');
+
+    workers = await startWorkers();
+    const g = await waitFor('generation to finish after restart', async () => {
+      const row = await h.prisma.generation.findUniqueOrThrow({ where: { id: generationId } });
+      return row.completedAt ? row : null;
+    }, 60_000);
+    expect(g).toMatchObject({ status: 'SUCCEEDED', settledCredits: 3 });
+    const assets = await h.prisma.asset.findMany({ where: { generationId }, orderBy: { variationIndex: 'asc' } });
+    expect(assets.map((a) => a.variationIndex)).toEqual([0, 1, 2]);
+    const entries = await h.prisma.creditLedgerEntry.findMany({ where: { generationId } });
+    expect(entries.map((e) => e.type).sort()).toEqual(['RESERVE', 'SETTLE']);
+    const after = await account(s.u.id);
+    expect(before.availableCredits - after.availableCredits).toBe(3);
+    expect(after.reservedCredits).toBe(before.reservedCredits);
+  });
+
+  it('records each delivered variation once even if the activity is retried', async () => {
+    const s = await setup();
+    const res = await generate(s, { prompt: 'Retried activity', variations: 1 });
+    const generationId: string = res.body.result.generationId;
+    await dispatcher.drain();
+    await waitFor('generation', async () => (await h.prisma.generation.findUniqueOrThrow({ where: { id: generationId } })).completedAt);
+    const svc = h.app.get(ControlPlaneActivitiesService);
+    const plan = fakeAi.imageCalls.find((c) => c.generationId === generationId)!;
+    const output = await activities.generate_image(plan);
+    await svc.recordGeneratedAsset({ generationId, variationIndex: 0, output });
+    await svc.finishGeneration({ generationId, outcome: 'SUCCEEDED' });
+    expect(await h.prisma.asset.count({ where: { generationId } })).toBe(1);
+    expect(await h.prisma.creditLedgerEntry.count({ where: { generationId, type: 'SETTLE' } })).toBe(1);
   });
 
   it('compensates when an outbox event can never be delivered', async () => {

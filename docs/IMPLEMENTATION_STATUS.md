@@ -2,7 +2,13 @@
 
 Legend: **Working** (implemented and verified by tests or a manual journey run) · **Partial** · **Mock** (works end-to-end with a labelled mock provider) · **Missing** · **Deferred** (deliberately later).
 
-Last updated: M4 (Creative Director). Verified by `pnpm --filter @acp/api test` (unit), `pnpm test:integration` (22 integration tests against Postgres and the local Temporal server, including the real workflows), `pnpm test:ai-worker` (22 Python tests) and `pnpm smoke` (the full HTTP journey against the running API, control-plane worker and Python worker with mock providers).
+Last updated: M6 (journey hardening), 4 Dec 2026. Verified on Windows by:
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test` (16 unit tests across API, UI client and contracts).
+- `pnpm test:integration`: 27 tests against Postgres and the local Temporal server, running the real workflows with in-process fake AI activities. Covers duplicate and concurrent requests, provider failure without failover, partial success, cancellation, restart of both workers mid-generation, retried activities, insufficient credits, outbox redelivery and compensation, and asset delete and purge.
+- `pnpm test:ai-worker`: 22 Python tests (contracts against the generated JSON Schemas, activities, OpenAI adapter error mapping), plus `ruff`.
+- `pnpm smoke`: the full HTTP journey against the running API, control-plane worker and Python worker.
+- `pnpm test:e2e`: 3 Playwright Electron tests, including the full journey through the desktop UI.
 
 Known limitations:
 

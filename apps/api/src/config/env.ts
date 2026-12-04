@@ -53,6 +53,9 @@ const EnvSchema = z
     if (env.NODE_ENV === 'production' && env.DEV_CREDIT_GRANT > 0) {
       ctx.addIssue({ code: 'custom', path: ['DEV_CREDIT_GRANT'], message: 'DEV_CREDIT_GRANT must be 0 in production' });
     }
+    if (env.NODE_ENV === 'production' && env.ALLOW_UNVERIFIED_MODELS) {
+      ctx.addIssue({ code: 'custom', path: ['ALLOW_UNVERIFIED_MODELS'], message: 'Unverified models cannot be enabled in production' });
+    }
     if (env.NODE_ENV === 'production' && env.JWT_ACCESS_SECRET.startsWith('local-dev-only')) {
       ctx.addIssue({ code: 'custom', path: ['JWT_ACCESS_SECRET'], message: 'Use a real secret in production' });
     }

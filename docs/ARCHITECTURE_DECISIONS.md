@@ -18,14 +18,14 @@ Workflows are written in TypeScript and hosted by a second entry point of the AP
 ## ADR-004: PostgreSQL + Prisma as system of record — Accepted
 All authoritative state lives in PostgreSQL, managed by Prisma migrations (`apps/api/prisma/migrations`). `infra/local/schema.sql` is **Superseded** and kept only as historical reference. Integrity rules Prisma cannot express (exactly-one-owner checks, append-only ledger) are added as raw SQL inside migrations.
 
-## ADR-005: S3-compatible object storage, MinIO locally — Accepted
-Media bytes live in S3-compatible storage; PostgreSQL stores keys and metadata. Local development uses MinIO via Docker Compose. Downloads use short-lived presigned GET URLs. Object keys are tenant-scoped: `tenants/<billingAccountId>/projects/<projectId>/...`. Uploads (later) use presigned PUT behind an upload-intent abstraction that can grow into resumable multipart.
+## ADR-005: S3-compatible object storage, RustFS locally — Accepted
+Media bytes live in S3-compatible storage; PostgreSQL stores keys and metadata. Local development uses RustFS (S3-compatible) via Docker Compose; MinIO was the original choice, but MinIO community images are no longer published, so it was replaced before any data existed. Application code only uses the S3 API, so the store is swappable. Downloads use short-lived presigned GET URLs. Object keys are tenant-scoped: `tenants/<billingAccountId>/projects/<projectId>/...`. Uploads (later) use presigned PUT behind an upload-intent abstraction that can grow into resumable multipart.
 
 ## ADR-006: No Kubernetes, Kafka or microservices at this stage — Accepted
 Docker Compose locally; deployment target to be decided (see open questions). Redis is provisioned but not yet required by any feature; it is non-authoritative when used.
 
 ## ADR-007: Desktop-first Electron client with a shared React UI package — Accepted
-- `apps/desktop`: Electron (built with electron-vite). `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, strict CSP, navigation and window-open blocked, a minimal typed preload bridge (`window.acp`).
+- `apps/desktop`: Electron; renderer built with Vite, main and preload bundled with esbuild, renderer served from a privileged `app://acp` protocol in production. `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, strict CSP, navigation and window-open blocked, a minimal typed preload bridge (`window.acp`).
 - `packages/ui`: all product screens and the API client, platform-agnostic. A future Next.js client consumes the same package; platform specifics (secure token storage, file saving) are injected through a `PlatformAdapter` interface.
 - Refresh tokens are stored in the main process encrypted with Electron `safeStorage`; the renderer only holds the short-lived access token in memory.
 - The client is untrusted: every permission, cost and lock decision is re-validated server-side.
@@ -71,10 +71,10 @@ One editing session per project (`project_edit_leases`), 30 s heartbeat, 90 s ex
 `mock-image-v1` and `mock-creative-director-v1` let the full architecture run without provider costs. They are flagged `is_mock` in the registry, stamped on every agent run, generation and asset, watermarked "MOCK" in generated images and labelled "Mock" in the UI. A real OpenAI adapter exists but is `verified: false` and only enabled when `OPENAI_API_KEY` is set; it has not been tested against the live API. The choice of real providers remains an open product decision.
 
 ## ADR-019: Transactional outbox for workflow dispatch — Accepted
-Commands that start or signal durable work write an `outbox_events` row in the same transaction. The outbox dispatcher (hosted in the worker process) claims rows with `FOR UPDATE SKIP LOCKED`, starts/signals Temporal workflows with deterministic IDs and marks rows processed; "already started" is treated as success. The API process does not talk to Temporal directly.
+Commands that start durable work write an `outbox_events` row in the same transaction. The outbox dispatcher (hosted in the control-plane worker process) claims rows with `FOR UPDATE SKIP LOCKED`, starts Temporal workflows with deterministic IDs and marks rows processed; "already started" is treated as success. Availability times are set and compared using the database clock only (`available_at` is database-generated), because API hosts' clocks drift relative to the database. Failed deliveries back off exponentially; after 8 attempts the row is marked `FAILED` and the job is compensated (agent run failed, generation failed with its reservation released). The API process does not talk to Temporal directly.
 
 ## ADR-020: Cancellation semantics — Accepted
-`CancelGeneration` records the request and signals the workflow. Variations not yet started are skipped and their credits released; a variation already executing at a provider is allowed to finish and is charged if delivered (resources consumed). Final status: `CANCELED` (or `PARTIALLY_SUCCEEDED` if some outputs were delivered before cancellation).
+`CancelGeneration` records the request as a database flag (`cancel_requested_at`) through the command bus; the workflow checks it before each variation, so no Temporal signal (and no API-to-Temporal connection) is needed. Variations not yet started are skipped and their credits released; a variation already executing at a provider is allowed to finish and is charged if delivered (resources consumed). Final status is `CANCELED`; images delivered before cancellation are kept and the progress message states how many.
 
 ## ADR-021: Inspectability without chain-of-thought — Accepted
 Agent runs store structured inputs (summarised), structured outputs, a concise rationale summary, provider/model, mock flag, timings and errors. Hidden reasoning is never requested or stored.
