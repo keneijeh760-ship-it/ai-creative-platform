@@ -2,12 +2,14 @@
 
 Legend: **Working** (implemented and verified by tests or a manual journey run) · **Partial** · **Mock** (works end-to-end with a labelled mock provider) · **Missing** · **Deferred** (deliberately later).
 
-Last updated: M3 (desktop shell). M2 (API core) was Verified by `pnpm --filter @acp/api test` (unit) and `pnpm test:integration` (15 integration tests against Postgres).
+Last updated: M4 (Creative Director). Verified by `pnpm --filter @acp/api test` (unit), `pnpm test:integration` (22 integration tests against Postgres and the local Temporal server, including the real workflows), `pnpm test:ai-worker` (22 Python tests) and `pnpm smoke` (the full HTTP journey against the running API, control-plane worker and Python worker with mock providers).
 
-Known limitations recorded at M2:
+Known limitations:
 
 - `POST /v1/projects` idempotency is a lookup-then-insert and can race under truly concurrent duplicate requests; commands inside a project are race-safe (row lock + unique constraint).
 - Credit `ADJUSTMENT` entries are modelled but not exposed.
+- The OpenAI adapter is implemented and unit-tested against recorded response shapes only; it has not been run against the live API (no key supplied). Its models are seeded as unverified and are not routable unless `ALLOW_UNVERIFIED_MODELS=true`.
+- Windows: security software may set `SSLKEYLOGFILE` system-wide; the AI worker ignores it (TLS key logging is never wanted in a process holding provider keys).
 
 ## Audit baseline (4 Dec 2026, before this pass)
 
@@ -35,7 +37,8 @@ The repository contained one commit with documentation, a draft SQL schema (`inf
 | Edit lease | Working | Acquire/heartbeat/release/takeover after expiry, token hashed at rest |
 | Desktop client | Working | Electron (sandbox, context isolation, CSP, `app://acp` protocol, navigation/permission lockdown, sender-checked IPC), refresh token in main via safeStorage, shared `@acp/ui` React screens. Verified by Playwright Electron tests (`pnpm test:e2e`). Not yet packaged/signed |
 | Workspace modes | Working | Simple / Guided / Advanced stored as a user preference; same project data, different depth (Advanced adds history, and in M5 model controls) |
-| Creative Director (brief interpretation) | Missing | M4 |
+| Creative Director (brief interpretation) | Mock | `InterpretBrief` command → outbox → Temporal `interpretBriefWorkflow` → Python `interpret_brief` activity (deterministic mock LLM, clearly labelled) → `RecordBriefInterpretation` through the command bus as an AGENT actor. Directions are proposals until a user approves; edit/approve/reject in the desktop UI. Real LLM adapter (OpenAI) present but unverified |
+| Workflow orchestration and outbox | Working | Transactional outbox claimed with `SKIP LOCKED` on the database clock, idempotent workflow ids, exponential backoff, compensation (fail run / release credits) after repeated dispatch failure. Separate control-plane worker process (`pnpm dev:worker`) |
 | Model registry and routing | Missing | M5 |
 | Credits ledger | Missing | M5 |
 | Image generation | Missing | M5 |

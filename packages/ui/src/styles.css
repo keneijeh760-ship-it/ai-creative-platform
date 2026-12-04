@@ -651,6 +651,26 @@ h3 {
   gap: 4px;
   flex-wrap: wrap;
 }
+.swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-family: var(--font-mono, monospace);
+}
+.swatch-chip {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+}
+.direction-card h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.direction-card p {
+  margin: 0;
+}
 .direction-actions {
   margin-top: auto;
   display: flex;

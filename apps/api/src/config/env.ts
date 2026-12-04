@@ -19,6 +19,9 @@ const EnvSchema = z
     DATABASE_URL: z.string().min(1),
     TEMPORAL_ADDRESS: z.string().min(1).default('localhost:57233'),
     TEMPORAL_NAMESPACE: z.string().min(1).default('default'),
+    /** Task queues are configurable so tests and parallel environments never steal each other's work. */
+    TEMPORAL_CONTROL_TASK_QUEUE: z.string().min(1).default('control-plane'),
+    TEMPORAL_AI_TASK_QUEUE: z.string().min(1).default('ai-python'),
 
     JWT_ACCESS_SECRET: z.string().min(32, 'JWT_ACCESS_SECRET must be at least 32 characters'),
     ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),

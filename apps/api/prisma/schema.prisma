@@ -648,7 +648,8 @@ model OutboxEvent {
   payload     Json
   status      OutboxStatus @default(PENDING)
   attempts    Int          @default(0)
-  availableAt DateTime     @default(now()) @map("available_at") @db.Timestamptz(3)
+  /// Database clock only (dbgenerated, never the API host's clock): the dispatcher compares it with now().
+  availableAt DateTime     @default(dbgenerated("now()")) @map("available_at") @db.Timestamptz(3)
   processedAt DateTime?    @map("processed_at") @db.Timestamptz(3)
   lastError   String?      @map("last_error")
   createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)

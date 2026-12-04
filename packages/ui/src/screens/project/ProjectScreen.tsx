@@ -9,6 +9,7 @@ import { type ProjectCommands, useProjectCommands } from '../../hooks/useProject
 import { queryKeys } from '../../queryKeys';
 import { useApi, useMe } from '../../session';
 import { BriefPanel } from './BriefPanel';
+import { DirectionsPanel } from './DirectionsPanel';
 import { HistoryPanel } from './HistoryPanel';
 
 const ACTIVE_POLL_MS = 1_500;
@@ -67,6 +68,7 @@ export function ProjectScreen({ projectId, onClose }: { projectId: string; onClo
       <div className="project-layout">
         <div className="project-main">
           <BriefPanel brief={p.brief} mode={me.workspaceMode} canEdit={canEdit} commands={commands} />
+          <DirectionsPanel project={p} mode={me.workspaceMode} canEdit={canEdit} commands={commands} />
         </div>
         {me.workspaceMode === 'ADVANCED' ? (
           <aside className="project-side">

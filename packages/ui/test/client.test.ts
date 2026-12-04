@@ -23,7 +23,7 @@ const tokens = (n: number) => ({
   accessTokenExpiresAt: new Date().toISOString(),
   refreshToken: `refresh-token-number-${n}-xxxxxxxx`,
   refreshTokenExpiresAt: new Date().toISOString(),
-  user: { id: 'u', email: 'a@b.test', displayName: 'A', emailVerified: true, workspaceMode: 'SIMPLE', autoApproveCreditLimit: 0, createdAt: '' },
+  user: { id: 'u', email: 'a@b.test', displayName: 'A', emailVerified: true, workspaceMode: 'SIMPLE' as const, autoApproveCreditLimit: 0, createdAt: '' },
 });
 
 afterEach(() => vi.unstubAllGlobals());

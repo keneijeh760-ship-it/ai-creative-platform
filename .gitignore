@@ -3,6 +3,7 @@ dist/
 out/
 coverage/
 .turbo/
+.test-cache/
 *.log
 .env
 .env.*

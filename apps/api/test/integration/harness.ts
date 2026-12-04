@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { INestApplication } from '@nestjs/common';
+import type { INestApplication, Type } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { PrismaClient } from '@prisma/client';
 import type { AuthTokensResponse, CommandEnvelopeInput, CommandType } from '@acp/contracts';
@@ -25,9 +25,9 @@ export interface Harness {
   close: () => Promise<void>;
 }
 
-export async function createHarness(): Promise<Harness> {
+export async function createHarness(opts: { imports?: Type[] } = {}): Promise<Harness> {
   const mail = new CapturingMailService();
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule, ...(opts.imports ?? [])] })
     .overrideProvider(MailService)
     .useValue(mail)
     .compile();

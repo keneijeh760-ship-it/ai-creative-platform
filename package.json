@@ -23,6 +23,7 @@
     "test:integration": "pnpm --filter @acp/api test:integration",
     "test:ai-worker": "cd services/ai-worker && uv run pytest -q",
     "test:e2e": "pnpm --filter @acp/desktop test:e2e",
+    "smoke": "tsx apps/api/scripts/smoke.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
