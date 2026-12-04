@@ -1,0 +1,41 @@
+{
+  "name": "ai-creative-platform",
+  "private": true,
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev --parallel --filter=@acp/api --filter=@acp/desktop",
+    "dev:api": "pnpm --filter @acp/api dev",
+    "dev:worker": "pnpm --filter @acp/api dev:worker",
+    "dev:ai-worker": "cd services/ai-worker && uv run python -m ai_worker.main",
+    "dev:desktop": "pnpm --filter @acp/desktop dev",
+    "services:up": "docker compose -f infra/local/docker-compose.yml up -d --wait",
+    "services:down": "docker compose -f infra/local/docker-compose.yml down",
+    "db:migrate": "pnpm --filter @acp/api db:migrate",
+    "db:deploy": "pnpm --filter @acp/api db:deploy",
+    "db:seed": "pnpm --filter @acp/api db:seed",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "test:integration": "pnpm --filter @acp/api test:integration",
+    "test:ai-worker": "cd services/ai-worker && uv run pytest -q",
+    "test:e2e": "pnpm --filter @acp/desktop test:e2e",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/node": "^22.20.7",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "prettier": "^3.10.2",
+    "tsx": "^4.23.15",
+    "turbo": "^2.11.13",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^3.2.7"
+  }
+}

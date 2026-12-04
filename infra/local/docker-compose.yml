@@ -1,38 +1,67 @@
+# Local development dependencies only. Host ports use the 5xxxx range to avoid clashing with other local projects.
+name: acp
+
 services:
   postgres:
     image: postgres:16
-    container_name: creative-postgres
     environment:
       POSTGRES_USER: creative
       POSTGRES_PASSWORD: creative_local_only
       POSTGRES_DB: creative_platform
     ports:
-      - "5432:5432"
+      - "55432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U creative -d creative_platform"]
       interval: 5s
       timeout: 3s
-      retries: 10
+      retries: 20
 
   redis:
     image: redis:7
-    container_name: creative-redis
-    ports:
-      - "6379:6379"
     command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "56379:6379"
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   temporal:
-    image: temporalio/temporal:latest
-    container_name: creative-temporal
-    command: ["server", "start-dev", "--ip", "0.0.0.0"]
+    image: temporalio/temporal:1.10.1
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/data/temporal.db"]
     ports:
-      - "7233:7233"
-      - "8233:8233"
+      - "57233:7233"
+      - "58233:8233"
+    volumes:
+      - temporal_data:/data
+    user: "0:0"
+
+  # S3-compatible object storage (MinIO-compatible API). MinIO community images are no longer published.
+  object-storage:
+    image: rustfs/rustfs:1.0.7
+    environment:
+      RUSTFS_ACCESS_KEY: acp_local_access
+      RUSTFS_SECRET_KEY: acp_local_secret_only
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports:
+      - "59000:9000"
+      - "59001:9001"
+    volumes:
+      - object_data:/data
+
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    ports:
+      - "51025:1025"
+      - "58025:8025"
 
 volumes:
   postgres_data:
   redis_data:
+  temporal_data:
+  object_data:
