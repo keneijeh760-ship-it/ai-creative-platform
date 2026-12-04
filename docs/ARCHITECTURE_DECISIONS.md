@@ -1,0 +1,95 @@
+# Architecture Decision Records
+
+Status values: **Accepted** (implemented or binding), **Provisional** (implemented but expected to be revisited with evidence), **Deferred** (deliberately not built yet), **Superseded**.
+
+Precedence when sources conflict: (1) the master prompt, (2) later agreed product decisions, (3) `docs/specs/*` (PRD, System Architecture, Roadmap of 4 Dec 2026), (4) engineering judgement. ADR-001..006 were carried over from the initial `docs/DECISIONS.md` (21 Nov 2026), which this file replaces.
+
+---
+
+## ADR-001: Modular monolith for the control plane — Accepted
+NestJS modular monolith (`apps/api`) owns identity, tenancy, projects, Project Graph, commands, approvals, billing, assets metadata and job submission. Modules have explicit boundaries (one Nest module per domain, no cross-module Prisma access except through exported services). Extract services only when scaling, isolation or ownership evidence justifies it.
+
+## ADR-002: Python for AI execution only — Accepted
+`services/ai-worker` (Python) executes provider calls and AI reasoning as Temporal activities. It never decides permissions, billing, ownership or routing authority. It has **no database access**; it receives fully-authorised, explicit inputs and returns structured results. Object-storage writes are limited to keys supplied by the control plane.
+
+## ADR-003: Temporal for durable orchestration — Accepted
+Workflows are written in TypeScript and hosted by a second entry point of the API codebase (`apps/api/src/worker.ts`), so database-touching activities reuse the same domain services and invariants. Python activities run on a separate task queue (`ai-python`). Temporal is never the source of truth for permissions or balances. Workflow IDs are derived from database IDs (`generation-<id>`, `agent-run-<id>`) for idempotent starts.
+
+## ADR-004: PostgreSQL + Prisma as system of record — Accepted
+All authoritative state lives in PostgreSQL, managed by Prisma migrations (`apps/api/prisma/migrations`). `infra/local/schema.sql` is **Superseded** and kept only as historical reference. Integrity rules Prisma cannot express (exactly-one-owner checks, append-only ledger) are added as raw SQL inside migrations.
+
+## ADR-005: S3-compatible object storage, MinIO locally — Accepted
+Media bytes live in S3-compatible storage; PostgreSQL stores keys and metadata. Local development uses MinIO via Docker Compose. Downloads use short-lived presigned GET URLs. Object keys are tenant-scoped: `tenants/<billingAccountId>/projects/<projectId>/...`. Uploads (later) use presigned PUT behind an upload-intent abstraction that can grow into resumable multipart.
+
+## ADR-006: No Kubernetes, Kafka or microservices at this stage — Accepted
+Docker Compose locally; deployment target to be decided (see open questions). Redis is provisioned but not yet required by any feature; it is non-authoritative when used.
+
+## ADR-007: Desktop-first Electron client with a shared React UI package — Accepted
+- `apps/desktop`: Electron (built with electron-vite). `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, strict CSP, navigation and window-open blocked, a minimal typed preload bridge (`window.acp`).
+- `packages/ui`: all product screens and the API client, platform-agnostic. A future Next.js client consumes the same package; platform specifics (secure token storage, file saving) are injected through a `PlatformAdapter` interface.
+- Refresh tokens are stored in the main process encrypted with Electron `safeStorage`; the renderer only holds the short-lived access token in memory.
+- The client is untrusted: every permission, cost and lock decision is re-validated server-side.
+
+## ADR-008: Shared contracts in `packages/contracts` (zod) — Accepted
+zod schemas are the canonical definition of request DTOs, command payloads, enums, error codes and worker activity payloads. The API validates every external input with them; the UI uses the same types. JSON Schemas for Python activity payloads are generated (`pnpm --filter @acp/contracts gen:schemas`) and a Python contract test validates the Pydantic models against them.
+
+## ADR-009: Identity — Accepted
+Email + password, Argon2id hashing, 15-minute JWT access tokens, opaque refresh tokens (SHA-256 hashed at rest) rotated on every use, organised in families with **reuse detection** (reuse of a rotated token revokes the whole family). Email verification by single-use hashed tokens (Mailpit locally). Unverified users may sign in and organise projects but cannot start AI jobs. TOTP is **Deferred** (columns reserved). Auth endpoints are rate limited.
+
+## ADR-010: Explicit project ownership — Accepted (supersedes the org-required draft schema)
+A project is owned by exactly one of: a user (`owner_user_id`) or an organisation (`owner_organization_id`), enforced by a CHECK constraint. Individual ownership is the default. Organisations are optional; users may belong to many.
+
+## ADR-011: Permission catalogue and roles — Accepted (foundation), Provisional (custom-role UI)
+A fixed permission catalogue (`packages/contracts/src/permissions.ts`) defines project- and organisation-level permissions. System organisation roles Owner/Admin/Editor/Viewer are seeded as role definitions; custom roles are rows that reference catalogue entries only. Project share roles (Viewer/Commenter/Editor/Owner) map to catalogue permissions. Effective permissions are resolved server-side per request (`AccessService`). Invitations, sharing UI and comments are **Deferred** to the organisations milestone.
+
+## ADR-012: Creative Project Graph v1 is relational — Accepted
+The graph is a set of typed relational tables (project, brief, brief interpretation, creative directions, generations, generation outputs/assets, generation input assets, agent runs) with stable UUIDs and foreign keys. `projects.revision` increments on every committed operation; `projects.graph_schema_version` records the graph schema version (currently `1`). Views (storyboard, timeline, gallery) are projections. No graph database and no opaque JSON document as the source of truth. Scenes, shots, characters, compositions and tracks are added incrementally in later migrations.
+
+## ADR-013: Command bus is the only mutation path for project state — Accepted
+Every project mutation is a versioned command (`type`, `version`, zod payload) submitted to `POST /v1/projects/:id/commands` with an `idempotencyKey`, `expectedRevision` and (for user sessions) the edit-lease token. Each command definition declares: required permission, server-side risk classifier, preconditions, `apply(tx)`, reversibility/inverse metadata and a cost estimator. The bus, in one transaction: resolves permissions, checks lease, checks revision, classifies risk, enforces confirmation, applies, appends a `project_operations` row and increments the revision. Duplicate idempotency keys return the original result. Agent/system actors use the same bus with actor type `AGENT`/`SYSTEM` and only the commands whitelisted for that actor.
+
+## ADR-014: Risk-based change management — Accepted
+Risk levels: `LOW` (auto-apply), `MEDIUM` (requires the request to be an explicit user approval or preview acknowledgement), `HIGH` (requires `confirmed: true` from a user actor). Risk is computed by the backend from the command, its scope and its cost estimate — never from an AI-supplied label. Agents cannot submit HIGH-risk commands at all.
+
+## ADR-015: Whole-project edit lease — Accepted
+One editing session per project (`project_edit_leases`), 30 s heartbeat, 90 s expiry, opaque token hashed at rest. Other sessions are read-only. Stale/expired tokens are rejected (`LEASE_REQUIRED`). Expired leases may be taken over safely.
+
+## ADR-016: Credits ledger with reservation/settlement — Accepted (foundation), Provisional (weights)
+- One `billing_account` per funding owner (user or organisation). Every billable job names exactly one funding account, validated against the requester's permissions.
+- `credit_ledger_entries` is append-only (UPDATE/DELETE blocked by a trigger). Entry types: `GRANT`, `DEV_GRANT`, `RESERVE`, `SETTLE`, `RELEASE`, `ADJUSTMENT`, `EXPIRE`. Each entry has a unique idempotency key.
+- Cached `available_credits`/`reserved_credits` on the account are updated in the same transaction under a row lock (`SELECT ... FOR UPDATE`), with non-negative CHECK constraints (hard limit, no overage).
+- Reservation is created before dispatch; settlement charges only delivered outputs (actual model weight × delivered count); the remainder is released. Partial completion settles proportionally.
+- Provider cost (`usage_records`, minor currency units) is stored separately from customer credits.
+- Credit weights in the model registry are **provisional engineering placeholders, not prices**. No plan prices or allowances are defined yet (`plans.monthly_allowance_credits` is nullable = undecided).
+- `DEV_GRANT` exists only for local development (`DEV_CREDIT_GRANT` env, refused when `NODE_ENV=production`).
+- Brief interpretation is currently not charged to customers (0 credits); provider cost is still recorded. To revisit when a real LLM is enabled.
+
+## ADR-017: Model capability registry and routing — Accepted
+`ai_models` rows describe provider, modality, operations, supported aspect ratios, max variations, credit weight, `is_mock`, `verified` and `enabled`. Routing: hard capability filter → rank by quality score, reliability, cost, latency → candidate list stored on the generation. Modes: `AUTO`, `RECOMMENDED` (UI shows the recommendation, user accepts), `MANUAL` (user picks). `locked: true` means **no fallback**. Fallback to the next compatible candidate happens only for technical failures and only if it fits within the reserved credits. The actual provider/model is recorded and shown.
+
+## ADR-018: Mock providers are first-class but always labelled — Accepted
+`mock-image-v1` and `mock-creative-director-v1` let the full architecture run without provider costs. They are flagged `is_mock` in the registry, stamped on every agent run, generation and asset, watermarked "MOCK" in generated images and labelled "Mock" in the UI. A real OpenAI adapter exists but is `verified: false` and only enabled when `OPENAI_API_KEY` is set; it has not been tested against the live API. The choice of real providers remains an open product decision.
+
+## ADR-019: Transactional outbox for workflow dispatch — Accepted
+Commands that start or signal durable work write an `outbox_events` row in the same transaction. The outbox dispatcher (hosted in the worker process) claims rows with `FOR UPDATE SKIP LOCKED`, starts/signals Temporal workflows with deterministic IDs and marks rows processed; "already started" is treated as success. The API process does not talk to Temporal directly.
+
+## ADR-020: Cancellation semantics — Accepted
+`CancelGeneration` records the request and signals the workflow. Variations not yet started are skipped and their credits released; a variation already executing at a provider is allowed to finish and is charged if delivered (resources consumed). Final status: `CANCELED` (or `PARTIALLY_SUCCEEDED` if some outputs were delivered before cancellation).
+
+## ADR-021: Inspectability without chain-of-thought — Accepted
+Agent runs store structured inputs (summarised), structured outputs, a concise rationale summary, provider/model, mock flag, timings and errors. Hidden reasoning is never requested or stored.
+
+## ADR-022: Adaptive workspace modes are presentation only — Accepted
+`users.workspace_mode` (`SIMPLE` | `GUIDED` | `ADVANCED`) changes which controls are shown; all modes use the same API, commands and data.
+
+## ADR-023: Python runtime via uv — Accepted
+The worker targets Python 3.12 managed by `uv` (the machine's system Python 3.10 is not used). This replaces the plan's earlier note about targeting 3.10.
+
+---
+
+## Open decisions (require product owner)
+- Real image/LLM providers, commercial terms and rights (ADR-018).
+- Plan prices, allowances, storage quotas, credit weights (ADR-016).
+- Whether brief interpretation should consume credits.
+- Production hosting/cloud provider, region and backup design.
+- Account-deletion recovery window and free-account inactivity policy.

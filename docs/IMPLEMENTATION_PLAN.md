@@ -1,81 +1,49 @@
 # Implementation Plan
 
-## Milestone 0 — Product and provider validation
-- Confirm brand name after domain, trademark and social-handle checks.
-- Interview 15–20 target users; recruit 5–10 design partners.
-- Test at least two image and two video provider options.
-- Record commercial-use terms, data retention, geographic access, pricing, rate limits and webhook support.
-- Define target gross margin and a per-model credit price table.
+This plan supersedes the 21 Nov 2026 plan. It follows the master prompt and `docs/specs/IMPLEMENTATION_ROADMAP.md`, prioritising one working end-to-end journey before breadth. Status of each item is tracked in `docs/IMPLEMENTATION_STATUS.md`; decisions in `docs/ARCHITECTURE_DECISIONS.md`.
 
-**Exit criteria:** approved PRD, chosen initial providers, pricing assumptions and signed-off MVP scope.
+## Critical path: first end-to-end journey
 
-## Milestone 1 — Repository and developer experience
-- Create GitHub repository and protect `main`.
-- Set up pnpm workspace + Turborepo for TypeScript apps/packages.
-- Set up Python worker with `uv`.
-- Add formatting, linting, type checking and CI.
-- Add local PostgreSQL, Redis and Temporal dev server via Docker Compose.
-- Add `.env.example`, secret handling guidance and README.
+1. Register and authenticate (email verification).
+2. Enter the desktop application.
+3. Create and manage a project (rename, archive).
+4. Write a creative brief.
+5. Creative Director interprets the brief into 2–3 distinct directions (mock LLM until a provider is chosen).
+6. Review, edit and approve a direction (approved canon).
+7. Initiate image generation from the approved direction.
+8. Backend validates, authorises, classifies risk, reserves credits and dispatches a durable workflow.
+9. User sees progress and results.
+10. Outputs are stored in object storage and registered as project assets with provenance.
+11. User inspects, downloads and deletes results.
 
-**Exit criteria:** clean clone can start local dependencies and run all checks.
+## Milestones (this pass)
 
-## Milestone 2 — Core SaaS foundation
-- NestJS modules: users, organizations, memberships, projects, assets.
-- Prisma schema and migrations.
-- Authentication integration.
-- Project authorization tests.
-- S3 signed upload/download URL flow.
-- Basic Next.js shell and dashboard.
+| # | Milestone | Exit criteria |
+|---|---|---|
+| M0 | Docs reconciliation | Specs in `docs/specs`, ADRs, status and plan written |
+| M1 | Tooling | `pnpm install`, `pnpm lint`, `pnpm typecheck`, `pnpm test` pass; Compose starts Postgres, Redis, Temporal, MinIO, Mailpit; CI defined |
+| M2 | API core | Migrations apply; auth, projects, permissions, command bus, leases, audit tested against Postgres incl. tenant isolation |
+| M3 | Desktop shell | Electron app signs in, lists/creates/renames projects, edits the brief, switches workspace modes, holds a lease |
+| M4 | Creative Director v1 | Brief interpretation runs through outbox → Temporal → Python; directions reviewed/edited/approved via commands |
+| M5 | Image generation | Routing, reservation/settlement, durable generation with mock provider; gallery, inspector, download, delete |
+| M6 | Hardening | Playwright Electron E2E of the full journey; idempotency, failure, cancellation and restart tests |
 
-**Exit criteria:** authenticated user can create a project and upload/view an asset.
+## Next phases (dependency order, not built in this pass)
 
-## Milestone 3 — First image-generation vertical slice
-- Define provider-neutral generation request/result contracts.
-- Implement one image provider adapter.
-- Create generation record + idempotency handling.
-- Start Temporal workflow through transactional outbox.
-- Worker executes provider request and saves output to S3.
-- Record provider usage and generation status.
-- Display result in web app.
+1. **Real providers** — select providers (product decision), verify terms/costs, verify the OpenAI adapter or add the chosen one, capability data, provider health tracking.
+2. **Uploads and asset management** — upload intents, presigned PUT, metadata extraction, folders/tags, hash de-duplication within tenant, storage quota accounting.
+3. **Storyboard** — scenes and shots in the graph, adaptive storyboard proposals, shot-level generation, references and continuity canon.
+4. **Evaluation** — deterministic technical checks, AI creative assessment, human accept/reject signals feeding model performance data.
+5. **Editing** — non-destructive edit commands, undo/redo via compensating commands, rational time representation, basic timeline, export.
+6. **Memory** — task/project/user memory with Approved/Provisional/Inferred status and user controls.
+7. **Organisations** — invitations (expire/resend/revoke), project sharing, general comments, member departure, custom roles UI, shared pools with attribution.
+8. **Billing** — plans/entitlements once priced, subscription provider, rollover/expiry, webhooks.
+9. **Storage lifecycle** — active/warm/archive tiers, quota enforcement, deletion propagation, portable project export.
+10. **Video and media worker** — video providers, FFmpeg worker, proxies, cloud rendering.
+11. **Web client** — Next.js app consuming `packages/ui`.
+12. **Operations** — deployment automation, observability (OpenTelemetry/Sentry), backups and restore tests, desktop signing and auto-update.
 
-**Exit criteria:** user submits a prompt and receives a generated image in the product, with reliable status and history.
-
-## Milestone 4 — Credits and billing
-- Credit account and immutable ledger.
-- Reserve/capture/release operations.
-- Usage-based cost table.
-- Payment provider integration after eligibility review.
-- Webhook signature verification and idempotent event handling.
-
-**Exit criteria:** no double charge on duplicate requests/webhooks; failed generations release reserved credits.
-
-## Milestone 5 — Video generation
-- Add image-to-video and text-to-video adapters.
-- Add provider callbacks/polling.
-- Add media validation and FFmpeg processing.
-- Add duration/resolution controls and concurrency limits.
-- Add per-model cost and margin reporting.
-
-**Exit criteria:** end-to-end video generation is observable, recoverable and economically priced.
-
-## Milestone 6 — Private beta
-- Admin view for jobs, costs, failures and users.
-- Moderation and abuse prevention.
-- Rate limits and upload limits.
-- Data retention/deletion flow.
-- Load, failure and billing tests.
-- Onboard 30–50 beta users.
-
-**Exit criteria:** acceptable reliability, positive contribution margin on paid workflows, repeat usage and actionable customer feedback.
-
-## Initial solo-founder sequence
-
-Do not parallelize everything. Build one vertical slice at a time:
-1. Repo + local dependencies.
-2. Auth + projects.
-3. Upload to S3.
-4. Image generation through one provider.
-5. Temporal reliability.
-6. Credit ledger.
-7. Video generation.
-8. Billing + beta hardening.
+## Working agreements
+- Every milestone ends with lint, typecheck, tests, build, migration verification, a status update and a commit.
+- Mocks are labelled as mocks everywhere; no real-provider claims without verification.
+- No prices, allowances or provider economics are invented.

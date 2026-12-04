@@ -1,3 +1,5 @@
+-- SUPERSEDED (4 Dec 2026): the authoritative schema is apps/api/prisma/schema.prisma and its migrations.
+-- Kept only as historical reference for the original design review. Do not apply.
 -- Initial PostgreSQL schema for local design review.
 -- Production changes must be managed through Prisma migrations or a reviewed migration process.
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
