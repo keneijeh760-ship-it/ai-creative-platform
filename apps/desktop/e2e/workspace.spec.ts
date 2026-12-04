@@ -26,7 +26,7 @@ test('register, verify, create a project, edit the brief, switch modes and resto
   await page.getByRole('radio', { name: 'Simple' }).click();
   await expect(page.getByLabel('Audience')).toBeHidden();
   await page.getByLabel('What do you want to create?').fill('A bright launch visual for a solar phone charger aimed at students.');
-  await page.getByLabel('Aspect ratio').selectOption('1:1');
+  await page.getByRole('region', { name: 'Brief' }).getByLabel('Aspect ratio').selectOption('1:1');
   await page.getByRole('button', { name: 'Save brief' }).click();
   await expect(page.getByText(/Version 1/)).toBeVisible();
 

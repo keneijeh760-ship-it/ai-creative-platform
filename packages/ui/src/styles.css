@@ -576,6 +576,13 @@ h3 {
   align-items: center;
   gap: 10px;
 }
+.panel-actions .field {
+  flex: 0 0 auto;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
 .unsaved {
   color: var(--warning);
   font-size: 12px;

@@ -10,6 +10,8 @@ import { queryKeys } from '../../queryKeys';
 import { useApi, useMe } from '../../session';
 import { BriefPanel } from './BriefPanel';
 import { DirectionsPanel } from './DirectionsPanel';
+import { GalleryPanel } from './GalleryPanel';
+import { GeneratePanel } from './GeneratePanel';
 import { HistoryPanel } from './HistoryPanel';
 
 const ACTIVE_POLL_MS = 1_500;
@@ -55,6 +57,8 @@ export function ProjectScreen({ projectId, onClose }: { projectId: string; onClo
   const p = project.data;
   const canEdit = mayEdit && !p.archived && lease.status === 'held';
   const canManage = p.permissions.includes('project.manage') && lease.status === 'held';
+  const canGenerate = p.permissions.includes('project.generate') && !p.archived && lease.status === 'held';
+  const canDelete = p.permissions.includes('asset.delete') && !p.archived && lease.status === 'held';
 
   return (
     <main className="page project-page">
@@ -69,6 +73,8 @@ export function ProjectScreen({ projectId, onClose }: { projectId: string; onClo
         <div className="project-main">
           <BriefPanel brief={p.brief} mode={me.workspaceMode} canEdit={canEdit} commands={commands} />
           <DirectionsPanel project={p} mode={me.workspaceMode} canEdit={canEdit} commands={commands} />
+          <GeneratePanel project={p} mode={me.workspaceMode} canGenerate={canGenerate} commands={commands} />
+          <GalleryPanel project={p} mode={me.workspaceMode} canDelete={canDelete} commands={commands} />
         </div>
         {me.workspaceMode === 'ADVANCED' ? (
           <aside className="project-side">

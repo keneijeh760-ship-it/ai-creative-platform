@@ -58,16 +58,21 @@ export function useProjectCommands(projectId: string, revision: number, leaseTok
         return result;
       } catch (err) {
         if (isApiError(err, 'CONFIRMATION_REQUIRED')) {
-          setPending({
-            type,
-            details: err.details as ConfirmationDetails,
-            confirm: async () => {
-              setPending(null);
-              await send<R>(type, payload, idempotencyKey, true);
-            },
-            dismiss: () => setPending(null),
+          // Settles once the user decides, so callers can await the confirmed outcome like any other result.
+          return new Promise<CommandResult<R> | null>((resolve) => {
+            setPending({
+              type,
+              details: err.details as ConfirmationDetails,
+              confirm: async () => {
+                setPending(null);
+                resolve(await send<R>(type, payload, idempotencyKey, true));
+              },
+              dismiss: () => {
+                setPending(null);
+                resolve(null);
+              },
+            });
           });
-          return null;
         }
         if (isApiError(err, 'REVISION_CONFLICT')) {
           await queryClient.invalidateQueries({ queryKey: queryKeys.project(projectId) });

@@ -4,6 +4,7 @@ import type { GenerateImageActivityInput, GenerateImageActivityOutput, Interpret
 import type { Client } from '@temporalio/client';
 import { ApplicationFailure } from '@temporalio/common';
 import { DefaultLogger, NativeConnection, Runtime, Worker } from '@temporalio/worker';
+import { StorageService } from '../../src/assets/storage.service';
 import { loadEnv } from '../../src/config/env';
 import { ControlPlaneActivitiesService } from '../../src/temporal/control-plane.activities';
 import { OutboxDispatcher, TEMPORAL_CLIENT } from '../../src/temporal/outbox-dispatcher.service';
@@ -306,6 +307,40 @@ describe('Temporal workflows: interpretation and generation', () => {
     const after = await account(s.u.id);
     expect(before.availableCredits - after.availableCredits).toBe(delivered);
     expect(after.reservedCredits).toBe(before.reservedCredits);
+  });
+
+  it('issues download URLs only to authorised users and deletes assets with confirmation and storage purge', async () => {
+    const s = await setup();
+    const res = await generate(s, { prompt: 'Delete me', variations: 1 });
+    const generationId: string = res.body.result.generationId;
+    await dispatcher.drain();
+    await waitFor('generation', async () => (await h.prisma.generation.findUniqueOrThrow({ where: { id: generationId } })).completedAt);
+    const asset = await h.prisma.asset.findFirstOrThrow({ where: { generationId } });
+
+    const signed = await h.http().get(`/v1/projects/${s.projectId}/assets/${asset.id}/download-url`).set(auth(s.u)).expect(200);
+    expect(signed.body.url).toContain(asset.objectKey);
+    expect(signed.body.fileName).toMatch(/\.png$/);
+    const stranger = await registerUser(h);
+    await h.http().get(`/v1/projects/${s.projectId}/assets/${asset.id}/download-url`).set(auth(stranger)).expect(404);
+
+    const unconfirmed = await run(s, 'DeleteAsset', { assetId: asset.id });
+    expect(unconfirmed.status).toBe(428);
+    expect(unconfirmed.body.error.details.risk).toBe('HIGH');
+    expect((await h.prisma.asset.findUniqueOrThrow({ where: { id: asset.id } })).status).toBe('READY');
+
+    const storage = h.app.get(StorageService);
+    const purge = jest.spyOn(storage, 'deleteObject').mockResolvedValue();
+    try {
+      await run(s, 'DeleteAsset', { assetId: asset.id }, true).then((r) => expect(r.status).toBe(200));
+      expect((await h.prisma.asset.findUniqueOrThrow({ where: { id: asset.id } })).status).toBe('DELETED');
+      await dispatcher.drain();
+      expect(purge).toHaveBeenCalledWith(asset.objectKey);
+    } finally {
+      purge.mockRestore();
+    }
+    await h.http().get(`/v1/projects/${s.projectId}/assets/${asset.id}/download-url`).set(auth(s.u)).expect(404);
+    const detail = await h.http().get(`/v1/projects/${s.projectId}`).set(auth(s.u)).expect(200);
+    expect(detail.body.assets.map((a: { id: string }) => a.id)).not.toContain(asset.id);
   });
 
   it('compensates when an outbox event can never be delivered', async () => {

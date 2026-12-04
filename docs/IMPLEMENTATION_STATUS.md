@@ -39,9 +39,10 @@ The repository contained one commit with documentation, a draft SQL schema (`inf
 | Workspace modes | Working | Simple / Guided / Advanced stored as a user preference; same project data, different depth (Advanced adds history, and in M5 model controls) |
 | Creative Director (brief interpretation) | Mock | `InterpretBrief` command → outbox → Temporal `interpretBriefWorkflow` → Python `interpret_brief` activity (deterministic mock LLM, clearly labelled) → `RecordBriefInterpretation` through the command bus as an AGENT actor. Directions are proposals until a user approves; edit/approve/reject in the desktop UI. Real LLM adapter (OpenAI) present but unverified |
 | Workflow orchestration and outbox | Working | Transactional outbox claimed with `SKIP LOCKED` on the database clock, idempotent workflow ids, exponential backoff, compensation (fail run / release credits) after repeated dispatch failure. Separate control-plane worker process (`pnpm dev:worker`) |
-| Model registry and routing | Missing | M5 |
-| Credits ledger | Missing | M5 |
-| Image generation | Missing | M5 |
-| Asset storage and download | Missing | M5 |
-| End-to-end test | Missing | M6 |
+| Model registry and routing | Working | Seeded capability registry (operations, aspect ratios, max variations, credit weight, verified flag). AUTO / RECOMMENDED / MANUAL with optional lock; fallback stays inside the candidate list chosen at request time. Unverified and unconfigured providers are never routable by default |
+| Credits ledger | Working | Append-only ledger with per-entry idempotency keys and row-locked balances; reserve at the most expensive authorised candidate, settle delivered outputs at the weight of the model that produced them, release the rest. No prices are defined (credit weights are placeholders, see ADR register) |
+| Image generation | Mock | `GenerateImage` (cost confirmation above the user's auto-approve limit) → outbox → `generateImageWorkflow` → Python `generate_image` (labelled mock placeholder art). Per-variation retries, fallback, no-failover for content policy / invalid request, cancellation before each variation, partial success. Real OpenAI image adapter present but unverified |
+| Asset storage and download | Working | Private RustFS (S3) bucket, per-account/project/generation object keys, short-lived presigned URLs (preview URLs cached client-side until near expiry), downloads via the Electron main process to a user-chosen path restricted to configured storage origins, delete with dependency check + HIGH-risk confirmation + outbox purge |
+| Desktop generation UI | Working | Directions, generate panel (prompt from approved direction, estimate, Advanced model controls), job progress and cancel, gallery, inspector with provenance and mock disclaimer |
+| End-to-end test | Working | `pnpm test:e2e` drives the Electron app through the full journey (needs API, `pnpm dev:worker` and `pnpm dev:ai-worker` running); `pnpm smoke` does the same over HTTP |
 | Uploads, storyboard, editing, memory, sharing, plans, video, web, deployment | Deferred | See `IMPLEMENTATION_PLAN.md` |
