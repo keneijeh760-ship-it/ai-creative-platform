@@ -181,6 +181,9 @@ export interface AssetView {
   sha256: string;
   createdAt: string;
   provenance: AssetProvenance;
+  /** Short-lived presigned URL for inline preview. Clients should cache it per asset until it expires. */
+  previewUrl: string;
+  previewUrlExpiresAt: string;
 }
 
 export interface ProjectDetailView extends ProjectSummaryView {
