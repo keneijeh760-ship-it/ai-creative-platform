@@ -2,7 +2,7 @@
 
 Legend: **Working** (implemented and verified by tests or a manual journey run) · **Partial** · **Mock** (works end-to-end with a labelled mock provider) · **Missing** · **Deferred** (deliberately later).
 
-Last updated: M2 (API core). Verified by `pnpm --filter @acp/api test` (unit) and `pnpm test:integration` (15 integration tests against Postgres).
+Last updated: M3 (desktop shell). M2 (API core) was Verified by `pnpm --filter @acp/api test` (unit) and `pnpm test:integration` (15 integration tests against Postgres).
 
 Known limitations recorded at M2:
 
@@ -33,8 +33,8 @@ The repository contained one commit with documentation, a draft SQL schema (`inf
 | Projects and Project Graph v1 | Partial | Create/list/detail/rename/archive, brief versions, operation history. Directions and generations arrive in M4/M5 |
 | Command bus, risk, audit | Working | Single mutation path with idempotency, revision check, lease check, risk + confirmation, operation log, outbox, audit |
 | Edit lease | Working | Acquire/heartbeat/release/takeover after expiry, token hashed at rest |
-| Desktop client | Missing | M3 |
-| Workspace modes | Missing | M3 |
+| Desktop client | Working | Electron (sandbox, context isolation, CSP, `app://acp` protocol, navigation/permission lockdown, sender-checked IPC), refresh token in main via safeStorage, shared `@acp/ui` React screens. Verified by Playwright Electron tests (`pnpm test:e2e`). Not yet packaged/signed |
+| Workspace modes | Working | Simple / Guided / Advanced stored as a user preference; same project data, different depth (Advanced adds history, and in M5 model controls) |
 | Creative Director (brief interpretation) | Missing | M4 |
 | Model registry and routing | Missing | M5 |
 | Credits ledger | Missing | M5 |

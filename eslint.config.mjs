@@ -48,6 +48,10 @@ export default tseslint.config(
     rules: { '@typescript-eslint/no-require-imports': 'off' },
   },
   {
+    files: ['**/*.mjs'],
+    languageOptions: { globals: { process: 'readonly', console: 'readonly', URL: 'readonly' } },
+  },
+  {
     files: ['**/*.mjs', '**/*.cjs', '**/scripts/**'],
     rules: { 'no-console': 'off' },
   },

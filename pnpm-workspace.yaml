@@ -11,3 +11,4 @@ onlyBuiltDependencies:
   - esbuild
   - "@swc/core"
   - "@nestjs/core"
+  - protobufjs
