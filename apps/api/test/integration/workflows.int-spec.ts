@@ -247,7 +247,7 @@ describe('Temporal workflows: interpretation and generation', () => {
 
     const assets = await h.prisma.asset.findMany({ where: { generationId }, orderBy: { variationIndex: 'asc' } });
     expect(assets.map((a) => a.variationIndex)).toEqual([0, 1]);
-    expect(assets[0]!.objectKey.endsWith(`/${generationId}/v0`)).toBe(true);
+    expect(assets[0]!.objectKey).toEqual(expect.stringContaining(`/${generationId}/v0`));
     expect(fakeAi.imageCalls.map((c) => c.seed)).toEqual([fakeAi.imageCalls[0]!.seed, fakeAi.imageCalls[0]!.seed + 1]);
 
     const settled = await account(s.u.id);

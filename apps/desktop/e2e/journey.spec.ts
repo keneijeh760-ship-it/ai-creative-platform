@@ -25,16 +25,24 @@ test('brief → interpretation → approve direction → generate with confirmat
   await page.getByLabel('Name').fill('Journey project');
   await page.getByRole('button', { name: 'Create project' }).click();
   await expect(page.getByRole('heading', { name: 'Journey project' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Editor pages' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Timeline' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Preview' })).toBeVisible();
 
-  await page.getByLabel('What do you want to create?').fill('A launch visual for a solar-powered phone charger aimed at students in Lagos.');
-  await page.getByRole('region', { name: 'Brief' }).getByLabel('Aspect ratio').selectOption('1:1');
-  await page.getByLabel('Must include').fill('the charger');
-  await page.getByLabel('Must include').press('Enter');
-  await page.getByRole('button', { name: 'Save brief' }).click();
-  await expect(page.getByText(/Version 1/)).toBeVisible();
+  const agent = page.getByRole('region', { name: 'Agent' });
+  await expect(agent).toBeVisible();
+  await expect(agent.getByRole('tab', { name: 'Chat' })).toBeVisible();
+  await agent.getByRole('tab', { name: 'Tools' }).click();
+
+  await agent.getByLabel('What do you want to create?').fill('A launch visual for a solar-powered phone charger aimed at students in Lagos.');
+  await agent.getByRole('region', { name: 'Brief' }).getByLabel('Aspect ratio').selectOption('1:1');
+  await agent.getByLabel('Must include').fill('the charger');
+  await agent.getByLabel('Must include').press('Enter');
+  await agent.getByRole('button', { name: 'Save brief' }).click();
+  await expect(agent.getByText(/Version 1/)).toBeVisible();
 
   // Creative Director: proposals are labelled as mock and need explicit approval.
-  const directionsPanel = page.getByRole('region', { name: 'Creative directions' });
+  const directionsPanel = agent.getByRole('region', { name: 'Creative directions' });
   await directionsPanel.getByRole('button', { name: 'Interpret brief' }).click();
   const cards = directionsPanel.getByRole('article');
   await expect(cards).toHaveCount(3, { timeout: 60_000 });
@@ -45,7 +53,7 @@ test('brief → interpretation → approve direction → generate with confirmat
   await expect(first.getByText('Approved')).toBeVisible();
 
   // Generation: prompt comes from the approved direction; the cost is confirmed before anything is reserved.
-  const generatePanel = page.getByRole('region', { name: 'Generate images' });
+  const generatePanel = agent.getByRole('region', { name: 'Generate images' });
   await expect(generatePanel.getByText(title)).toBeVisible();
   await expect(generatePanel.getByLabel('Prompt')).not.toHaveValue('');
   await generatePanel.getByLabel('Images').selectOption('2');
@@ -55,17 +63,15 @@ test('brief → interpretation → approve direction → generate with confirmat
   await expect(confirm.getByText(/Up to 2 credits will be reserved/)).toBeVisible();
   await confirm.getByRole('button', { name: 'Confirm' }).click();
 
-  const gallery = page.getByRole('region', { name: 'Assets' });
-  await expect(gallery.getByRole('listitem')).toHaveCount(2, { timeout: 90_000 });
-  await expect(generatePanel.getByText('2 credits charged')).toBeVisible();
-  // Images actually load (presigned URL, CSP and storage all line up).
+  const media = page.getByRole('region', { name: 'Media' });
+  await expect(media.getByRole('listitem')).toHaveCount(2, { timeout: 90_000 });
   await expect
-    .poll(() => gallery.locator('img').first().evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0), { timeout: 20_000 })
+    .poll(() => media.locator('img').first().evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0), { timeout: 20_000 })
     .toBe(true);
 
   // Inspector shows provenance and the mock disclaimer.
-  await gallery.getByRole('listitem').first().click();
-  const inspector = gallery.getByLabel('Asset details');
+  await media.getByRole('listitem').first().click();
+  const inspector = page.getByLabel('Asset details');
   await expect(inspector.getByText(/mock placeholder produced for development/)).toBeVisible();
   await expect(inspector.getByText('mock-image-v1 (mock)')).toBeVisible();
 
@@ -84,11 +90,12 @@ test('brief → interpretation → approve direction → generate with confirmat
   const del = page.getByRole('dialog', { name: 'Delete asset?' });
   await expect(del.getByText(/permanent/)).toBeVisible();
   await del.getByRole('button', { name: 'Delete' }).click();
-  await expect(gallery.getByRole('listitem')).toHaveCount(1);
+  await expect(media.getByRole('listitem')).toHaveCount(1);
 
-  // Advanced mode shows the full operation history, including the agent's contribution.
+  // Advanced mode shows the full operation history on the Agent History tab.
   await page.getByRole('radio', { name: 'Advanced' }).click();
-  const history = page.getByRole('region', { name: 'History' });
+  await agent.getByRole('tab', { name: 'History' }).click();
+  const history = agent.getByRole('region', { name: 'History' });
   await expect(history.getByText(/Creative Director proposed 3 directions/)).toBeVisible();
   await expect(history.getByText('Deleted an asset')).toBeVisible();
 

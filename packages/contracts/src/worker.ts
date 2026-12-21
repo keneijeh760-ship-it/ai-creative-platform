@@ -3,8 +3,9 @@
  * JSON Schemas are generated from these for the Python contract test: `pnpm --filter @acp/contracts gen:schemas`.
  */
 import { z } from 'zod';
-import { AspectRatio } from './enums';
+import { AspectRatio, TrackKind } from './enums';
 import { BriefContent, BriefInterpretation, DirectionProposal } from './creative';
+import { EditProposalPayload, RationalTime } from './timeline';
 
 export const AI_PYTHON_TASK_QUEUE = 'ai-python';
 export const CONTROL_PLANE_TASK_QUEUE = 'control-plane';
@@ -68,6 +69,39 @@ export const GenerateImageActivityOutput = z.object({
   usage: ProviderUsage,
 });
 export type GenerateImageActivityOutput = z.infer<typeof GenerateImageActivityOutput>;
+
+export const TimelineClipSnapshot = z.object({
+  id: z.uuid(),
+  trackId: z.uuid(),
+  trackKind: TrackKind,
+  assetId: z.uuid(),
+  sortIndex: z.number().int().min(0),
+  start: RationalTime,
+  duration: RationalTime,
+  assetKind: z.string(),
+  label: z.string().nullable(),
+});
+export type TimelineClipSnapshot = z.infer<typeof TimelineClipSnapshot>;
+
+export const ProposeTimelineEditsActivityInput = z.object({
+  agentRunId: z.uuid(),
+  provider: z.string(),
+  modelKey: z.string(),
+  instruction: z.string().min(1).max(2000),
+  clips: z.array(TimelineClipSnapshot),
+  assetIds: z.array(z.uuid()),
+});
+export type ProposeTimelineEditsActivityInput = z.infer<typeof ProposeTimelineEditsActivityInput>;
+
+export const ProposeTimelineEditsActivityOutput = z.object({
+  provider: z.string(),
+  modelKey: z.string(),
+  isMock: z.boolean(),
+  providerRequestId: z.string().nullable(),
+  proposal: EditProposalPayload,
+  usage: ProviderUsage,
+});
+export type ProposeTimelineEditsActivityOutput = z.infer<typeof ProposeTimelineEditsActivityOutput>;
 
 /** Error `type` values raised by Python activities. Non-retryable types are never retried or failed over. */
 export const ActivityErrorType = {

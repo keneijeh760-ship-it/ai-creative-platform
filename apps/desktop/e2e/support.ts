@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { type ElectronApplication, type Page, _electron as electron, expect } from '@playwright/test';
 
 export const API_URL = process.env.ACP_API_URL ?? 'http://localhost:4000';
-export const MAILPIT_URL = process.env.ACP_MAILPIT_URL ?? 'http://localhost:58025';
+export const MAILPIT_URL = process.env.ACP_MAILPIT_URL ?? 'http://localhost:18025';
 
 export async function newUserDataDir(): Promise<string> {
   return mkdtemp(join(tmpdir(), 'acp-e2e-'));

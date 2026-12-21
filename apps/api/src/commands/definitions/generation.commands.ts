@@ -177,9 +177,13 @@ export class DeleteAssetCommand implements CommandDefinition<'DeleteAsset'> {
     const asset = await ctx.tx.asset.findUnique({ where: { id: p.assetId } });
     if (!asset || asset.projectId !== ctx.project.id || asset.status === 'DELETED') throw AppError.notFound('Asset');
     const dependents = await ctx.tx.generationInputAsset.findMany({ where: { assetId: p.assetId }, select: { generationId: true } });
-    if (dependents.length > 0 && !p.acknowledgeDependencies) {
+    const clips = await ctx.tx.clip.findMany({ where: { assetId: p.assetId }, select: { id: true } });
+    if ((dependents.length > 0 || clips.length > 0) && !p.acknowledgeDependencies) {
       throw new AppError(ErrorCode.DEPENDENCIES_EXIST, 'Other work in this project uses this asset', {
-        dependents: dependents.map((d) => ({ type: 'GENERATION_INPUT', id: d.generationId })),
+        dependents: [
+          ...dependents.map((d) => ({ type: 'GENERATION_INPUT' as const, id: d.generationId })),
+          ...clips.map((c) => ({ type: 'CLIP' as const, id: c.id })),
+        ],
       });
     }
   }
@@ -193,6 +197,7 @@ export class DeleteAssetCommand implements CommandDefinition<'DeleteAsset'> {
   }
 
   async apply(ctx: CommandContext, p: CommandPayload<'DeleteAsset'>): Promise<AppliedCommand> {
+    await ctx.tx.clip.deleteMany({ where: { assetId: p.assetId } });
     const asset = await ctx.tx.asset.update({
       where: { id: p.assetId },
       data: { status: 'DELETED', deletedAt: new Date() },

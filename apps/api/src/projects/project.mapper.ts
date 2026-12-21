@@ -155,20 +155,26 @@ export function toGeneration(
   };
 }
 
-export function toAsset(a: Asset, preview: { url: string; expiresAt: string }): AssetView {
+export function toAsset(a: Asset, preview: { url: string; expiresAt: string } | null): AssetView {
   return {
     id: a.id,
     kind: a.kind,
     source: a.source,
+    locality: a.locality,
+    fileName: a.fileName,
     mimeType: a.mimeType,
     sizeBytes: Number(a.sizeBytes),
     width: a.width,
     height: a.height,
     sha256: a.sha256,
+    durationSeconds: a.durationSeconds,
+    codec: a.codec,
+    frameRate: a.frameRate,
+    mediaIndexVersion: a.mediaIndexVersion,
     createdAt: a.createdAt.toISOString(),
     provenance: a.provenance as unknown as AssetProvenance,
-    previewUrl: preview.url,
-    previewUrlExpiresAt: preview.expiresAt,
+    previewUrl: preview?.url ?? null,
+    previewUrlExpiresAt: preview?.expiresAt ?? null,
   };
 }
 

@@ -6,6 +6,8 @@ import {
   GenerateImageActivityOutput,
   InterpretBriefActivityInput,
   InterpretBriefActivityOutput,
+  ProposeTimelineEditsActivityInput,
+  ProposeTimelineEditsActivityOutput,
 } from '../src/worker';
 
 const outDir = join(__dirname, '..', 'generated');
@@ -16,6 +18,8 @@ const schemas = {
   InterpretBriefActivityOutput,
   GenerateImageActivityInput,
   GenerateImageActivityOutput,
+  ProposeTimelineEditsActivityInput,
+  ProposeTimelineEditsActivityOutput,
 };
 
 for (const [name, schema] of Object.entries(schemas)) {

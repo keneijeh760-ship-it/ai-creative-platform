@@ -85,11 +85,52 @@ enum AssetKind {
 enum AssetSource {
   GENERATED
   UPLOADED
+  LOCAL_IMPORT
+}
+
+enum AssetLocality {
+  LOCAL_ONLY
+  INDEXED_CLOUD
+  CLOUD_MASTER
 }
 
 enum AssetStatus {
   READY
   DELETED
+}
+
+enum TrackKind {
+  VIDEO
+  AUDIO
+}
+
+enum TrackRole {
+  PRIMARY_VIDEO
+  BROLL
+  PRIMARY_AUDIO
+  MUSIC
+  SFX
+}
+
+enum UploadStatus {
+  PENDING
+  COMPLETED
+  EXPIRED
+  ABORTED
+}
+
+enum ExportStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+enum InterchangeFormat {
+  FCPXML
+  PREMIERE_XML
+  CAPCUT_JSON
+  STILLS_ZIP
 }
 
 enum LedgerEntryType {
@@ -263,6 +304,9 @@ model Project {
   operations        ProjectOperation[]
   lease             ProjectEditLease?
   shares            ProjectShare[]
+  composition       Composition?
+  uploadIntents     UploadIntent[]
+  exportJobs        ExportJob[]
 
   @@index([ownerUserId, updatedAt(sort: Desc)])
   @@index([ownerOrganizationId, updatedAt(sort: Desc)])
@@ -469,14 +513,22 @@ model Asset {
   variationIndex      Int?                   @map("variation_index")
   kind                AssetKind
   source              AssetSource
+  locality            AssetLocality          @default(CLOUD_MASTER)
   status              AssetStatus            @default(READY)
-  bucket              String
-  objectKey           String                 @unique @map("object_key")
+  fileName            String?                @map("file_name")
+  bucket              String?
+  objectKey           String?                @unique @map("object_key")
   mimeType            String                 @map("mime_type")
   sizeBytes           BigInt                 @map("size_bytes")
   width               Int?
   height              Int?
   sha256              String
+  durationSeconds     Float?                 @map("duration_seconds")
+  codec               String?
+  frameRate           String?                @map("frame_rate")
+  mediaIndexVersion   Int?                   @map("media_index_version")
+  mediaIndex          Json?                  @map("media_index")
+  indexArtifactKey    String?                @map("index_artifact_key")
   /// Originals, generated media, exports and distinct versions count; previews/proxies/caches do not.
   countsTowardQuota   Boolean                @default(true) @map("counts_toward_quota")
   /// Prompt, model, provider, settings, direction, mock flag, credits. Immutable after creation.
@@ -486,10 +538,126 @@ model Asset {
   project             Project                @relation(fields: [projectId], references: [id], onDelete: Cascade)
   generation          Generation?            @relation("GenerationOutputs", fields: [generationId], references: [id])
   usedAsInput         GenerationInputAsset[]
+  clips               Clip[]
+  completedUploads    UploadIntent[]
+  exportJobs          ExportJob[]
 
   @@unique([generationId, variationIndex])
   @@index([projectId, status, createdAt(sort: Desc)])
+  @@index([projectId, locality, createdAt(sort: Desc)])
   @@map("assets")
+}
+
+// ---------------------------------------------------------------- Timeline / composition (graph_schema_version 2)
+
+model Composition {
+  id                   String   @id @default(uuid()) @db.Uuid
+  projectId            String   @unique @map("project_id") @db.Uuid
+  name                 String   @default("Main")
+  frameRateNumerator   Int      @default(30) @map("frame_rate_numerator")
+  frameRateDenominator Int      @default(1) @map("frame_rate_denominator")
+  width                Int      @default(1920)
+  height               Int      @default(1080)
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  project              Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tracks               Track[]
+
+  @@map("compositions")
+}
+
+model Track {
+  id         String     @id @default(uuid()) @db.Uuid
+  compositionId String  @map("composition_id") @db.Uuid
+  kind       TrackKind
+  role       TrackRole
+  name       String
+  sortIndex  Int        @map("sort_index")
+  muted      Boolean    @default(false)
+  locked     Boolean    @default(false)
+  createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  composition Composition @relation(fields: [compositionId], references: [id], onDelete: Cascade)
+  clips      Clip[]
+
+  @@unique([compositionId, sortIndex])
+  @@index([compositionId, kind])
+  @@index([compositionId, role])
+  @@map("tracks")
+}
+
+model Clip {
+  id                   String   @id @default(uuid()) @db.Uuid
+  trackId              String   @map("track_id") @db.Uuid
+  assetId              String   @map("asset_id") @db.Uuid
+  /// Paired A/V clip for J/L-cuts (video↔audio). Null for unlinked clips.
+  linkedClipId         String?  @map("linked_clip_id") @db.Uuid
+  sortIndex            Int      @map("sort_index")
+  startNumerator       Int      @map("start_numerator")
+  startDenominator     Int      @map("start_denominator")
+  durationNumerator    Int      @map("duration_numerator")
+  durationDenominator  Int      @map("duration_denominator")
+  inPointNumerator     Int      @default(0) @map("in_point_numerator")
+  inPointDenominator   Int      @default(1) @map("in_point_denominator")
+  outPointNumerator    Int?     @map("out_point_numerator")
+  outPointDenominator  Int?     @map("out_point_denominator")
+  label                String?
+  /// Deterministic render effects (transform, color, …). Validated as ClipEffects in contracts.
+  effects              Json?
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  track                Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  asset                Asset    @relation(fields: [assetId], references: [id])
+  linkedClip           Clip?    @relation("ClipAvLink", fields: [linkedClipId], references: [id], onDelete: SetNull)
+  linkedFrom           Clip[]   @relation("ClipAvLink")
+
+  @@unique([trackId, sortIndex])
+  @@index([assetId])
+  @@index([linkedClipId])
+  @@map("clips")
+}
+
+model UploadIntent {
+  id               String       @id @default(uuid()) @db.Uuid
+  projectId        String       @map("project_id") @db.Uuid
+  billingAccountId String       @map("billing_account_id") @db.Uuid
+  createdById      String       @map("created_by_id") @db.Uuid
+  status           UploadStatus @default(PENDING)
+  fileName         String       @map("file_name")
+  mimeType         String       @map("mime_type")
+  kind             AssetKind
+  sizeBytes        BigInt       @map("size_bytes")
+  bucket           String
+  objectKey        String       @unique @map("object_key")
+  assetId          String?      @unique @map("asset_id") @db.Uuid
+  expiresAt        DateTime     @map("expires_at") @db.Timestamptz(3)
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  completedAt      DateTime?    @map("completed_at") @db.Timestamptz(3)
+  project          Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  asset            Asset?       @relation(fields: [assetId], references: [id])
+
+  @@index([projectId, status, createdAt(sort: Desc)])
+  @@map("upload_intents")
+}
+
+model ExportJob {
+  id            String            @id @default(uuid()) @db.Uuid
+  projectId     String            @map("project_id") @db.Uuid
+  requestedById String            @map("requested_by_id") @db.Uuid
+  status        ExportStatus      @default(QUEUED)
+  format        InterchangeFormat
+  progress      Int               @default(0)
+  errorMessage  String?           @map("error_message")
+  outputAssetId String?           @map("output_asset_id") @db.Uuid
+  workflowId    String?           @unique @map("workflow_id")
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  startedAt     DateTime?         @map("started_at") @db.Timestamptz(3)
+  completedAt   DateTime?         @map("completed_at") @db.Timestamptz(3)
+  project       Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  outputAsset   Asset?            @relation(fields: [outputAssetId], references: [id])
+
+  @@index([projectId, createdAt(sort: Desc)])
+  @@map("export_jobs")
 }
 
 // ---------------------------------------------------------------- Commands and locking

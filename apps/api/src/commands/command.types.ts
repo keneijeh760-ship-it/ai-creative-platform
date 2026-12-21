@@ -17,6 +17,8 @@ export interface CommandContext {
   /** The human on whose authority the command runs (the user, or the user who started the agent run). */
   authorityUserId: string;
   permissions: Set<ProjectPermission>;
+  /** Applies a validated nested command in the same transaction (used by composite edits and undo). */
+  applyNested(type: CommandType, payload: unknown): Promise<AppliedCommand>;
 }
 
 export interface RiskAssessment {

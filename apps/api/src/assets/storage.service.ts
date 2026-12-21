@@ -4,6 +4,8 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadBucketCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -12,6 +14,14 @@ import { ENV, type Env } from '../config/env';
 /** Tenant-scoped object keys. The billing account identifies the storage tenant. */
 export function generationObjectKey(billingAccountId: string, projectId: string, generationId: string, variationIndex: number): string {
   return `tenants/${billingAccountId}/projects/${projectId}/generations/${generationId}/v${variationIndex}`;
+}
+
+export function uploadObjectKey(billingAccountId: string, projectId: string, uploadId: string): string {
+  return `tenants/${billingAccountId}/projects/${projectId}/uploads/${uploadId}`;
+}
+
+export function exportObjectKey(billingAccountId: string, projectId: string, exportId: string): string {
+  return `tenants/${billingAccountId}/projects/${projectId}/exports/${exportId}`;
 }
 
 @Injectable()
@@ -56,6 +66,35 @@ export class StorageService {
       { expiresIn: ttlSeconds },
     );
     return { url, expiresAt: new Date(Date.now() + ttlSeconds * 1000).toISOString() };
+  }
+
+  async presignUpload(objectKey: string, mimeType: string, ttlSeconds = 15 * 60): Promise<{ url: string; expiresAt: string }> {
+    const url = await getSignedUrl(
+      this.publicSigner,
+      new PutObjectCommand({ Bucket: this.bucket, Key: objectKey, ContentType: mimeType }),
+      { expiresIn: ttlSeconds },
+    );
+    return { url, expiresAt: new Date(Date.now() + ttlSeconds * 1000).toISOString() };
+  }
+
+  async headObject(objectKey: string): Promise<{ sizeBytes: number; contentType: string | null } | null> {
+    try {
+      const res = await this.internal.send(new HeadObjectCommand({ Bucket: this.bucket, Key: objectKey }));
+      return { sizeBytes: res.ContentLength ?? 0, contentType: res.ContentType ?? null };
+    } catch {
+      return null;
+    }
+  }
+
+  async putObject(objectKey: string, body: Buffer, mimeType: string): Promise<void> {
+    await this.internal.send(new PutObjectCommand({ Bucket: this.bucket, Key: objectKey, Body: body, ContentType: mimeType }));
+  }
+
+  async getObjectBuffer(objectKey: string): Promise<Buffer> {
+    const res = await this.internal.send(new GetObjectCommand({ Bucket: this.bucket, Key: objectKey }));
+    const bytes = await res.Body?.transformToByteArray();
+    if (!bytes) throw new Error(`Empty object ${objectKey}`);
+    return Buffer.from(bytes);
   }
 
   async deleteObject(objectKey: string): Promise<void> {

@@ -113,3 +113,42 @@ class GenerateImageOutput(CamelModel):
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     revised_prompt: str | None
     usage: ProviderUsage
+
+class RationalTime(CamelModel):
+    numerator: int
+    denominator: int = Field(gt=0)
+
+
+class TimelineClipSnapshot(CamelModel):
+    id: str
+    track_id: str
+    track_kind: Literal["VIDEO", "AUDIO"]
+    asset_id: str
+    sort_index: int = Field(ge=0)
+    start: RationalTime
+    duration: RationalTime
+    asset_kind: str
+    label: str | None
+
+
+class EditProposalPayload(CamelModel):
+    rationale_summary: str = Field(min_length=1, max_length=2000)
+    actions: list[dict] = Field(min_length=1, max_length=40)
+
+
+class ProposeTimelineEditsInput(CamelModel):
+    agent_run_id: str
+    provider: str
+    model_key: str
+    instruction: str = Field(min_length=1, max_length=2000)
+    clips: list[TimelineClipSnapshot]
+    asset_ids: list[str]
+
+
+class ProposeTimelineEditsOutput(CamelModel):
+    provider: str
+    model_key: str
+    is_mock: bool
+    provider_request_id: str | None
+    proposal: EditProposalPayload
+    usage: ProviderUsage

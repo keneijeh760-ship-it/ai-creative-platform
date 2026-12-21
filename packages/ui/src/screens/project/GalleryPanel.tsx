@@ -8,16 +8,16 @@ import { useSession } from '../../session';
 /** Re-fetching the project issues fresh presigned URLs; keep each asset's URL until it is close to expiry. */
 const URL_REFRESH_MARGIN_MS = 60_000;
 
-function useStablePreviewUrls(assets: AssetView[]): (asset: AssetView) => string {
+function useStablePreviewUrls(assets: AssetView[]): (asset: AssetView) => string | undefined {
   const cache = useRef(new Map<string, { url: string; expiresAt: number }>());
   const now = Date.now();
   for (const a of assets) {
     const cached = cache.current.get(a.id);
-    if (!cached || cached.expiresAt - now < URL_REFRESH_MARGIN_MS) {
+    if (a.previewUrl && a.previewUrlExpiresAt && (!cached || cached.expiresAt - now < URL_REFRESH_MARGIN_MS)) {
       cache.current.set(a.id, { url: a.previewUrl, expiresAt: Date.parse(a.previewUrlExpiresAt) });
     }
   }
-  return (a) => cache.current.get(a.id)?.url ?? a.previewUrl;
+  return (a) => cache.current.get(a.id)?.url ?? a.previewUrl ?? undefined;
 }
 
 export function GalleryPanel({ project, mode, canDelete, commands }: { project: ProjectDetailView; mode: WorkspaceMode; canDelete: boolean; commands: ProjectCommands }) {
@@ -55,7 +55,7 @@ export function GalleryPanel({ project, mode, canDelete, commands }: { project: 
         <AssetInspector
           key={selected.id}
           asset={selected}
-          previewUrl={previewUrl(selected)}
+          previewUrl={previewUrl(selected) ?? ''}
           project={project}
           mode={mode}
           canDelete={canDelete}

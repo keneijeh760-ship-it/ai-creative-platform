@@ -8,11 +8,13 @@ import {
   type ProjectPermission,
   type ProjectSummaryView,
 } from '@acp/contracts';
+import type { EditProposalPayload, EditProposalView, ExportJobView } from '@acp/contracts';
 import { AccessService } from '../access/access.service';
 import { StorageService } from '../assets/storage.service';
 import { AppError } from '../common/app-error';
 import { LeasesService } from '../leases/leases.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { CompositionService, toCompositionView } from './composition.service';
 import {
   assetFileName,
   toAgentRun,
@@ -23,6 +25,7 @@ import {
   toInterpretation,
   toProjectSummary,
 } from './project.mapper';
+import { PROPOSE_TIMELINE_EDITS_TASK } from '../commands/definitions/edit-agent.commands';
 
 const PREVIEW_TTL_SECONDS = 15 * 60;
 
@@ -33,6 +36,7 @@ export class ProjectsService {
     private readonly access: AccessService,
     private readonly leases: LeasesService,
     private readonly storage: StorageService,
+    private readonly compositions: CompositionService,
   ) {}
 
   /** Creates a project with explicit ownership. Recorded as revision 1 in the operation log. */
@@ -123,12 +127,47 @@ export class ProjectsService {
           include: { attempts: true, outputs: { select: { id: true, status: true } } },
         },
         assets: { where: { status: 'READY' }, orderBy: { createdAt: 'desc' }, take: 200 },
+        composition: { include: { tracks: { include: { clips: true }, orderBy: { sortIndex: 'asc' } } } },
+        exportJobs: { orderBy: { createdAt: 'desc' }, take: 10 },
       },
     });
+    const composition =
+      p.composition ??
+      (await this.prisma.transact((tx) => this.compositions.ensure(tx, projectId)));
     const mockKeys = new Set((await this.prisma.aiModel.findMany({ where: { isMock: true }, select: { key: true } })).map((m) => m.key));
     const assets = await Promise.all(
-      p.assets.map(async (a) => toAsset(a, await this.storage.presignDownload(a.objectKey, assetFileName(a), PREVIEW_TTL_SECONDS, true))),
+      p.assets.map(async (a) =>
+        toAsset(
+          a,
+          a.objectKey
+            ? await this.storage.presignDownload(a.objectKey, assetFileName(a), PREVIEW_TTL_SECONDS, true)
+            : null,
+        ),
+      ),
     );
+    const editRun = p.agentRuns.find((r) => r.task === PROPOSE_TIMELINE_EDITS_TASK) ?? null;
+    const editProposal: EditProposalView | null = editRun
+      ? {
+          agentRunId: editRun.id,
+          status: editRun.status,
+          isMock: editRun.isMock,
+          instruction: typeof (editRun.input as { instruction?: string })?.instruction === 'string' ? (editRun.input as { instruction: string }).instruction : '',
+          proposal: editRun.status === 'SUCCEEDED' && editRun.output ? (editRun.output as unknown as EditProposalPayload) : null,
+          rationaleSummary: editRun.rationaleSummary,
+          createdAt: editRun.createdAt.toISOString(),
+          completedAt: editRun.completedAt?.toISOString() ?? null,
+        }
+      : null;
+    const exports: ExportJobView[] = p.exportJobs.map((e) => ({
+      id: e.id,
+      status: e.status,
+      format: e.format,
+      progress: e.progress,
+      errorMessage: e.errorMessage,
+      outputAssetId: e.outputAssetId,
+      createdAt: e.createdAt.toISOString(),
+      completedAt: e.completedAt?.toISOString() ?? null,
+    }));
     return {
       ...toProjectSummary(p, p.assets[0]?.id ?? null),
       graphSchemaVersion: p.graphSchemaVersion,
@@ -140,6 +179,9 @@ export class ProjectsService {
       agentRuns: p.agentRuns.map(toAgentRun),
       generations: p.generations.map((g) => toGeneration(g, mockKeys)),
       assets,
+      composition: toCompositionView(composition),
+      editProposal,
+      exports,
     };
   }
 

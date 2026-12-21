@@ -6,6 +6,8 @@ const TITLES: Partial<Record<PendingConfirmation['type'], string>> = {
   GenerateImage: 'Confirm generation',
   DeleteAsset: 'Delete asset?',
   UpdateCreativeDirection: 'Edit the approved direction?',
+  ApplyEditProposal: 'Apply AI edit proposal?',
+  ExportComposition: 'Export composition?',
 };
 
 /** Shows exactly what the server says needs confirming (risk reasons and credit estimate). */

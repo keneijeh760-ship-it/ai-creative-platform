@@ -90,11 +90,84 @@ Agent runs store structured inputs (summarised), structured outputs, a concise r
 ## ADR-023: Python runtime via uv — Accepted
 The worker targets Python 3.12 managed by `uv` (the machine's system Python 3.10 is not used). This replaces the plan's earlier note about targeting 3.10.
 
+## ADR-025: Editor-first hybrid product surface — Accepted (4 Dec 2026, product owner)
+After opening the M6 desktop build, the owner rejected AI-Studio-as-home. The Word PRD already positions the product as CapCut + Photoshop + Cursor; the roadmap’s private-alpha definition requires basic edit and export.
+
+- **In-app Creative Editor first:** media bin, preview, timeline, properties, Cursor-like AI agent panel inside Electron.
+- **Agent tab** (Cursor-like Chat / Tools / History) is the persistent AI surface in the editor. Brief / directions / generate live under Tools and also via chat/voice; there is no separate Studio modal.
+- **CapCut / Adobe are interchange targets**, not host apps for v1 (no CapCut/Premiere plugin sidecar first). Export packages (FCPXML / Premiere XML / CapCut-oriented JSON) follow after local edit/export works.
+- Primary media surface for v1 is **video-timeline oriented** (stills may sit on the timeline as fixed-duration clips). Adobe-style canvas compositing remains later.
+- Foundation from M0–M6 (auth, command bus, credits, Temporal, mock generation) is kept; the pivot is UX + graph/edit/export completion, not a rewrite.
+
+Evidence: `docs/SPEC_RECONCILIATION.md`, owner choice “Hybrid (3)” on 4 Dec 2026.
+
+## ADR-026: Zero-upload hybrid media + multimodal edit agent — Accepted (18 Dec 2026)
+
+Accepted after spike S0–S5 and M13 graph integration. Imported masters now register as authoritative `LOCAL_ONLY` graph assets without object-storage keys; portable indexes and proposals persist server-side while private paths, frame caches, preview rendering and export remain on device.
+
+Owner direction after M7–M12: most users will drive edits by prompt; desktop/mobile should not require uploading raw masters for the AI to “understand” footage; the product must not be a thin wrapper around a frontier video/LLM model.
+
+### Decision
+
+1. **Local-first media execution for imports.** Imported camera/roll footage defaults to staying on device. The AI receives a **media index** (transcript, beats/silence, scene boundaries, cheap thumbnails/labels) and may **request surgical frame packs** via tool calls. Full master upload is opt-in (share, org sync, cloud render) — not the default edit path.
+2. **Two-stage multimodal agent loop** (Cursor analogue): global cheap map → director model → `inspect_*` / `preview_*` tools → inspectable timeline patch → local engine applies. Flat “video-to-one-text-blob” alone is rejected as insufficient for pro quality (lighting, emotion, reference match).
+3. **Rich local engine primitives** (deterministic) are the cost/quality moat: silence prune, beat snap, captions presets, face-aware reframe/punch-in, audio ducking, color-match params, J/L-cut offsets. The model calls high-level tools; it does not emit frame-by-frame math.
+4. **Same Project Graph + command bus** remain authoritative for committed timeline state (desktop/mobile/web). Local caches and indexes are not a second source of truth.
+5. **Mobile** uses the same contracts with native pipelines (AVFoundation / Media3), not a second product model. Native mobile apps stay deferred until a desktop spike proves the loop.
+6. **Generated** provider outputs may remain cloud-stored (already created server-side). **Imported** masters default local-only.
+
+### Relationship to prior ADRs
+
+| ADR | Tension / resolution |
+|---|---|
+| ADR-005 (S3 object storage) | Remains for cloud masters, generated assets, exports, optional index sync. **Does not** require every import to upload. Extend with explicit asset locality (`LOCAL_ONLY` \| `INDEXED_CLOUD` \| `CLOUD_MASTER`). |
+| ADR-025 (editor-first) | Affirmed. Agent tab stays; Studio-as-modal stays gone. Editor becomes the **execution surface** for agent patches, not only a clip tray for uploaded stills. |
+| Word PRD hybrid local/cloud | This ADR makes hybrid concrete: local for understand/edit/preview; cloud for generation, durable jobs, optional sync/render. |
+
+### Non-goals (this ADR)
+
+- Shipping native iOS/Android in the same milestone as the desktop spike.
+- Replacing Temporal/Nest control plane with an on-device backend.
+- Claiming a specific commercial model (Opus 5.5 / etc.) before ADR-024 economics.
+
+### Evidence / next steps
+
+- Research: [`docs/research/ZERO_UPLOAD_MULTIMODAL_EDIT.md`](research/ZERO_UPLOAD_MULTIMODAL_EDIT.md)
+- Spike: [`docs/research/SPIKE_LOCAL_MEDIA_AGENT.md`](research/SPIKE_LOCAL_MEDIA_AGENT.md)
+- M13 implementation: graph asset registration, portable media-index sync, normal timeline clips, persisted proposals, command-bus apply/undo, locality-aware preview/relink, and composition-snapshot rendering.
+- Verification gate: `pnpm eval:media` (S1–S5), API integration tests, and Electron local-first E2E.
+
+## ADR-027: Resolve-like editor shell on the existing AI stack — Accepted (20 Dec 2026, product owner)
+
+After the CapCut-inspired M7 shell shipped, the owner switched the editor surface to a DaVinci Resolve-like desktop NLE. Same analogy as Cursor looking like VS Code while the agent stays first-class: the Project Graph, command bus, local-first media, M15 primitives, and Cursor-like agent remain; the chrome becomes Media / Edit / Deliver pages with dual viewers, a media pool, a multi-track timeline, a clip inspector, and a docked agent.
+
+DaVinci Resolve is closed source. Closest open-source layout references (study only; GPL code is not vendored into `@acp/ui`):
+
+- [Kinoklip](https://github.com/SeniorMatt/kinoklip) — Resolve pages, layout, shortcuts (GPL-3.0, Linux/Qt).
+- [Picasso Suite](https://github.com/fabox-os/Picasso-Suite) — Media / Cut / Edit / Color / Fairlight / Deliver-style pages (GPL-3.0, Rust/egui).
+
+No Blackmagic assets, icons, or trademarks. Original icons and our product name. Color / Fusion / Fairlight pages stay later; Inspector color we already have.
+
+### Relationship to prior ADRs
+
+| ADR | Tension / resolution |
+|---|---|
+| ADR-025 (editor-first) | Affirmed as editor-first. The CapCut-like chrome is superseded; Word PRD still says CapCut, owner decision wins. |
+| ADR-026 (local-first) | Unchanged. Masters stay on device; agent proposals still apply through the command bus. |
+
+### Non-goals (this ADR)
+
+- Forking Kinoklip/Picasso or rewriting in Qt/Rust.
+- Pixel-perfect Resolve clone or Blackmagic branding.
+- Replacing the command bus or uploading local masters.
+
+Evidence: owner choice of hybrid references + first slice (Media pool, Edit, Inspector, Deliver, docked agent), 20 Dec 2026. Layout notes: [`docs/research/RESOLVE_LIKE_EDITOR_REFERENCES.md`](research/RESOLVE_LIKE_EDITOR_REFERENCES.md).
+
 ---
 
 ## Open decisions (require product owner)
 - Commercial terms, rights and per-model credit weights for the chosen providers (ADR-024).
-- Plan prices, allowances, storage quotas, credit weights (ADR-016).
-- Whether brief interpretation should consume credits.
+- Plan prices, allowances, storage quotas, credit weights (ADR-016) — including whether local-only assets affect storage quota.
+- Whether brief interpretation / media indexing / inspect-frame packs consume credits.
 - Production hosting/cloud provider, region and backup design.
 - Account-deletion recovery window and free-account inactivity policy.

@@ -90,7 +90,15 @@ export class CommandBus {
       throw new AppError(ErrorCode.PROJECT_ARCHIVED, 'Unarchive the project before changing it');
     }
 
-    const ctx: CommandContext = { tx, project, actor, authorityUserId, permissions: access.permissions as Set<ProjectPermission> };
+    const ctx = {} as CommandContext;
+    Object.assign(ctx, {
+      tx,
+      project,
+      actor,
+      authorityUserId,
+      permissions: access.permissions as Set<ProjectPermission>,
+      applyNested: (type: CommandType, nestedPayload: unknown) => this.applyNested(ctx, type, nestedPayload),
+    });
     const typed = definition as CommandDefinition<CommandType>;
     const typedPayload = payload as never;
 
@@ -137,6 +145,22 @@ export class CommandBus {
     }
     this.logger.log({ projectId, type: envelope.type, revision, actor: actor.type, risk: risk.level }, 'command applied');
     return { operationId: operation.id, revision, replayed: false, result: applied.result };
+  }
+
+  private async applyNested(ctx: CommandContext, type: CommandType, rawPayload: unknown) {
+    const definition = this.registry.get(type) as CommandDefinition<CommandType>;
+    if (!definition.allowedActors.includes(ctx.actor.type)) {
+      throw new AppError(ErrorCode.ACTOR_NOT_ALLOWED, `${type} cannot be applied by this actor`);
+    }
+    if (!ctx.permissions.has(definition.permission)) {
+      throw new AppError(ErrorCode.FORBIDDEN, `Missing permission: ${definition.permission}`);
+    }
+    const payload = parseOrThrow(CommandPayloads[type], rawPayload) as never;
+    await definition.preconditions?.(ctx, payload);
+    const estimatedCredits = (await definition.estimateCredits?.(ctx, payload)) ?? 0;
+    const risk = await definition.assessRisk(ctx, payload, estimatedCredits);
+    if (risk.level === 'HIGH') throw AppError.precondition('High-risk commands cannot be nested');
+    return definition.apply(ctx, payload, estimatedCredits);
   }
 
   private async resolveAuthority(tx: Tx, projectId: string, actor: Actor): Promise<string> {

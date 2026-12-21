@@ -17,7 +17,7 @@ const EnvSchema = z
     CORS_ORIGINS: z.string().default('http://localhost:5173,app://acp'),
 
     DATABASE_URL: z.string().min(1),
-    TEMPORAL_ADDRESS: z.string().min(1).default('localhost:57233'),
+    TEMPORAL_ADDRESS: z.string().min(1).default('localhost:17233'),
     TEMPORAL_NAMESPACE: z.string().min(1).default('default'),
     /** Task queues are configurable so tests and parallel environments never steal each other's work. */
     TEMPORAL_CONTROL_TASK_QUEUE: z.string().min(1).default('control-plane'),

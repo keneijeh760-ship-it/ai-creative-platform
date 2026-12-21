@@ -1,0 +1,19 @@
+{
+  "name": "@acp/mobile-adapters",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Contract stubs and docs for iOS/Android local-first media engines (M16).",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@acp/media-local": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.2"
+  }
+}

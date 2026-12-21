@@ -7,6 +7,7 @@ import type {
   CommandEnvelopeInput,
   CommandResult,
   CreateProjectRequestInput,
+  CreateUploadIntentRequestInput,
   DownloadUrlView,
   ErrorCode,
   LedgerEntryView,
@@ -19,6 +20,7 @@ import type {
   ProjectSummaryView,
   RoutingPreviewView,
   UpdatePreferencesRequest,
+  UploadIntentView,
 } from '@acp/contracts';
 import type { PlatformAdapter } from '../platform';
 
@@ -134,6 +136,8 @@ export class ApiClient {
     this.request<void>('DELETE', `/v1/projects/${projectId}/lease`, { body: { leaseToken } });
 
   // Assets
+  createUploadIntent = (projectId: string, body: CreateUploadIntentRequestInput) =>
+    this.request<UploadIntentView>('POST', `/v1/projects/${projectId}/assets/upload-intents`, { body });
   downloadUrl = (projectId: string, assetId: string) =>
     this.request<DownloadUrlView>('GET', `/v1/projects/${projectId}/assets/${assetId}/download-url`);
   assetDependencies = (projectId: string, assetId: string) =>

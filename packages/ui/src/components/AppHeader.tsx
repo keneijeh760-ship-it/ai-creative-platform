@@ -12,13 +12,11 @@ const MODES: { value: WorkspaceMode; label: string; description: string }[] = [
   { value: 'ADVANCED', label: 'Advanced', description: 'Full control: models, negative prompts, history and technical details.' },
 ];
 
-export function AppHeader({ onHome, title }: { onHome: () => void; title?: string }) {
-  const { signOut, setMe } = useSession();
+export function WorkspaceModeSwitch() {
+  const { setMe } = useSession();
   const api = useApi();
   const me = useMe();
   const [modeError, setModeError] = useState<string | null>(null);
-  const accounts = useQuery({ queryKey: queryKeys.billing, queryFn: api.billingAccounts, refetchInterval: 15_000 });
-  const personal = accounts.data?.find((a) => a.owner.type === 'USER');
 
   const setMode = async (workspaceMode: WorkspaceMode) => {
     setModeError(null);
@@ -30,13 +28,7 @@ export function AppHeader({ onHome, title }: { onHome: () => void; title?: strin
   };
 
   return (
-    <header className="app-header">
-      <button type="button" className="brand" onClick={onHome} aria-label="All projects">
-        <span className="brand-mark" aria-hidden="true" />
-        <span>Creative Studio</span>
-      </button>
-      {title ? <span className="header-title">{title}</span> : null}
-      <div className="header-spacer" />
+    <>
       <div className="mode-switch" role="radiogroup" aria-label="Workspace mode">
         {MODES.map((m) => (
           <button
@@ -53,6 +45,26 @@ export function AppHeader({ onHome, title }: { onHome: () => void; title?: strin
         ))}
       </div>
       {modeError ? <span className="header-error">{modeError}</span> : null}
+    </>
+  );
+}
+
+export function AppHeader({ onHome, title }: { onHome: () => void; title?: string }) {
+  const { signOut } = useSession();
+  const api = useApi();
+  const me = useMe();
+  const accounts = useQuery({ queryKey: queryKeys.billing, queryFn: api.billingAccounts, refetchInterval: 15_000 });
+  const personal = accounts.data?.find((a) => a.owner.type === 'USER');
+
+  return (
+    <header className="app-header">
+      <button type="button" className="brand" onClick={onHome} aria-label="All projects">
+        <span className="brand-mark" aria-hidden="true" />
+        <span>Creative Studio</span>
+      </button>
+      {title ? <span className="header-title">{title}</span> : null}
+      <div className="header-spacer" />
+      <WorkspaceModeSwitch />
       {personal ? (
         <span className="credits" title={`${personal.reservedCredits} credits reserved for running jobs`}>
           <strong>{personal.availableCredits}</strong> credits

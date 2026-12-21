@@ -19,7 +19,7 @@ jobs:
           POSTGRES_USER: creative
           POSTGRES_PASSWORD: creative_local_only
           POSTGRES_DB: creative_platform
-        ports: ["55432:5432"]
+        ports: ["15432:5432"]
         options: >-
           --health-cmd "pg_isready -U creative -d creative_platform"
           --health-interval 5s --health-timeout 3s --health-retries 20
@@ -43,8 +43,8 @@ jobs:
       - name: Start Temporal dev server
         run: |
           curl -sSf https://temporal.download/cli.sh | sh
-          nohup "$HOME/.temporalio/bin/temporal" server start-dev --headless --port 57233 --log-level warn > temporal.log 2>&1 &
-          for i in $(seq 1 60); do "$HOME/.temporalio/bin/temporal" operator cluster health --address localhost:57233 && break; sleep 1; done
+          nohup "$HOME/.temporalio/bin/temporal" server start-dev --headless --port 17233 --log-level warn > temporal.log 2>&1 &
+          for i in $(seq 1 60); do "$HOME/.temporalio/bin/temporal" operator cluster health --address localhost:17233 && break; sleep 1; done
       - run: pnpm test:integration
       - run: pnpm build
 

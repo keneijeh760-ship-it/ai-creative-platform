@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 
 const API = process.env.ACP_API_URL ?? 'http://localhost:4000';
-const MAILPIT = process.env.ACP_MAILPIT_URL ?? 'http://localhost:58025';
+const MAILPIT = process.env.ACP_MAILPIT_URL ?? 'http://localhost:18025';
 
 let token = '';
 

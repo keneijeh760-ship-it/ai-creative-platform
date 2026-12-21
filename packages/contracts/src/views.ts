@@ -4,16 +4,22 @@ import type {
   AgentRunStatus,
   AspectRatio,
   AssetKind,
+  AssetLocality,
   AssetSource,
   DirectionStatus,
+  ExportStatus,
   GenerationStatus,
+  InterchangeFormat,
   ModelOperation,
   ModelSelectionMode,
   OwnerType,
   RiskLevel,
+  TrackKind,
+  TrackRole,
 } from './enums';
 import type { BriefContent, BriefInterpretation } from './creative';
 import type { ProjectPermission } from './permissions';
+import type { ClipEffects, EditProposalPayload, RationalTime } from './timeline';
 
 export const CreateProjectRequest = z
   .object({
@@ -174,16 +180,87 @@ export interface AssetView {
   id: string;
   kind: AssetKind;
   source: AssetSource;
+  locality: AssetLocality;
+  fileName: string | null;
   mimeType: string;
   sizeBytes: number;
   width: number | null;
   height: number | null;
   sha256: string;
+  durationSeconds: number | null;
+  codec: string | null;
+  frameRate: string | null;
+  mediaIndexVersion: number | null;
+  /** Null for local-only assets because no cloud object exists. */
+  previewUrl: string | null;
+  previewUrlExpiresAt: string | null;
   createdAt: string;
   provenance: AssetProvenance;
-  /** Short-lived presigned URL for inline preview. Clients should cache it per asset until it expires. */
-  previewUrl: string;
-  previewUrlExpiresAt: string;
+}
+
+export interface ClipView {
+  id: string;
+  trackId: string;
+  assetId: string;
+  linkedClipId: string | null;
+  sortIndex: number;
+  start: RationalTime;
+  duration: RationalTime;
+  inPoint: RationalTime;
+  outPoint: RationalTime | null;
+  label: string | null;
+  effects: ClipEffects | null;
+}
+
+export interface TrackView {
+  id: string;
+  kind: TrackKind;
+  role: TrackRole;
+  name: string;
+  sortIndex: number;
+  muted: boolean;
+  locked: boolean;
+  clips: ClipView[];
+}
+
+export interface CompositionView {
+  id: string;
+  name: string;
+  frameRate: RationalTime;
+  width: number;
+  height: number;
+  tracks: TrackView[];
+}
+
+export interface EditProposalView {
+  agentRunId: string;
+  status: AgentRunStatus;
+  isMock: boolean;
+  instruction: string;
+  proposal: EditProposalPayload | null;
+  rationaleSummary: string | null;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export interface ExportJobView {
+  id: string;
+  status: ExportStatus;
+  format: InterchangeFormat;
+  progress: number;
+  errorMessage: string | null;
+  outputAssetId: string | null;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export interface UploadIntentView {
+  uploadId: string;
+  putUrl: string;
+  putUrlExpiresAt: string;
+  objectKey: string;
+  mimeType: string;
+  maxBytes: number;
 }
 
 export interface ProjectDetailView extends ProjectSummaryView {
@@ -196,6 +273,9 @@ export interface ProjectDetailView extends ProjectSummaryView {
   agentRuns: AgentRunView[];
   generations: GenerationView[];
   assets: AssetView[];
+  composition: CompositionView | null;
+  editProposal: EditProposalView | null;
+  exports: ExportJobView[];
 }
 
 export interface OperationView {
@@ -213,7 +293,7 @@ export interface OperationView {
 
 export interface AssetDependenciesView {
   assetId: string;
-  dependents: { type: 'GENERATION_INPUT'; id: string; description: string }[];
+  dependents: { type: 'GENERATION_INPUT' | 'CLIP'; id: string; description: string }[];
 }
 
 export interface DownloadUrlView {

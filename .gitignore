@@ -4,6 +4,7 @@ out/
 coverage/
 .turbo/
 .test-cache/
+tmp/
 *.log
 .env
 .env.*
@@ -25,3 +26,9 @@ test-results/
 
 # Generated
 apps/api/src/generated/
+
+# Third-party UI references (clone via reference/README.md)
+reference/caprocket/
+reference/aicut/
+reference/kinoklip/
+reference/picasso/

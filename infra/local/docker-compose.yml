@@ -1,15 +1,17 @@
-# Local development dependencies only. Host ports use the 5xxxx range to avoid clashing with other local projects.
+# Local development dependencies only. Host ports stay below Windows' dynamic
+# port range (49152+) so Docker Desktop restarts cannot reserve them.
 name: acp
 
 services:
   postgres:
-    image: postgres:16
+    # Pin the minor version so Docker Desktop restarts do not silently float us onto an untested rebuild.
+    image: postgres:16.15
     environment:
       POSTGRES_USER: creative
       POSTGRES_PASSWORD: creative_local_only
       POSTGRES_DB: creative_platform
     ports:
-      - "55432:5432"
+      - "15432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -22,7 +24,7 @@ services:
     image: redis:7
     command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "56379:6379"
+      - "16379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -35,8 +37,8 @@ services:
     image: temporalio/temporal:1.10.1
     command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/data/temporal.db"]
     ports:
-      - "57233:7233"
-      - "58233:8233"
+      - "17233:7233"
+      - "18233:8233"
     volumes:
       - temporal_data:/data
     user: "0:0"
@@ -49,16 +51,16 @@ services:
       RUSTFS_SECRET_KEY: acp_local_secret_only
       RUSTFS_CONSOLE_ENABLE: "true"
     ports:
-      - "59000:9000"
-      - "59001:9001"
+      - "19000:9000"
+      - "19001:9001"
     volumes:
       - object_data:/data
 
   mailpit:
     image: axllent/mailpit:v1.34.1
     ports:
-      - "51025:1025"
-      - "58025:8025"
+      - "11025:1025"
+      - "18025:8025"
 
 volumes:
   postgres_data:

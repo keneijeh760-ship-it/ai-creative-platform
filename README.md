@@ -51,7 +51,7 @@ pnpm dev:ai-worker        # Python AI worker
 pnpm dev:desktop          # Electron app with Vite hot reload
 ```
 
-Local tools: Mailpit (verification emails) at http://localhost:58025, Temporal UI at http://localhost:58233, RustFS console at http://localhost:59001.
+Local tools: Mailpit (verification emails) at http://localhost:18025, Temporal UI at http://localhost:18233, RustFS console at http://localhost:19001. Local dependency ports stay below Windows' dynamic port range so Docker Desktop restarts cannot reserve them.
 
 ## Tests
 

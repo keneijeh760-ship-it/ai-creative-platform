@@ -44,14 +44,32 @@ export type AspectRatio = z.infer<typeof AspectRatio>;
 export const AssetKind = z.enum(['IMAGE', 'VIDEO', 'AUDIO', 'OTHER']);
 export type AssetKind = z.infer<typeof AssetKind>;
 
-export const AssetSource = z.enum(['GENERATED', 'UPLOADED']);
+export const AssetSource = z.enum(['GENERATED', 'UPLOADED', 'LOCAL_IMPORT']);
 export type AssetSource = z.infer<typeof AssetSource>;
+
+export const AssetLocality = z.enum(['LOCAL_ONLY', 'INDEXED_CLOUD', 'CLOUD_MASTER']);
+export type AssetLocality = z.infer<typeof AssetLocality>;
 
 export const Modality = z.enum(['TEXT', 'IMAGE']);
 export type Modality = z.infer<typeof Modality>;
 
-export const ModelOperation = z.enum(['BRIEF_INTERPRETATION', 'TEXT_TO_IMAGE']);
+export const ModelOperation = z.enum(['BRIEF_INTERPRETATION', 'TEXT_TO_IMAGE', 'TIMELINE_EDIT']);
 export type ModelOperation = z.infer<typeof ModelOperation>;
+
+export const TrackKind = z.enum(['VIDEO', 'AUDIO']);
+export type TrackKind = z.infer<typeof TrackKind>;
+
+export const TrackRole = z.enum(['PRIMARY_VIDEO', 'BROLL', 'PRIMARY_AUDIO', 'MUSIC', 'SFX']);
+export type TrackRole = z.infer<typeof TrackRole>;
+
+export const InterchangeFormat = z.enum(['FCPXML', 'PREMIERE_XML', 'CAPCUT_JSON', 'STILLS_ZIP']);
+export type InterchangeFormat = z.infer<typeof InterchangeFormat>;
+
+export const ExportStatus = z.enum(['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED']);
+export type ExportStatus = z.infer<typeof ExportStatus>;
+
+export const UploadStatus = z.enum(['PENDING', 'COMPLETED', 'EXPIRED', 'ABORTED']);
+export type UploadStatus = z.infer<typeof UploadStatus>;
 
 /** Pixel dimensions used for each aspect ratio. Providers may round to their supported sizes. */
 export const ASPECT_RATIO_DIMENSIONS: Record<AspectRatio, { width: number; height: number }> = {

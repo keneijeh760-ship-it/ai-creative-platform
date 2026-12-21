@@ -122,6 +122,480 @@ describe('projects, command bus and leases', () => {
     expect(res.body.error.code).toBe('VALIDATION_FAILED');
   });
 
+  it('keeps local masters off cloud storage and applies persisted local proposals through the graph', async () => {
+    const u = await registerUser(h);
+    const p = await createProject(h, u, 'Local-first project');
+    const lease = await acquireLease(h, u, p.id);
+    const assetId = randomUUID();
+    const registered = await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'RegisterLocalAsset',
+        {
+          clientAssetId: assetId,
+          fileName: 'camera-roll.mp4',
+          mimeType: 'video/mp4',
+          sizeBytes: 123456,
+          kind: 'VIDEO',
+          sha256: 'a'.repeat(64),
+          width: 1920,
+          height: 1080,
+          durationSeconds: 12,
+          codec: 'h264',
+          frameRate: '30/1',
+        },
+        { expectedRevision: 1, leaseToken: lease },
+      ),
+    ).expect(200);
+    expect(registered.body.result).toMatchObject({ assetId, locality: 'LOCAL_ONLY' });
+    const stored = await h.prisma.asset.findUniqueOrThrow({ where: { id: assetId } });
+    expect(stored).toMatchObject({ source: 'LOCAL_IMPORT', locality: 'LOCAL_ONLY', bucket: null, objectKey: null, countsTowardQuota: false });
+
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'SyncMediaIndex',
+        {
+          assetId,
+          index: {
+            version: 1,
+            assetId,
+            durationSeconds: 12,
+            width: 1920,
+            height: 1080,
+            frameRate: '30/1',
+            codec: 'h264',
+            silenceRanges: [],
+            keepRanges: [{ startSeconds: 0, endSeconds: 12 }],
+            frames: [{ timeSeconds: 1, frameKey: `frame/${assetId}/0001.jpg` }],
+            indexedAt: new Date().toISOString(),
+            isMockTranscript: true,
+          },
+        },
+        { expectedRevision: 2, leaseToken: lease },
+      ),
+    ).expect(200);
+
+    const saved = await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'PersistLocalEditProposal',
+        {
+          instruction: 'Use the opening five seconds',
+          proposal: {
+            rationaleSummary: 'Use the strongest opening segment.',
+            actions: [{
+              type: 'InsertClipSegment',
+              assetId,
+              trackKind: 'VIDEO',
+              start: { numerator: 0, denominator: 1 },
+              inPoint: { numerator: 0, denominator: 1 },
+              outPoint: { numerator: 5, denominator: 1 },
+            }],
+          },
+          toolTrace: [{ tool: 'inspect_clip_frames', detail: 'Inspected opening frames locally' }],
+          director: {
+            mode: 'mock',
+            provider: 'local-device',
+            modelKey: 'local-deterministic-mock',
+            isMock: true,
+            fallbackReason: null,
+            inspectCalls: 1,
+            inspectedFrames: 3,
+            egressBytes: 0,
+          },
+        },
+        { expectedRevision: 3, leaseToken: lease },
+      ),
+    ).expect(200);
+    const runId = saved.body.result.agentRunId as string;
+    const applied = await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command('ApplyEditProposal', { agentRunId: runId }, { expectedRevision: 4, leaseToken: lease, confirmed: true }),
+    ).expect(200);
+    expect(applied.body).toMatchObject({ revision: 5, result: { applied: ['InsertClipSegment'] } });
+    expect(await h.prisma.clip.count({ where: { assetId } })).toBe(1);
+
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command('UndoOperation', { operationId: applied.body.operationId }, { expectedRevision: 5, leaseToken: lease, confirmed: true }),
+    ).expect(200);
+    expect(await h.prisma.clip.count({ where: { assetId } })).toBe(0);
+  });
+
+  it('ripple deletes across clip boundaries, closes the gap, and remains undoable', async () => {
+    const u = await registerUser(h);
+    const p = await createProject(h, u);
+    const lease = await acquireLease(h, u, p.id);
+    const assetId = randomUUID();
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'RegisterLocalAsset',
+        {
+          clientAssetId: assetId,
+          fileName: 'ripple-source.mp4',
+          mimeType: 'video/mp4',
+          sizeBytes: 123456,
+          kind: 'VIDEO',
+          sha256: 'b'.repeat(64),
+          width: 1920,
+          height: 1080,
+          durationSeconds: 12,
+          codec: 'h264',
+          frameRate: '30/1',
+        },
+        { expectedRevision: 1, leaseToken: lease },
+      ),
+    ).expect(200);
+    for (let i = 0; i < 3; i++) {
+      await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+        command(
+          'AddClip',
+          {
+            assetId,
+            trackKind: 'VIDEO',
+            start: { numerator: i * 4, denominator: 1 },
+            duration: { numerator: 4, denominator: 1 },
+          },
+          { expectedRevision: 2 + i, leaseToken: lease },
+        ),
+      ).expect(200);
+    }
+    const track = await h.prisma.track.findFirstOrThrow({ where: { composition: { projectId: p.id }, kind: 'VIDEO' } });
+    const rippled = await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'RippleDeleteRange',
+        {
+          trackId: track.id,
+          start: { numerator: 3, denominator: 1 },
+          duration: { numerator: 4, denominator: 1 },
+        },
+        { expectedRevision: 5, leaseToken: lease },
+      ),
+    ).expect(200);
+    const clips = await h.prisma.clip.findMany({ where: { trackId: track.id }, orderBy: { startNumerator: 'asc' } });
+    expect(clips.map((clip) => ({
+      start: clip.startNumerator / clip.startDenominator,
+      duration: clip.durationNumerator / clip.durationDenominator,
+      inPoint: clip.inPointNumerator / clip.inPointDenominator,
+    }))).toEqual([
+      { start: 0, duration: 3, inPoint: 0 },
+      { start: 3, duration: 1, inPoint: 3 },
+      { start: 4, duration: 4, inPoint: 0 },
+    ]);
+
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command('UndoOperation', { operationId: rippled.body.operationId }, { expectedRevision: 6, leaseToken: lease, confirmed: true }),
+    ).expect(200);
+    const restored = await h.prisma.clip.findMany({ where: { trackId: track.id }, orderBy: { startNumerator: 'asc' } });
+    expect(restored.map((clip) => ({
+      start: clip.startNumerator / clip.startDenominator,
+      duration: clip.durationNumerator / clip.durationDenominator,
+      inPoint: clip.inPointNumerator / clip.inPointDenominator,
+    }))).toEqual([
+      { start: 0, duration: 4, inPoint: 0 },
+      { start: 4, duration: 4, inPoint: 0 },
+      { start: 8, duration: 4, inPoint: 0 },
+    ]);
+  });
+
+  it('links A/V on demand and applies undoable J-cut and L-cut offsets', async () => {
+    const u = await registerUser(h);
+    const p = await createProject(h, u);
+    const lease = await acquireLease(h, u, p.id);
+    const assetId = randomUUID();
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'RegisterLocalAsset',
+        {
+          clientAssetId: assetId,
+          fileName: 'jl-source.mp4',
+          mimeType: 'video/mp4',
+          sizeBytes: 234567,
+          kind: 'VIDEO',
+          sha256: 'c'.repeat(64),
+          width: 1920,
+          height: 1080,
+          durationSeconds: 10,
+          codec: 'h264',
+          frameRate: '30/1',
+        },
+        { expectedRevision: 1, leaseToken: lease },
+      ),
+    ).expect(200);
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'AddClip',
+        {
+          assetId,
+          trackKind: 'VIDEO',
+          start: { numerator: 2, denominator: 1 },
+          duration: { numerator: 4, denominator: 1 },
+          inPoint: { numerator: 1, denominator: 1 },
+        },
+        { expectedRevision: 2, leaseToken: lease },
+      ),
+    ).expect(200);
+    const video = await h.prisma.clip.findFirstOrThrow({
+      where: { track: { composition: { projectId: p.id }, role: 'PRIMARY_VIDEO' } },
+    });
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'SetJCut',
+        { clipId: video.id, lead: { numerator: 400, denominator: 1000 } },
+        { expectedRevision: 3, leaseToken: lease },
+      ),
+    ).expect(200);
+    const linked = await h.prisma.clip.findFirstOrThrow({ where: { id: video.id } });
+    expect(linked.linkedClipId).toBeTruthy();
+    const audio = await h.prisma.clip.findFirstOrThrow({ where: { id: linked.linkedClipId! } });
+    expect(audio.startNumerator / audio.startDenominator).toBeCloseTo(1.6, 5);
+    expect(audio.durationNumerator / audio.durationDenominator).toBeCloseTo(4.4, 5);
+    expect(audio.inPointNumerator / audio.inPointDenominator).toBeCloseTo(0.6, 5);
+
+    const lcut = await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'SetLCut',
+        { clipId: video.id, lag: { numerator: 500, denominator: 1000 } },
+        { expectedRevision: 4, leaseToken: lease },
+      ),
+    ).expect(200);
+    const lagged = await h.prisma.clip.findFirstOrThrow({ where: { id: audio.id } });
+    expect(lagged.startNumerator / lagged.startDenominator).toBe(2);
+    expect(lagged.durationNumerator / lagged.durationDenominator).toBeCloseTo(4.5, 5);
+    expect(lagged.inPointNumerator / lagged.inPointDenominator).toBe(1);
+
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command('UndoOperation', { operationId: lcut.body.operationId }, { expectedRevision: 5, leaseToken: lease, confirmed: true }),
+    ).expect(200);
+    const restored = await h.prisma.clip.findFirstOrThrow({ where: { id: audio.id } });
+    expect(restored.startNumerator / restored.startDenominator).toBeCloseTo(1.6, 5);
+    expect(restored.durationNumerator / restored.durationDenominator).toBeCloseTo(4.4, 5);
+  });
+
+  it('applies an undoable punch-in primitive onto clip effects', async () => {
+    const u = await registerUser(h);
+    const p = await createProject(h, u);
+    const lease = await acquireLease(h, u, p.id);
+    const assetId = randomUUID();
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'RegisterLocalAsset',
+        {
+          clientAssetId: assetId,
+          fileName: 'punch.mp4',
+          mimeType: 'video/mp4',
+          sizeBytes: 111111,
+          kind: 'VIDEO',
+          sha256: 'd'.repeat(64),
+          width: 1920,
+          height: 1080,
+          durationSeconds: 6,
+          codec: 'h264',
+          frameRate: '30/1',
+        },
+        { expectedRevision: 1, leaseToken: lease },
+      ),
+    ).expect(200);
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'AddClip',
+        { assetId, trackKind: 'VIDEO', duration: { numerator: 4, denominator: 1 } },
+        { expectedRevision: 2, leaseToken: lease },
+      ),
+    ).expect(200);
+    const clip = await h.prisma.clip.findFirstOrThrow({
+      where: { track: { composition: { projectId: p.id }, role: 'PRIMARY_VIDEO' } },
+    });
+    const punched = await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'ApplyPrimitive',
+        { name: 'punch_in', clipId: clip.id, params: { scale: 1.5, x: 0.4, y: 0.6 } },
+        { expectedRevision: 3, leaseToken: lease },
+      ),
+    ).expect(200);
+    const withEffects = await h.prisma.clip.findFirstOrThrow({ where: { id: clip.id } });
+    expect(withEffects.effects).toEqual({ transform: { scale: 1.5, x: 0.4, y: 0.6 } });
+
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command('UndoOperation', { operationId: punched.body.operationId }, { expectedRevision: 4, leaseToken: lease, confirmed: true }),
+    ).expect(200);
+    const cleared = await h.prisma.clip.findFirstOrThrow({ where: { id: clip.id } });
+    expect(cleared.effects).toBeNull();
+  });
+
+  it('applies an undoable captions primitive with mock cue timings', async () => {
+    const u = await registerUser(h);
+    const p = await createProject(h, u);
+    const lease = await acquireLease(h, u, p.id);
+    const assetId = randomUUID();
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'RegisterLocalAsset',
+        {
+          clientAssetId: assetId,
+          fileName: 'captions.mp4',
+          mimeType: 'video/mp4',
+          sizeBytes: 222222,
+          kind: 'VIDEO',
+          sha256: 'e'.repeat(64),
+          width: 1920,
+          height: 1080,
+          durationSeconds: 8,
+          codec: 'h264',
+          frameRate: '30/1',
+        },
+        { expectedRevision: 1, leaseToken: lease },
+      ),
+    ).expect(200);
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'AddClip',
+        { assetId, trackKind: 'VIDEO', duration: { numerator: 4, denominator: 1 } },
+        { expectedRevision: 2, leaseToken: lease },
+      ),
+    ).expect(200);
+    const clip = await h.prisma.clip.findFirstOrThrow({
+      where: { track: { composition: { projectId: p.id }, role: 'PRIMARY_VIDEO' } },
+    });
+    const captioned = await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'ApplyPrimitive',
+        { name: 'captions', clipId: clip.id, params: { preset: 'clean_lower' } },
+        { expectedRevision: 3, leaseToken: lease },
+      ),
+    ).expect(200);
+    const withCaptions = await h.prisma.clip.findFirstOrThrow({ where: { id: clip.id } });
+    const effects = withCaptions.effects as { captions?: { preset: string; cues: unknown[] } };
+    expect(effects.captions?.preset).toBe('clean_lower');
+    expect(effects.captions?.cues.length).toBeGreaterThan(0);
+
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command('UndoOperation', { operationId: captioned.body.operationId }, { expectedRevision: 4, leaseToken: lease, confirmed: true }),
+    ).expect(200);
+    const cleared = await h.prisma.clip.findFirstOrThrow({ where: { id: clip.id } });
+    expect(cleared.effects).toBeNull();
+  });
+
+  it('applies duck-under-B-roll onto the primary audio clip', async () => {
+    const u = await registerUser(h);
+    const p = await createProject(h, u);
+    const lease = await acquireLease(h, u, p.id);
+    const videoId = randomUUID();
+    const audioId = randomUUID();
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'RegisterLocalAsset',
+        {
+          clientAssetId: videoId,
+          fileName: 'duck-v.mp4',
+          mimeType: 'video/mp4',
+          sizeBytes: 333333,
+          kind: 'VIDEO',
+          sha256: 'f'.repeat(64),
+          width: 1920,
+          height: 1080,
+          durationSeconds: 8,
+          codec: 'h264',
+          frameRate: '30/1',
+        },
+        { expectedRevision: 1, leaseToken: lease },
+      ),
+    ).expect(200);
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'RegisterLocalAsset',
+        {
+          clientAssetId: audioId,
+          fileName: 'duck-a.mp3',
+          mimeType: 'audio/mpeg',
+          sizeBytes: 44444,
+          kind: 'AUDIO',
+          sha256: '1'.repeat(64),
+          width: null,
+          height: null,
+          durationSeconds: 8,
+          codec: 'mp3',
+          frameRate: null,
+        },
+        { expectedRevision: 2, leaseToken: lease },
+      ),
+    ).expect(200);
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'AddClip',
+        { assetId: videoId, trackKind: 'VIDEO', duration: { numerator: 4, denominator: 1 } },
+        { expectedRevision: 3, leaseToken: lease },
+      ),
+    ).expect(200);
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'AddClip',
+        { assetId: audioId, trackKind: 'AUDIO', trackRole: 'PRIMARY_AUDIO', duration: { numerator: 4, denominator: 1 } },
+        { expectedRevision: 4, leaseToken: lease },
+      ),
+    ).expect(200);
+    const video = await h.prisma.clip.findFirstOrThrow({
+      where: { track: { composition: { projectId: p.id }, role: 'PRIMARY_VIDEO' } },
+    });
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'ApplyPrimitive',
+        { name: 'duck', clipId: video.id, params: { gainDb: -12 } },
+        { expectedRevision: 5, leaseToken: lease },
+      ),
+    ).expect(200);
+    const audio = await h.prisma.clip.findFirstOrThrow({
+      where: { track: { composition: { projectId: p.id }, role: 'PRIMARY_AUDIO' } },
+    });
+    expect(audio.effects).toEqual({ audio: { duckUnderBrollDb: -12 } });
+  });
+
+  it('applies reframe and color primitives onto clip effects', async () => {
+    const u = await registerUser(h);
+    const p = await createProject(h, u);
+    const lease = await acquireLease(h, u, p.id);
+    const assetId = randomUUID();
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'RegisterLocalAsset',
+        {
+          clientAssetId: assetId,
+          fileName: 'grade.mp4',
+          mimeType: 'video/mp4',
+          sizeBytes: 555555,
+          kind: 'VIDEO',
+          sha256: '2'.repeat(64),
+          width: 1920,
+          height: 1080,
+          durationSeconds: 5,
+          codec: 'h264',
+          frameRate: '30/1',
+        },
+        { expectedRevision: 1, leaseToken: lease },
+      ),
+    ).expect(200);
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command(
+        'AddClip',
+        { assetId, trackKind: 'VIDEO', duration: { numerator: 3, denominator: 1 } },
+        { expectedRevision: 2, leaseToken: lease },
+      ),
+    ).expect(200);
+    const clip = await h.prisma.clip.findFirstOrThrow({
+      where: { track: { composition: { projectId: p.id }, role: 'PRIMARY_VIDEO' } },
+    });
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command('ApplyPrimitive', { name: 'reframe', clipId: clip.id, params: {} }, { expectedRevision: 3, leaseToken: lease }),
+    ).expect(200);
+    await h.http().post(`/v1/projects/${p.id}/commands`).set(auth(u)).send(
+      command('ApplyPrimitive', { name: 'color', clipId: clip.id, params: { brightness: 0.05 } }, { expectedRevision: 4, leaseToken: lease }),
+    ).expect(200);
+    const updated = await h.prisma.clip.findFirstOrThrow({ where: { id: clip.id } });
+    const effects = updated.effects as {
+      transform?: { scale: number; x: number; y: number };
+      color?: { brightness: number; contrast: number; saturation: number };
+    };
+    expect(effects.transform?.scale).toBe(1.35);
+    expect(effects.transform?.x).toBeGreaterThan(0);
+    expect(effects.color).toEqual({ brightness: 0.05, contrast: 1.08, saturation: 1.12 });
+  });
+
   it('blocks edits on archived projects until unarchived', async () => {
     const u = await registerUser(h);
     const p = await createProject(h, u);

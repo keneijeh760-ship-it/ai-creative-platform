@@ -50,8 +50,8 @@ function Root() {
 
   const home = () => setRoute({ name: 'projects' });
   return (
-    <div className="app">
-      <AppHeader onHome={home} />
+    <div className={`app${route.name === 'project' ? ' app-nle' : ''}`}>
+      {route.name === 'projects' ? <AppHeader onHome={home} /> : null}
       <div className="app-banners">
         <VerifyEmailBanner />
       </div>

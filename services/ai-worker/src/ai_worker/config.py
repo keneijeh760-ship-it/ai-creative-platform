@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT_ENV, env_file_encoding="utf-8", extra="ignore")
 
     log_level: str = Field(default="info", alias="LOG_LEVEL")
-    temporal_address: str = Field(default="localhost:57233", alias="TEMPORAL_ADDRESS")
+    temporal_address: str = Field(default="localhost:17233", alias="TEMPORAL_ADDRESS")
     temporal_namespace: str = Field(default="default", alias="TEMPORAL_NAMESPACE")
     task_queue: str = Field(default="ai-python", alias="TEMPORAL_AI_TASK_QUEUE")
     max_concurrent_activities: int = Field(default=4, ge=1, le=64, alias="AI_WORKER_MAX_CONCURRENT_ACTIVITIES")
