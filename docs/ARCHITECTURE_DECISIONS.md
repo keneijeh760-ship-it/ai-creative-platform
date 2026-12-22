@@ -1,8 +1,47 @@
 # Architecture Decision Records
 
-Status values: **Accepted** (implemented or binding), **Provisional** (implemented but expected to be revisited with evidence), **Deferred** (deliberately not built yet), **Superseded**.
+Status values: **Accepted** (implemented or binding), **Provisional** (implemented but expected to be revisited with evidence), **Deferred** (deliberately not built yet), **Superseded**, **Proposed** (documents already-approved owner direction; not accepted until the owner explicitly accepts the record).
 
-Precedence when sources conflict: (1) the master prompt, (2) later agreed product decisions, (3) `docs/specs/*` (PRD, System Architecture, Roadmap of 4 Dec 2026), (4) engineering judgement. ADR-001..006 were carried over from the initial `docs/DECISIONS.md` (21 Nov 2026), which this file replaces.
+Historical precedence wording, preserved and no longer current: when sources conflict, (1) the master prompt, (2) later agreed product decisions, (3) `docs/specs/*` (PRD, System Architecture, Roadmap of 4 Dec 2026), (4) engineering judgement. ADR-001..006 were carried over from the initial `docs/DECISIONS.md` (21 Nov 2026), which this file replaces. A historical ADR marked **Accepted** records current-product history. It is not, by itself, approval of the current target architecture.
+
+Current document roles, after owner review of the Owner Decision Register:
+
+- Owner Decision Register (`docs/architecture/OWNER_DECISION_REGISTER.md`): controls owner decisions and decision status.
+- Target Architecture Blueprint (`docs/architecture/TARGET_ARCHITECTURE_BLUEPRINT.md`): expresses the reconciled target architecture and cannot override the register.
+- ADRs, including this index: document decisions and preserve historical decision records. They cannot silently override the register.
+- Stage 3 audit (`docs/architecture/ARCHITECTURE_TRANSITION_AUDIT.md`): supplies inspected current-state implementation evidence. It is not authority to approve or reinterpret owner decisions. It does not have higher authority than accepted ADRs for historical decision meaning.
+- Historical specifications and research, including the Phase A Amendment, PRD, plans, and research notes: historical evidence unless explicitly adopted through authorised owner direction.
+
+D46 (`APPROVED`): only the product owner may approve or reject architecture decisions. ADR rewrites, supersession, or changes to approved architectural decisions require explicit owner authorisation. Historical records remain historical unless explicitly superseded.
+
+## Stage 5 Batch 1 accepted records
+
+The product owner accepted the reviewed contents of ADR-028, ADR-029, ADR-030, and ADR-031. These records are `ACCEPTED`. Acceptance documents already-approved owner direction. It does not complete technical validation or authorise implementation. Historical ADR-001 through ADR-027 remain preserved below and are not rewritten.
+
+| Accepted record | Treatment of historical ADR | File |
+|---|---|---|
+| ADR-028 Decision Governance | Formalises D46. Does not rewrite ADR-001..027. | [`architecture/adrs/ADR-028-decision-governance.md`](architecture/adrs/ADR-028-decision-governance.md) |
+| ADR-029 Project Authority | Supersedes the all-state claim in ADR-004. ADR-004 text remains intact as historical current-product evidence. | [`architecture/adrs/ADR-029-project-authority.md`](architecture/adrs/ADR-029-project-authority.md) |
+| ADR-030 Editing Authority and Collaboration Leases | Supersedes the universal ordinary-edit lease rule in ADR-015. ADR-015 text remains intact as historical current-product evidence. | [`architecture/adrs/ADR-030-editing-authority-and-collaboration-leases.md`](architecture/adrs/ADR-030-editing-authority-and-collaboration-leases.md) |
+| ADR-031 Local Media and Project Authority | Supersedes ADR-026 item 4. ADR-026 remains historical evidence and is not rewritten. | [`architecture/adrs/ADR-031-local-media-and-project-authority.md`](architecture/adrs/ADR-031-local-media-and-project-authority.md) |
+
+## Stage 5 Batch 2 accepted records
+
+The product owner accepted the reviewed contents of ADR-032 through ADR-040, including their existing qualifications and outstanding validation requirements. These records are `ACCEPTED`. Acceptance documents already-approved or later-selected owner direction. It does not complete technical validation, resolve `OWNER_DIRECTION_SELECTED`, `TRACEABILITY REQUIRED`, or `VALIDATE` items, or authorise implementation. Historical ADR-001 through ADR-027 remain preserved below and are not rewritten. Accepted ADR-028 through ADR-031 remain unchanged.
+
+| Accepted record | Historical ADR | Treatment of historical ADR | File |
+|---|---|---|---|
+| ADR-032 Desktop host and client | ADR-007 | Qualify Electron-until-parity, later Tauri 2, deferred Next.js, and local-edit independence. | [`architecture/adrs/ADR-032-desktop-host-and-client.md`](architecture/adrs/ADR-032-desktop-host-and-client.md) |
+| ADR-033 Contracts and canonical domain package | ADR-008 | Keep contracts as schema source; qualify later D52 domain-package authority. | [`architecture/adrs/ADR-033-contracts-and-domain-package.md`](architecture/adrs/ADR-033-contracts-and-domain-package.md) |
+| ADR-034 Identity and local-only launch | ADR-009 | Keep cloud identity mechanics; qualify account-independent local launch. | [`architecture/adrs/ADR-034-identity-and-local-launch.md`](architecture/adrs/ADR-034-identity-and-local-launch.md) |
+| ADR-035 Project ownership qualification | ADR-010 | Keep cloud ownership rules; leave local-only identity unspecified. | [`architecture/adrs/ADR-035-project-ownership-qualification.md`](architecture/adrs/ADR-035-project-ownership-qualification.md) |
+| ADR-036 Permissions and local editing | ADR-011 | Keep cloud permission checks; qualify ordinary local editing without cached cloud permission checks. | [`architecture/adrs/ADR-036-permissions-and-local-editing.md`](architecture/adrs/ADR-036-permissions-and-local-editing.md) |
+| ADR-037 Project graph qualification | ADR-012 | Keep the relational graph; qualify multiple sequences, later model rules, and schema-comment lag. | [`architecture/adrs/ADR-037-project-graph-qualification.md`](architecture/adrs/ADR-037-project-graph-qualification.md) |
+| ADR-038 Command catalogue and local or cloud adapters | ADR-013 | Keep one command catalogue; qualify later local adapters and collaboration-oriented lease tokens. | [`architecture/adrs/ADR-038-command-catalogue-and-adapters.md`](architecture/adrs/ADR-038-command-catalogue-and-adapters.md) |
+| ADR-039 Product surfaces | ADR-025 | Supersedes the no-separate-Studio and later-compositing claims. Preserve editor-first history. ADR-025 text remains intact as historical evidence. | [`architecture/adrs/ADR-039-product-surfaces.md`](architecture/adrs/ADR-039-product-surfaces.md) |
+| ADR-040 Workspaces, engine, and branding | ADR-027 | Supersedes the no-Rust-rewrite and later Color/Fusion/Fairlight claims. Preserve original branding. ADR-027 text remains intact as historical evidence. | [`architecture/adrs/ADR-040-workspaces-engine-and-branding.md`](architecture/adrs/ADR-040-workspaces-engine-and-branding.md) |
+
+Historical ADR-007 through ADR-013, ADR-025, and ADR-027 remain the historical text in this file.
 
 ---
 

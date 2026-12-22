@@ -6,7 +6,7 @@ import { queryKeys } from '../queryKeys';
 import { useApi } from '../session';
 import { Badge, Button, EmptyState, Field, Modal, Notice, Spinner, TextArea, TextInput, formatDate } from '../components/primitives';
 
-export function ProjectsScreen({ onOpen }: { onOpen: (projectId: string) => void }) {
+export function ProjectsScreen({ onOpen, onOpenLocalProjects }: { onOpen: (projectId: string) => void; onOpenLocalProjects?: () => void }) {
   const api = useApi();
   const queryClient = useQueryClient();
   const [showArchived, setShowArchived] = useState(false);
@@ -20,6 +20,11 @@ export function ProjectsScreen({ onOpen }: { onOpen: (projectId: string) => void
         <label className="checkbox">
           <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> Show archived
         </label>
+        {onOpenLocalProjects ? (
+          <Button variant="ghost" onClick={onOpenLocalProjects}>
+            Local projects
+          </Button>
+        ) : null}
         <Button variant="primary" onClick={() => setCreating(true)}>
           New project
         </Button>

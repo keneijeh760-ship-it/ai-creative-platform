@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 import { promises as fs } from 'node:fs';
 import { basename, join } from 'node:path';
+import { identitiesMatch, identityIsConfident, inspectMediaFile, sha256File, type LocalMediaIdentity } from './local-media-binding';
 import { dialog, type BrowserWindow } from 'electron';
 import {
   buildMediaIndex,
@@ -58,11 +58,10 @@ function toIndexView(index: MediaIndex): LocalMediaIndexView {
   };
 }
 
-async function sha256File(absolutePath: string): Promise<string> {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(absolutePath)) hash.update(chunk);
-  return hash.digest('hex');
-}
+export type LocalRelinkResult =
+  | { status: 'canceled' }
+  | { status: 'relinked'; asset: LocalMediaAsset }
+  | { status: 'needs_confirmation'; fileName: string; reason: string };
 
 export class LocalMediaStore {
   private readonly byProject = new Map<string, DeviceMediaBinding[]>();
@@ -73,6 +72,7 @@ export class LocalMediaStore {
     { view: LocalRenderJobView; projectId: string; outputPath: string; controller: AbortController }
   >();
   private readonly frameFiles = new Map<string, string>(); // `${assetId}/${fileName}` → absolute
+  private readonly pendingRelinks = new Map<string, { projectId: string; assetId: string; absolutePath: string; identity: LocalMediaIdentity }>();
 
   constructor(
     private readonly rootDir: string,
@@ -103,7 +103,10 @@ export class LocalMediaStore {
 
   async list(projectId: string): Promise<LocalMediaAsset[]> {
     if (!this.byProject.has(projectId)) await this.loadProject(projectId);
-    return (this.byProject.get(projectId) ?? []).map(publicAsset);
+    const assets = this.byProject.get(projectId) ?? [];
+    for (const asset of assets) await this.refreshBinding(asset);
+    await this.saveProject(projectId);
+    return assets.map(publicAsset);
   }
 
   private async bindings(projectId: string): Promise<DeviceMediaBinding[]> {
@@ -177,15 +180,107 @@ export class LocalMediaStore {
     const result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
     if (result.canceled || !result.filePaths[0]) return null;
     const replacement = result.filePaths[0];
-    const replacementHash = await sha256File(replacement);
-    if (asset.sha256 && replacementHash !== asset.sha256) throw new Error('Selected file does not match the original media');
-    asset.sha256 = replacementHash;
-    asset.absolutePath = replacement;
-    asset.fileName = basename(replacement);
+    const inspection = await inspectMediaFile(replacement);
+    if (inspection.status !== 'available' || !inspection.identity) {
+      throw new Error(inspection.reason ?? 'The selected file could not be used as a replacement.');
+    }
+    if (inspection.identity.kind !== asset.kind) throw new Error('Selected file does not match the original media kind');
+    if (asset.sha256 && inspection.identity.sha256 !== asset.sha256) throw new Error('Selected file does not match the original media');
+    await this.applyRelink(projectId, asset, replacement, inspection.identity);
+    return publicAsset(asset);
+  }
+
+  async relinkLocalProjectWithDialog(projectId: string, assetId: string, parent: BrowserWindow | null): Promise<LocalRelinkResult> {
+    if (!this.byProject.has(projectId)) await this.loadProject(projectId);
+    const asset = this.byProject.get(projectId)?.find((item) => item.id === assetId);
+    if (!asset) throw new Error('Local media binding not found');
+    const options = { title: `Locate ${asset.fileName}`, properties: ['openFile'] as Array<'openFile'> };
+    const result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
+    if (result.canceled || !result.filePaths[0]) return { status: 'canceled' };
+    return this.evaluateLocalRelink(projectId, asset, result.filePaths[0], false);
+  }
+
+  async confirmLocalProjectRelink(projectId: string, assetId: string, confirmed: boolean): Promise<LocalMediaAsset | null> {
+    const key = `${projectId}:${assetId}`;
+    const pending = this.pendingRelinks.get(key);
+    this.pendingRelinks.delete(key);
+    if (!confirmed || !pending) return null;
+    if (!this.byProject.has(projectId)) await this.loadProject(projectId);
+    const asset = this.byProject.get(projectId)?.find((item) => item.id === assetId);
+    if (!asset) throw new Error('Local media binding not found');
+    const inspection = await inspectMediaFile(pending.absolutePath);
+    if (inspection.status !== 'available' || !inspection.identity) {
+      throw new Error(inspection.reason ?? 'The selected file could not be used as a replacement.');
+    }
+    if (inspection.identity.kind !== asset.kind) throw new Error('Selected file does not match the original media kind');
+    await this.applyRelink(projectId, asset, pending.absolutePath, inspection.identity);
+    return publicAsset(asset);
+  }
+
+  async relinkLocalProjectFromPath(projectId: string, assetId: string, absolutePath: string, confirmed = false): Promise<LocalRelinkResult> {
+    if (!this.byProject.has(projectId)) await this.loadProject(projectId);
+    const asset = this.byProject.get(projectId)?.find((item) => item.id === assetId);
+    if (!asset) throw new Error('Local media binding not found');
+    return this.evaluateLocalRelink(projectId, asset, absolutePath, confirmed);
+  }
+
+  private async evaluateLocalRelink(
+    projectId: string,
+    asset: DeviceMediaBinding,
+    absolutePath: string,
+    confirmed: boolean,
+  ): Promise<LocalRelinkResult> {
+    const inspection = await inspectMediaFile(absolutePath);
+    if (inspection.status !== 'available' || !inspection.identity) {
+      throw new Error(inspection.reason ?? 'The selected file could not be used as a replacement.');
+    }
+    if (inspection.identity.kind !== asset.kind) throw new Error('Selected file does not match the original media kind');
+    const expected: LocalMediaIdentity = {
+      kind: asset.kind,
+      sizeBytes: asset.sizeBytes,
+      sha256: asset.sha256,
+      durationSeconds: asset.durationSeconds,
+      width: asset.width,
+      height: asset.height,
+    };
+    if (identitiesMatch(expected, inspection.identity) || confirmed) {
+      await this.applyRelink(projectId, asset, absolutePath, inspection.identity);
+      return { status: 'relinked', asset: publicAsset(asset) };
+    }
+    this.pendingRelinks.set(`${projectId}:${asset.id}`, {
+      projectId,
+      assetId: asset.id,
+      absolutePath,
+      identity: inspection.identity,
+    });
+    return {
+      status: 'needs_confirmation',
+      fileName: basename(absolutePath),
+      reason: identityIsConfident(expected, inspection.identity)
+        ? 'The selected file looks similar but its content hash does not match the original media.'
+        : 'The selected file could not be confirmed as the original media.',
+    };
+  }
+
+  private async applyRelink(projectId: string, asset: DeviceMediaBinding, absolutePath: string, identity: LocalMediaIdentity): Promise<void> {
+    asset.sha256 = identity.sha256;
+    asset.absolutePath = absolutePath;
+    asset.fileName = basename(absolutePath);
+    asset.sizeBytes = identity.sizeBytes;
+    asset.durationSeconds = identity.durationSeconds;
+    asset.width = identity.width;
+    asset.height = identity.height;
     asset.bindingStatus = 'available';
     this.byId.set(asset.id, asset);
     await this.saveProject(projectId);
-    return publicAsset(asset);
+  }
+
+  private async refreshBinding(asset: DeviceMediaBinding): Promise<void> {
+    const inspection = await inspectMediaFile(asset.absolutePath);
+    asset.bindingStatus = inspection.status;
+    if (inspection.status === 'available' && inspection.identity) {
+      asset.sha256 = asset.sha256 || inspection.identity.sha256;
+    }
   }
 
   async indexAsset(projectId: string, localAssetId: string): Promise<LocalMediaIndexView> {
@@ -328,9 +423,27 @@ export class LocalMediaStore {
 
   async startCompositionRender(projectId: string, revision: number, composition: CompositionView): Promise<LocalRenderJobView> {
     const assets = await this.bindings(projectId);
+    for (const asset of assets) await this.refreshBinding(asset);
     const byId = new Map(assets.map((asset) => [asset.id, asset]));
+    const renderTracks = composition.tracks.filter((track) => track.kind === 'VIDEO' || track.kind === 'AUDIO');
+    const clipCount = renderTracks.reduce((count, track) => count + track.clips.length, 0);
+    const failClosed = (error: string): LocalRenderJobView => {
+      const id = randomUUID();
+      const view: LocalRenderJobView = { id, status: 'FAILED', progress: 0, previewUrl: null, error };
+      this.renderJobs.set(id, { view, projectId, outputPath: '', controller: new AbortController() });
+      return { ...view };
+    };
+    if (clipCount === 0) return failClosed('The composition has no clips to render');
+    for (const track of renderTracks) {
+      for (const clip of track.clips) {
+        const binding = byId.get(clip.assetId);
+        if (!binding || binding.bindingStatus !== 'available') {
+          return failClosed(`Media is offline: ${clip.assetId}`);
+        }
+      }
+    }
     const fingerprint = createHash('sha256')
-      .update(JSON.stringify({ revision, composition, assets: assets.map((asset) => [asset.id, asset.sha256]) }))
+      .update(JSON.stringify({ revision, composition, assets: assets.map((asset) => [asset.id, asset.sha256, asset.bindingStatus]) }))
       .digest('hex')
       .slice(0, 24);
     const id = randomUUID();
@@ -349,28 +462,25 @@ export class LocalMediaStore {
               width: composition.width,
               height: composition.height,
               frameRate: composition.frameRate.numerator / composition.frameRate.denominator,
-              tracks: composition.tracks
-                .filter((track) => track.kind === 'VIDEO' || track.kind === 'AUDIO')
-                .map((track) => ({
-                  kind: track.kind as 'VIDEO' | 'AUDIO',
-                  role: track.role,
-                  clips: track.clips.map((clip) => {
-                    const binding = byId.get(clip.assetId);
-                    if (!binding || binding.bindingStatus === 'missing') throw new Error(`Media is offline: ${clip.assetId}`);
-                    return {
-                      id: clip.id,
-                      assetId: clip.assetId,
-                      sourceKind: binding.kind,
-                      startSeconds: clip.start.numerator / clip.start.denominator,
-                      durationSeconds: clip.duration.numerator / clip.duration.denominator,
-                      inPointSeconds: clip.inPoint.numerator / clip.inPoint.denominator,
-                      transform: clip.effects?.transform ?? null,
-                      captions: clip.effects?.captions ?? null,
-                      audio: clip.effects?.audio ?? null,
-                      color: clip.effects?.color ?? null,
-                    };
-                  }),
-                })),
+              tracks: renderTracks.map((track) => ({
+                kind: track.kind as 'VIDEO' | 'AUDIO',
+                role: track.role,
+                clips: track.clips.map((clip) => {
+                  const binding = byId.get(clip.assetId)!;
+                  return {
+                    id: clip.id,
+                    assetId: clip.assetId,
+                    sourceKind: binding.kind,
+                    startSeconds: clip.start.numerator / clip.start.denominator,
+                    durationSeconds: clip.duration.numerator / clip.duration.denominator,
+                    inPointSeconds: clip.inPoint.numerator / clip.inPoint.denominator,
+                    transform: clip.effects?.transform ?? null,
+                    captions: clip.effects?.captions ?? null,
+                    audio: clip.effects?.audio ?? null,
+                    color: clip.effects?.color ?? null,
+                  };
+                }),
+              })),
             },
             paths: Object.fromEntries(assets.filter((asset) => asset.bindingStatus === 'available').map((asset) => [asset.id, asset.absolutePath])),
             outFile: outputPath,
@@ -407,7 +517,8 @@ export class LocalMediaStore {
       : await dialog.showSaveDialog({ defaultPath: 'composition.mp4', filters: [{ name: 'MP4', extensions: ['mp4'] }] });
     if (result.canceled || !result.filePath) return { saved: false, path: null };
     await fs.copyFile(job.outputPath, result.filePath);
-    return { saved: true, path: result.filePath };
+    // Keep success boolean; avoid returning absolute filesystem paths to the renderer.
+    return { saved: true, path: null };
   }
 
   private projectFile(projectId: string): string {
@@ -420,14 +531,8 @@ export class LocalMediaStore {
       const assets = JSON.parse(raw) as DeviceMediaBinding[];
       const alive: DeviceMediaBinding[] = [];
       for (const a of assets) {
-        try {
-          await fs.access(a.absolutePath);
-          a.sha256 = a.sha256 ?? (await sha256File(a.absolutePath));
-          a.bindingStatus = 'available';
-          a.indexStatus = a.indexStatus ?? 'idle';
-        } catch {
-          a.bindingStatus = 'missing';
-        }
+        await this.refreshBinding(a);
+        a.indexStatus = a.indexStatus ?? 'idle';
         alive.push(a);
         this.byId.set(a.id, a);
       }

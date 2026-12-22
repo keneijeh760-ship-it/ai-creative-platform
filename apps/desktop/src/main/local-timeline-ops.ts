@@ -1,0 +1,704 @@
+import {
+  addRational,
+  compareRational,
+  rationalSeconds,
+  type ClipView,
+  type RationalTime,
+  type TrackKind,
+  type TrackRole,
+  type TrackView,
+} from '@acp/contracts';
+import { LocalProjectError } from './local-projects';
+import type { LocalLinkGroup, LocalProjectContent } from './local-project-content';
+
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const ZERO: RationalTime = { numerator: 0, denominator: 1 };
+const MAX_TRACK_NAME = 80;
+
+export interface LocalAddTrackPayload {
+  kind: TrackKind;
+  role?: TrackRole;
+  name?: string;
+  trackId?: string;
+}
+
+export interface LocalRenameTrackPayload {
+  trackId: string;
+  name: string;
+}
+
+export interface LocalReorderTracksPayload {
+  trackIds: string[];
+}
+
+export interface LocalRemoveTrackPayload {
+  trackId: string;
+  relocateToTrackId?: string;
+}
+
+export interface LocalLinkClipsPayload {
+  clipIds: string[];
+  groupId?: string;
+}
+
+export interface LocalUnlinkClipsPayload {
+  clipIds?: string[];
+  groupId?: string;
+}
+
+export function parseLinkGroups(value: unknown, clipIds: Set<string>): LocalLinkGroup[] {
+  if (value == null) return [];
+  if (!Array.isArray(value)) throw new LocalProjectError('This local project content is corrupt and was left unchanged.', 'CORRUPT');
+  const seenGroups = new Set<string>();
+  const seenClips = new Set<string>();
+  return value.map((item) => {
+    if (!item || typeof item !== 'object') throw new LocalProjectError('This local project content is corrupt and was left unchanged.', 'CORRUPT');
+    const record = item as Record<string, unknown>;
+    const id = assertUuid(record.id, 'This local project content is corrupt and was left unchanged.');
+    if (seenGroups.has(id) || !Array.isArray(record.clipIds) || record.clipIds.length < 2) {
+      throw new LocalProjectError('This local project content is corrupt and was left unchanged.', 'CORRUPT');
+    }
+    seenGroups.add(id);
+    const groupClips = record.clipIds.map((clipId) => assertUuid(clipId, 'This local project content is corrupt and was left unchanged.'));
+    if (new Set(groupClips).size !== groupClips.length) {
+      throw new LocalProjectError('This local project content is corrupt and was left unchanged.', 'CORRUPT');
+    }
+    for (const clipId of groupClips) {
+      if (!clipIds.has(clipId) || seenClips.has(clipId)) {
+        throw new LocalProjectError('This local project content is corrupt and was left unchanged.', 'CORRUPT');
+      }
+      seenClips.add(clipId);
+    }
+    return { id, clipIds: groupClips };
+  });
+}
+
+export function parseAddTrackPayload(value: unknown): LocalAddTrackPayload {
+  if (!value || typeof value !== 'object') throw new LocalProjectError('Invalid AddTrack payload', 'INVALID_INPUT');
+  const record = value as Record<string, unknown>;
+  if (record.kind !== 'VIDEO' && record.kind !== 'AUDIO') throw new LocalProjectError('Invalid track type', 'INVALID_INPUT');
+  const payload: LocalAddTrackPayload = { kind: record.kind };
+  if (record.role !== undefined) {
+    if (!isTrackRole(record.role)) throw new LocalProjectError('Invalid track identity', 'INVALID_INPUT');
+    payload.role = record.role;
+  }
+  if (record.name !== undefined) payload.name = parseTrackName(record.name);
+  if (record.trackId !== undefined) payload.trackId = assertUuid(record.trackId, 'Invalid track id');
+  return payload;
+}
+
+export function parseRenameTrackPayload(value: unknown): LocalRenameTrackPayload {
+  if (!value || typeof value !== 'object') throw new LocalProjectError('Invalid RenameTrack payload', 'INVALID_INPUT');
+  const record = value as Record<string, unknown>;
+  return { trackId: assertUuid(record.trackId, 'Invalid track id'), name: parseTrackName(record.name) };
+}
+
+export function parseReorderTracksPayload(value: unknown): LocalReorderTracksPayload {
+  if (!value || typeof value !== 'object') throw new LocalProjectError('Invalid ReorderTracks payload', 'INVALID_INPUT');
+  const record = value as Record<string, unknown>;
+  if (!Array.isArray(record.trackIds) || record.trackIds.length === 0) {
+    throw new LocalProjectError('Invalid reorder positions', 'INVALID_INPUT');
+  }
+  return { trackIds: record.trackIds.map((id) => assertUuid(id, 'Invalid track id')) };
+}
+
+export function parseRemoveTrackPayload(value: unknown): LocalRemoveTrackPayload {
+  if (!value || typeof value !== 'object') throw new LocalProjectError('Invalid RemoveTrack payload', 'INVALID_INPUT');
+  const record = value as Record<string, unknown>;
+  const payload: LocalRemoveTrackPayload = { trackId: assertUuid(record.trackId, 'Invalid track id') };
+  if (record.relocateToTrackId !== undefined) payload.relocateToTrackId = assertUuid(record.relocateToTrackId, 'Invalid track id');
+  return payload;
+}
+
+export function parseLinkClipsPayload(value: unknown): LocalLinkClipsPayload {
+  if (!value || typeof value !== 'object') throw new LocalProjectError('Invalid LinkClips payload', 'INVALID_INPUT');
+  const record = value as Record<string, unknown>;
+  if (!Array.isArray(record.clipIds) || record.clipIds.length < 2) {
+    throw new LocalProjectError('Link at least two clips.', 'INVALID_INPUT');
+  }
+  const clipIds = record.clipIds.map((id) => assertUuid(id, 'Invalid clip id'));
+  if (new Set(clipIds).size !== clipIds.length) throw new LocalProjectError('A clip cannot be linked twice in the same group.', 'INVALID_INPUT');
+  const payload: LocalLinkClipsPayload = { clipIds };
+  if (record.groupId !== undefined) payload.groupId = assertUuid(record.groupId, 'Invalid link group id');
+  return payload;
+}
+
+export function parseUnlinkClipsPayload(value: unknown): LocalUnlinkClipsPayload {
+  if (!value || typeof value !== 'object') throw new LocalProjectError('Invalid UnlinkClips payload', 'INVALID_INPUT');
+  const record = value as Record<string, unknown>;
+  const payload: LocalUnlinkClipsPayload = {};
+  if (record.groupId !== undefined) payload.groupId = assertUuid(record.groupId, 'Invalid link group id');
+  if (record.clipIds !== undefined) {
+    if (!Array.isArray(record.clipIds) || record.clipIds.length === 0) throw new LocalProjectError('Invalid clip id', 'INVALID_INPUT');
+    payload.clipIds = record.clipIds.map((id) => assertUuid(id, 'Invalid clip id'));
+  }
+  if (!payload.groupId && !payload.clipIds) throw new LocalProjectError('Choose a link group or clips to unlink.', 'INVALID_INPUT');
+  return payload;
+}
+
+export function applyAddTrack(
+  current: LocalProjectContent,
+  payload: LocalAddTrackPayload,
+  createId: () => string,
+): { content: LocalProjectContent; inverse: Record<string, unknown>; trackId: string } {
+  const trackId = payload.trackId ?? createId();
+  if (current.composition.tracks.some((track) => track.id === trackId)) {
+    throw new LocalProjectError('A track with this id already exists.', 'DUPLICATE');
+  }
+  const role = payload.role ?? (payload.kind === 'AUDIO' ? 'MUSIC' : 'BROLL');
+  assertRoleMatchesKind(payload.kind, role);
+  const name = payload.name ?? defaultTrackName(current, payload.kind);
+  const sortIndex = current.composition.tracks.reduce((max, track) => Math.max(max, track.sortIndex), -1) + 1;
+  const track: TrackView = { id: trackId, kind: payload.kind, role, name, sortIndex, muted: false, locked: false, clips: [] };
+  return {
+    trackId,
+    content: withTracks(current, [...current.composition.tracks, track]),
+    inverse: { type: 'RemoveTrack', payload: { trackId } },
+  };
+}
+
+export function applyRenameTrack(
+  current: LocalProjectContent,
+  payload: LocalRenameTrackPayload,
+): { content: LocalProjectContent; inverse: Record<string, unknown> } {
+  const track = requireTrack(current, payload.trackId);
+  return {
+    content: withTracks(
+      current,
+      current.composition.tracks.map((item) => (item.id === track.id ? { ...item, name: payload.name } : item)),
+    ),
+    inverse: { type: 'RenameTrack', payload: { trackId: track.id, name: track.name } },
+  };
+}
+
+export function applyReorderTracks(
+  current: LocalProjectContent,
+  payload: LocalReorderTracksPayload,
+): { content: LocalProjectContent; inverse: Record<string, unknown> } {
+  const existing = current.composition.tracks.map((track) => track.id);
+  if (payload.trackIds.length !== existing.length || new Set(payload.trackIds).size !== existing.length) {
+    throw new LocalProjectError('Invalid reorder positions', 'INVALID_INPUT');
+  }
+  if (payload.trackIds.some((id) => !existing.includes(id))) throw new LocalProjectError('Invalid reorder positions', 'INVALID_INPUT');
+  const byId = new Map(current.composition.tracks.map((track) => [track.id, track]));
+  const tracks = payload.trackIds.map((id, index) => ({ ...byId.get(id)!, sortIndex: index }));
+  return {
+    content: withTracks(current, tracks),
+    inverse: { type: 'ReorderTracks', payload: { trackIds: [...current.composition.tracks].sort((a, b) => a.sortIndex - b.sortIndex).map((track) => track.id) } },
+  };
+}
+
+export function applyRemoveTrack(
+  current: LocalProjectContent,
+  payload: LocalRemoveTrackPayload,
+): { content: LocalProjectContent; inverse: Record<string, unknown> } {
+  const track = requireTrack(current, payload.trackId);
+  const remaining = current.composition.tracks.filter((item) => item.id !== track.id);
+  if (!remaining.some((item) => item.kind === 'VIDEO') || !remaining.some((item) => item.kind === 'AUDIO')) {
+    throw new LocalProjectError('The timeline must keep at least one video track and one audio track.', 'INVALID_INPUT');
+  }
+  if (track.clips.length > 0 && !payload.relocateToTrackId) {
+    throw new LocalProjectError('This track still contains clips. Move them to another compatible track before removal.', 'INVALID_INPUT');
+  }
+  let nextTracks = remaining;
+  if (track.clips.length > 0) {
+    const target = requireTrack(current, payload.relocateToTrackId!);
+    if (target.id === track.id) throw new LocalProjectError('Choose a different track for the clips.', 'INVALID_INPUT');
+    if (target.kind !== track.kind) throw new LocalProjectError('Clips can only move to a compatible track.', 'INVALID_INPUT');
+    if (target.locked) throw new LocalProjectError('That track is locked', 'INVALID_INPUT');
+    const moved = track.clips.map((clip, index) => ({
+      ...clip,
+      trackId: target.id,
+      sortIndex: (target.clips.length === 0 ? 0 : Math.max(...target.clips.map((item) => item.sortIndex)) + 1) + index,
+    }));
+    nextTracks = remaining.map((item) => (item.id === target.id ? { ...item, clips: [...item.clips, ...moved] } : item));
+  }
+  return {
+    content: snapshotRestore(current, nextTracks, current.linkGroups),
+    inverse: restoreInverse(current),
+  };
+}
+
+export function applyLinkClips(
+  current: LocalProjectContent,
+  payload: LocalLinkClipsPayload,
+  createId: () => string,
+): { content: LocalProjectContent; inverse: Record<string, unknown>; groupId: string } {
+  const clips = payload.clipIds.map((clipId) => {
+    const found = findClip(current, clipId);
+    if (!found) throw new LocalProjectError('That clip was not found.', 'NOT_FOUND');
+    return found.clip;
+  });
+  for (const clip of clips) {
+    const existing = groupForClip(current, clip.id);
+    if (existing) throw new LocalProjectError('One of the selected clips is already linked. Unlink it first.', 'INVALID_INPUT');
+  }
+  const kinds = new Set(clips.map((clip) => current.composition.tracks.find((track) => track.id === clip.trackId)?.kind));
+  if (kinds.size < 2) throw new LocalProjectError('Link compatible video and audio clips.', 'INVALID_INPUT');
+  const groupId = payload.groupId ?? createId();
+  if (current.linkGroups.some((group) => group.id === groupId)) throw new LocalProjectError('A link group with this id already exists.', 'DUPLICATE');
+  const linkGroups = [...current.linkGroups, { id: groupId, clipIds: [...payload.clipIds] }];
+  return {
+    groupId,
+    content: withLinks(current, current.composition.tracks, linkGroups),
+    inverse: { type: 'UnlinkClips', payload: { groupId } },
+  };
+}
+
+export function applyUnlinkClips(
+  current: LocalProjectContent,
+  payload: LocalUnlinkClipsPayload,
+): { content: LocalProjectContent; inverse: Record<string, unknown> } {
+  let linkGroups = current.linkGroups;
+  if (payload.groupId) {
+    if (!linkGroups.some((group) => group.id === payload.groupId)) throw new LocalProjectError('That link group was not found.', 'NOT_FOUND');
+    linkGroups = linkGroups.filter((group) => group.id !== payload.groupId);
+  }
+  if (payload.clipIds) {
+    const removing = new Set(payload.clipIds);
+    linkGroups = linkGroups
+      .map((group) => ({ ...group, clipIds: group.clipIds.filter((clipId) => !removing.has(clipId)) }))
+      .filter((group) => group.clipIds.length >= 2);
+  }
+  if (JSON.stringify(linkGroups) === JSON.stringify(current.linkGroups)) {
+    throw new LocalProjectError('Those clips are not linked.', 'INVALID_INPUT');
+  }
+  return {
+    content: withLinks(current, current.composition.tracks, linkGroups),
+    inverse: restoreInverse(current),
+  };
+}
+
+export function applyRepairLinks(current: LocalProjectContent): { content: LocalProjectContent; inverse: Record<string, unknown> } {
+  const clipIds = new Set(allClips(current).map((clip) => clip.id));
+  const linkGroups = current.linkGroups
+    .map((group) => ({ ...group, clipIds: group.clipIds.filter((clipId) => clipIds.has(clipId)) }))
+    .filter((group) => group.clipIds.length >= 2);
+  return {
+    content: withLinks(current, current.composition.tracks, linkGroups),
+    inverse: restoreInverse(current),
+  };
+}
+
+export function applyLinkedMove(
+  current: LocalProjectContent,
+  payload: { clipId: string; start: RationalTime; trackId?: string },
+  fallback: (current: LocalProjectContent, payload: { clipId: string; start: RationalTime; trackId?: string }) => { content: LocalProjectContent; inverse: Record<string, unknown> },
+): { content: LocalProjectContent; inverse: Record<string, unknown> } {
+  const group = groupForClip(current, payload.clipId);
+  if (!group) return fallback(current, payload);
+  const found = findClip(current, payload.clipId);
+  if (!found) throw new LocalProjectError('That clip was not found.', 'NOT_FOUND');
+  const delta = subtractRational(payload.start, found.clip.start);
+  const members = group.clipIds.map((clipId) => findClip(current, clipId)!);
+  for (const member of members) {
+    if (member.track.locked) throw new LocalProjectError('That track is locked', 'INVALID_INPUT');
+    if (compareRational(addRational(member.clip.start, delta), ZERO) < 0) {
+      throw new LocalProjectError('Linked clips cannot move before the timeline origin.', 'INVALID_INPUT');
+    }
+  }
+  const movedPrimary = fallback(current, payload).content;
+  let next = movedPrimary;
+  for (const member of members) {
+    if (member.clip.id === payload.clipId) continue;
+    const start = addRational(member.clip.start, delta);
+    next = replaceClipInContent(next, { ...findClip(next, member.clip.id)!.clip, start });
+  }
+  return { content: { ...next, revision: current.revision + 1, linkGroups: current.linkGroups }, inverse: restoreInverse(current) };
+}
+
+export interface LinkedSplitReplayIds {
+  rightClipId?: string;
+  partnerRightClipIds?: Record<string, string>;
+  rightGroupId?: string;
+}
+
+/**
+ * Linked clips stay synchronised by timeline-to-source mapping:
+ * sourceTime(t) = inPoint + (t - start). A trim may change a partner only
+ * inside the timeline range actually removed or extended by the primary edit.
+ * Partner media outside that range is left unchanged. If preserving that
+ * invariant would require cutting a partner interior, the trim is rejected.
+ */
+export function applyLinkedTrim(
+  current: LocalProjectContent,
+  payload: { clipId: string; start?: RationalTime; duration?: RationalTime; inPoint?: RationalTime; outPoint?: RationalTime | null },
+  fallback: (
+    current: LocalProjectContent,
+    payload: { clipId: string; start?: RationalTime; duration?: RationalTime; inPoint?: RationalTime; outPoint?: RationalTime | null },
+  ) => { content: LocalProjectContent; inverse: Record<string, unknown> },
+): { content: LocalProjectContent; inverse: Record<string, unknown> } {
+  const group = groupForClip(current, payload.clipId);
+  if (!group) return fallback(current, payload);
+  const found = findClip(current, payload.clipId);
+  if (!found) throw new LocalProjectError('That clip was not found.', 'NOT_FOUND');
+  const nextPrimary = fallback(current, payload).content;
+  const trimmed = findClip(nextPrimary, payload.clipId)!.clip;
+  const oldStart = found.clip.start;
+  const oldEnd = addRational(found.clip.start, found.clip.duration);
+  const newStart = trimmed.start;
+  const newEnd = addRational(trimmed.start, trimmed.duration);
+  const slip = subtractRational(subtractRational(trimmed.inPoint, trimmed.start), subtractRational(found.clip.inPoint, found.clip.start));
+  let next = nextPrimary;
+  for (const clipId of group.clipIds) {
+    if (clipId === payload.clipId) continue;
+    const member = findClip(current, clipId);
+    if (!member) throw new LocalProjectError('That clip was not found.', 'NOT_FOUND');
+    if (member.track.locked) throw new LocalProjectError('That track is locked', 'INVALID_INPUT');
+    const updated = trimLinkedPartner(member.clip, oldStart, oldEnd, newStart, newEnd, slip);
+    if (compareRational(updated.start, ZERO) < 0 || compareRational(updated.duration, ZERO) <= 0 || compareRational(updated.inPoint, ZERO) < 0) {
+      throw new LocalProjectError('Linked trim would break synchronisation or source boundaries.', 'INVALID_INPUT');
+    }
+    assertSourceBounds(current, updated.assetId, updated.inPoint, updated.duration);
+    next = replaceClipInContent(next, updated);
+  }
+  return { content: { ...next, revision: current.revision + 1, linkGroups: current.linkGroups }, inverse: restoreInverse(current) };
+}
+
+export function applyLinkedSplit(
+  current: LocalProjectContent,
+  payload: { clipId: string; at: RationalTime },
+  createId: () => string,
+  fallback: (
+    current: LocalProjectContent,
+    payload: { clipId: string; at: RationalTime },
+    createId: () => string,
+    rightClipId?: string,
+  ) => { content: LocalProjectContent; inverse: Record<string, unknown>; rightClipId: string },
+  replay: LinkedSplitReplayIds = {},
+): {
+  content: LocalProjectContent;
+  inverse: Record<string, unknown>;
+  rightClipId: string;
+  partnerRightClipIds: Record<string, string>;
+  rightGroupId: string | null;
+} {
+  const group = groupForClip(current, payload.clipId);
+  const replaying = Boolean(replay.rightClipId);
+  if (group) {
+    for (const clipId of group.clipIds) {
+      const member = findClip(current, clipId);
+      if (!member) throw new LocalProjectError('That clip was not found.', 'NOT_FOUND');
+      if (member.track.locked) throw new LocalProjectError('That track is locked', 'INVALID_INPUT');
+      const end = addRational(member.clip.start, member.clip.duration);
+      if (compareRational(payload.at, member.clip.start) <= 0 || compareRational(payload.at, end) >= 0) {
+        throw new LocalProjectError('Linked split requires the playhead to be inside every linked clip.', 'INVALID_INPUT');
+      }
+    }
+  }
+  const rightClipId = replay.rightClipId ?? createId();
+  const partnerRightClipIds: Record<string, string> = {};
+  let rightGroupId: string | null = null;
+  if (group) {
+    const partners = group.clipIds.filter((clipId) => clipId !== payload.clipId);
+    if (replaying) {
+      if (!replay.rightGroupId || !replay.partnerRightClipIds) {
+        throw new LocalProjectError('The latest undone edit cannot be redone.', 'INVALID_INPUT');
+      }
+      for (const clipId of partners) {
+        const stored = replay.partnerRightClipIds[clipId];
+        if (!stored) throw new LocalProjectError('The latest undone edit cannot be redone.', 'INVALID_INPUT');
+        partnerRightClipIds[clipId] = stored;
+      }
+      rightGroupId = replay.rightGroupId;
+    } else {
+      for (const clipId of partners) partnerRightClipIds[clipId] = createId();
+      rightGroupId = createId();
+    }
+  }
+  const primary = fallback(current, payload, createId, rightClipId);
+  if (!group) {
+    return { ...primary, partnerRightClipIds, rightGroupId };
+  }
+  let next = primary.content;
+  const rightIds = [primary.rightClipId];
+  const leftIds = [payload.clipId];
+  for (const clipId of group.clipIds) {
+    if (clipId === payload.clipId) continue;
+    const split = fallback(next, { clipId, at: payload.at }, createId, partnerRightClipIds[clipId]);
+    next = split.content;
+    leftIds.push(clipId);
+    rightIds.push(split.rightClipId);
+  }
+  const linkGroups = current.linkGroups.filter((item) => item.id !== group.id);
+  if (leftIds.length >= 2) linkGroups.push({ id: group.id, clipIds: leftIds });
+  if (rightIds.length >= 2) linkGroups.push({ id: rightGroupId!, clipIds: rightIds });
+  return {
+    rightClipId: primary.rightClipId,
+    partnerRightClipIds,
+    rightGroupId,
+    content: withLinks({ ...next, revision: current.revision }, next.composition.tracks, linkGroups),
+    inverse: restoreInverse(current),
+  };
+}
+
+export function applyLinkedRemove(
+  current: LocalProjectContent,
+  payload: { clipId: string },
+  fallback: (current: LocalProjectContent, payload: { clipId: string }) => { content: LocalProjectContent; inverse: Record<string, unknown> },
+): { content: LocalProjectContent; inverse: Record<string, unknown> } {
+  const group = groupForClip(current, payload.clipId);
+  if (!group) return fallback(current, payload);
+  let next = current;
+  for (const clipId of group.clipIds) {
+    next = fallback({ ...next, revision: current.revision }, { clipId }).content;
+  }
+  const linkGroups = current.linkGroups.filter((item) => item.id !== group.id);
+  return {
+    content: withLinks({ ...next, revision: current.revision }, next.composition.tracks, linkGroups),
+    inverse: restoreInverse(current),
+  };
+}
+
+export function restoreTimeline(current: LocalProjectContent, payload: unknown): LocalProjectContent {
+  if (!payload || typeof payload !== 'object') throw new LocalProjectError('The latest local edit cannot be undone.', 'INVALID_INPUT');
+  const record = payload as Record<string, unknown>;
+  if (!Array.isArray(record.tracks)) throw new LocalProjectError('The latest local edit cannot be undone.', 'INVALID_INPUT');
+  const tracks = record.tracks.map(parseTrackSnapshot);
+  const clipIds = new Set(tracks.flatMap((track) => track.clips.map((clip) => clip.id)));
+  const linkGroups = parseLinkGroups(record.linkGroups ?? [], clipIds);
+  return {
+    ...current,
+    revision: current.revision + 1,
+    composition: { ...current.composition, tracks },
+    linkGroups,
+  };
+}
+
+export function syncLinkedClipIds(content: LocalProjectContent): LocalProjectContent {
+  const partner = new Map<string, string | null>();
+  for (const clip of allClips(content)) partner.set(clip.id, null);
+  for (const group of content.linkGroups) {
+    for (const clipId of group.clipIds) {
+      partner.set(clipId, group.clipIds.find((id) => id !== clipId) ?? null);
+    }
+  }
+  return {
+    ...content,
+    composition: {
+      ...content.composition,
+      tracks: content.composition.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((clip) => ({ ...clip, linkedClipId: partner.get(clip.id) ?? null })),
+      })),
+    },
+  };
+}
+
+function restoreInverse(current: LocalProjectContent): Record<string, unknown> {
+  return {
+    type: 'RestoreTimeline',
+    payload: {
+      tracks: current.composition.tracks.map((track) => ({ ...track, clips: track.clips.map((clip) => ({ ...clip, effects: null })) })),
+      linkGroups: current.linkGroups,
+    },
+  };
+}
+
+function snapshotRestore(current: LocalProjectContent, tracks: TrackView[], linkGroups: LocalLinkGroup[]): LocalProjectContent {
+  return withLinks(current, tracks, linkGroups);
+}
+
+function withTracks(current: LocalProjectContent, tracks: TrackView[]): LocalProjectContent {
+  return withLinks(current, tracks, current.linkGroups);
+}
+
+function withLinks(current: LocalProjectContent, tracks: TrackView[], linkGroups: LocalLinkGroup[]): LocalProjectContent {
+  return syncLinkedClipIds({
+    ...current,
+    revision: current.revision + 1,
+    composition: { ...current.composition, tracks },
+    linkGroups,
+  });
+}
+
+function requireTrack(current: LocalProjectContent, trackId: string): TrackView {
+  const track = current.composition.tracks.find((item) => item.id === trackId);
+  if (!track) throw new LocalProjectError('That track was not found.', 'NOT_FOUND');
+  return track;
+}
+
+function defaultTrackName(current: LocalProjectContent, kind: TrackKind): string {
+  const count = current.composition.tracks.filter((track) => track.kind === kind).length + 1;
+  return kind === 'AUDIO' ? `A${count}` : `V${count}`;
+}
+
+function assertRoleMatchesKind(kind: TrackKind, role: TrackRole): void {
+  const audio = role === 'PRIMARY_AUDIO' || role === 'MUSIC' || role === 'SFX';
+  if (kind === 'AUDIO' && !audio) throw new LocalProjectError('Invalid track identity', 'INVALID_INPUT');
+  if (kind === 'VIDEO' && audio) throw new LocalProjectError('Invalid track identity', 'INVALID_INPUT');
+}
+
+function parseTrackName(value: unknown): string {
+  if (typeof value !== 'string') throw new LocalProjectError('Invalid track name', 'INVALID_INPUT');
+  const name = value.trim();
+  if (!name || name.length > MAX_TRACK_NAME) throw new LocalProjectError('Invalid track name', 'INVALID_INPUT');
+  return name;
+}
+
+function groupForClip(current: LocalProjectContent, clipId: string): LocalLinkGroup | undefined {
+  return current.linkGroups.find((group) => group.clipIds.includes(clipId));
+}
+
+function allClips(current: LocalProjectContent): ClipView[] {
+  return current.composition.tracks.flatMap((track) => track.clips);
+}
+
+function findClip(current: LocalProjectContent, clipId: string): { track: TrackView; clip: ClipView } | null {
+  for (const track of current.composition.tracks) {
+    const clip = track.clips.find((item) => item.id === clipId);
+    if (clip) return { track, clip };
+  }
+  return null;
+}
+
+function replaceClipInContent(current: LocalProjectContent, clip: ClipView): LocalProjectContent {
+  return {
+    ...current,
+    composition: {
+      ...current.composition,
+      tracks: current.composition.tracks.map((track) =>
+        track.id === clip.trackId ? { ...track, clips: track.clips.map((item) => (item.id === clip.id ? clip : item)) } : track,
+      ),
+    },
+  };
+}
+
+function trimLinkedPartner(
+  clip: ClipView,
+  oldStart: RationalTime,
+  oldEnd: RationalTime,
+  newStart: RationalTime,
+  newEnd: RationalTime,
+  slip: RationalTime,
+): ClipView {
+  let start = clip.start;
+  let duration = clip.duration;
+  let inPoint = clip.inPoint;
+  let outPoint = clip.outPoint;
+  const originalEnd = addRational(clip.start, clip.duration);
+  let changed = false;
+
+  if (compareRational(newStart, oldStart) > 0 && overlaps(start, originalEnd, oldStart, newStart)) {
+    if (compareRational(clip.start, oldStart) < 0) {
+      throw new LocalProjectError('Linked trim would break synchronisation or source boundaries.', 'INVALID_INPUT');
+    }
+    if (compareRational(start, newStart) < 0) {
+      const delta = subtractRational(newStart, start);
+      inPoint = addRational(inPoint, delta);
+      duration = subtractRational(originalEnd, newStart);
+      start = newStart;
+      changed = true;
+    }
+  } else if (compareRational(newStart, oldStart) < 0 && compareRational(clip.start, oldStart) === 0) {
+    const delta = subtractRational(oldStart, newStart);
+    start = newStart;
+    inPoint = subtractRational(inPoint, delta);
+    duration = addRational(duration, delta);
+    changed = true;
+  } else if (compareRational(newStart, oldStart) < 0 && compareRational(clip.start, oldStart) < 0 && compareRational(originalEnd, oldStart) > 0) {
+    throw new LocalProjectError('Linked trim would break synchronisation or source boundaries.', 'INVALID_INPUT');
+  }
+
+  const endAfterHead = addRational(start, duration);
+  if (compareRational(newEnd, oldEnd) < 0 && overlaps(start, endAfterHead, newEnd, oldEnd)) {
+    if (compareRational(originalEnd, oldEnd) > 0) {
+      throw new LocalProjectError('Linked trim would break synchronisation or source boundaries.', 'INVALID_INPUT');
+    }
+    if (compareRational(start, newEnd) >= 0) {
+      throw new LocalProjectError('Linked trim would break synchronisation or source boundaries.', 'INVALID_INPUT');
+    }
+    if (compareRational(endAfterHead, newEnd) > 0) {
+      duration = subtractRational(newEnd, start);
+      changed = true;
+    }
+  } else if (compareRational(newEnd, oldEnd) > 0 && compareRational(originalEnd, oldEnd) === 0) {
+    duration = addRational(duration, subtractRational(newEnd, oldEnd));
+    changed = true;
+  } else if (compareRational(newEnd, oldEnd) > 0 && compareRational(clip.start, oldEnd) < 0 && compareRational(originalEnd, oldEnd) > 0) {
+    throw new LocalProjectError('Linked trim would break synchronisation or source boundaries.', 'INVALID_INPUT');
+  }
+
+  if (compareRational(slip, ZERO) !== 0) {
+    inPoint = addRational(inPoint, slip);
+    changed = true;
+  }
+  if (!changed) return clip;
+  if (outPoint != null || compareRational(slip, ZERO) !== 0 || compareRational(duration, clip.duration) !== 0 || compareRational(inPoint, clip.inPoint) !== 0) {
+    outPoint = outPoint == null && compareRational(slip, ZERO) === 0 ? null : addRational(inPoint, duration);
+  }
+  return { ...clip, start, duration, inPoint, outPoint };
+}
+
+function overlaps(start: RationalTime, end: RationalTime, rangeStart: RationalTime, rangeEnd: RationalTime): boolean {
+  return compareRational(start, rangeEnd) < 0 && compareRational(rangeStart, end) < 0;
+}
+
+function assertSourceBounds(current: LocalProjectContent, assetId: string, inPoint: RationalTime, duration: RationalTime): void {
+  const asset = current.assets.find((item) => item.id === assetId);
+  if (!asset) throw new LocalProjectError('That local media is not in this project.', 'NOT_FOUND');
+  if (asset.durationSeconds == null || !(asset.durationSeconds > 0)) return;
+  const mediaEnd = rationalSeconds(asset.durationSeconds);
+  const sourceEnd = addRational(inPoint, duration);
+  if (compareRational(inPoint, mediaEnd) > 0 || compareRational(sourceEnd, mediaEnd) > 0) {
+    throw new LocalProjectError('Trim exceeds the source media boundaries.', 'INVALID_INPUT');
+  }
+}
+
+function parseTrackSnapshot(value: unknown): TrackView {
+  if (!value || typeof value !== 'object') throw new LocalProjectError('The latest local edit cannot be undone.', 'INVALID_INPUT');
+  const record = value as Record<string, unknown>;
+  if ((record.kind !== 'VIDEO' && record.kind !== 'AUDIO') || typeof record.name !== 'string' || !Array.isArray(record.clips)) {
+    throw new LocalProjectError('The latest local edit cannot be undone.', 'INVALID_INPUT');
+  }
+  return {
+    id: assertUuid(record.id, 'Invalid track id'),
+    kind: record.kind,
+    role: isTrackRole(record.role) ? record.role : record.kind === 'AUDIO' ? 'PRIMARY_AUDIO' : 'PRIMARY_VIDEO',
+    name: record.name,
+    sortIndex: Number(record.sortIndex),
+    muted: Boolean(record.muted),
+    locked: Boolean(record.locked),
+    clips: record.clips.map(parseClipSnapshot),
+  };
+}
+
+function parseClipSnapshot(value: unknown): ClipView {
+  if (!value || typeof value !== 'object') throw new LocalProjectError('The latest local edit cannot be undone.', 'INVALID_INPUT');
+  const record = value as Record<string, unknown>;
+  return {
+    id: assertUuid(record.id, 'Invalid clip id'),
+    trackId: assertUuid(record.trackId, 'Invalid track id'),
+    assetId: assertUuid(record.assetId, 'Invalid asset id'),
+    linkedClipId: record.linkedClipId == null ? null : assertUuid(record.linkedClipId, 'Invalid clip id'),
+    sortIndex: Number(record.sortIndex),
+    start: parseRational(record.start),
+    duration: parseRational(record.duration),
+    inPoint: parseRational(record.inPoint),
+    outPoint: record.outPoint == null ? null : parseRational(record.outPoint),
+    label: typeof record.label === 'string' ? record.label : null,
+    effects: null,
+  };
+}
+
+function parseRational(value: unknown): RationalTime {
+  if (!value || typeof value !== 'object') throw new LocalProjectError('Invalid timeline position', 'INVALID_INPUT');
+  const record = value as Record<string, unknown>;
+  if (!Number.isInteger(record.numerator) || !Number.isInteger(record.denominator) || (record.denominator as number) <= 0) {
+    throw new LocalProjectError('Invalid timeline position', 'INVALID_INPUT');
+  }
+  return { numerator: record.numerator as number, denominator: record.denominator as number };
+}
+
+function subtractRational(a: RationalTime, b: RationalTime): RationalTime {
+  return { numerator: a.numerator * b.denominator - b.numerator * a.denominator, denominator: a.denominator * b.denominator };
+}
+
+function assertUuid(value: unknown, message: string): string {
+  if (typeof value !== 'string' || !UUID_V4.test(value)) throw new LocalProjectError(message, message.includes('corrupt') ? 'CORRUPT' : 'INVALID_INPUT');
+  return value.toLowerCase();
+}
+
+function isTrackRole(value: unknown): value is TrackRole {
+  return value === 'PRIMARY_VIDEO' || value === 'BROLL' || value === 'PRIMARY_AUDIO' || value === 'MUSIC' || value === 'SFX';
+}

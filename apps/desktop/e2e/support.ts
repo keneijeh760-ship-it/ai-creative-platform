@@ -45,7 +45,16 @@ export async function verifyEmailViaMailpit(email: string): Promise<void> {
   expect(await res.text()).toContain('Email verified');
 }
 
+export async function openSignIn(page: Page): Promise<void> {
+  await expect(page.getByRole('heading', { name: /^(Local projects|Sign in)$/ })).toBeVisible();
+  if (await page.getByRole('heading', { name: 'Local projects', exact: true }).isVisible()) {
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  }
+  await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
+}
+
 export async function register(page: Page, email: string, name = 'E2E Tester'): Promise<void> {
+  await openSignIn(page);
   await page.getByRole('button', { name: 'Create an account' }).click();
   await page.getByLabel('Your name').fill(name);
   await page.getByLabel('Email').fill(email);

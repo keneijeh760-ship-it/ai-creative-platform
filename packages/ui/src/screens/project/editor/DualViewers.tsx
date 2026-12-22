@@ -1,4 +1,4 @@
-import type { AssetView, CompositionView, ProjectDetailView } from '@acp/contracts';
+import type { AssetView, CompositionView } from '@acp/contracts';
 import { rationalToSeconds } from '@acp/contracts';
 import { useEffect, useMemo } from 'react';
 import { EmptyState } from '../../../components/primitives';
@@ -16,7 +16,7 @@ export function DualViewers({
   onPlayingChange,
   onPlayheadChange,
 }: {
-  project: ProjectDetailView;
+  project: { composition: CompositionView | null; assets: AssetView[] };
   selectedAssetId: string | null;
   selectedLocalId: string | null;
   localAssets: LocalMediaAsset[];
@@ -191,10 +191,10 @@ function ViewerStage({
   url: string | undefined;
   emptyTitle: string;
 }) {
-  if (asset?.locality === 'LOCAL_ONLY' && (!local || local.bindingStatus === 'missing')) {
+  if (asset?.locality === 'LOCAL_ONLY' && (!local || local.bindingStatus !== 'available')) {
     return (
       <div className="preview-stage">
-        <EmptyState title="Media offline">Locate the original file in the Inspector to preview this clip.</EmptyState>
+        <EmptyState title="Media offline">Locate the original file to preview this clip.</EmptyState>
       </div>
     );
   }

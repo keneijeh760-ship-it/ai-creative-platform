@@ -6,7 +6,7 @@ import { Button, Field, Notice, TextInput } from '../components/primitives';
 
 type Mode = 'signIn' | 'register';
 
-export function AuthScreen({ notice }: { notice: string | null }) {
+export function AuthScreen({ notice, onBack }: { notice: string | null; onBack?: () => void }) {
   const api = useApi();
   const { signIn, platform } = useSession();
   const [mode, setMode] = useState<Mode>('signIn');
@@ -43,6 +43,11 @@ export function AuthScreen({ notice }: { notice: string | null }) {
           <span className="brand-mark" aria-hidden="true" />
           <span>Creative Studio</span>
         </div>
+        {onBack ? (
+          <Button variant="ghost" onClick={onBack}>
+            Back to local projects
+          </Button>
+        ) : null}
         <h1>{mode === 'signIn' ? 'Sign in' : 'Create your account'}</h1>
         {notice ? <Notice tone="info">{notice}</Notice> : null}
         {error ? <Notice tone="error">{error}</Notice> : null}

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { assertServicesUp, launchApp, newUserDataDir, register, uniqueEmail, verifyEmailViaMailpit } from './support';
+import { assertServicesUp, launchApp, newUserDataDir, openSignIn, register, uniqueEmail, verifyEmailViaMailpit } from './support';
 
 test.beforeAll(assertServicesUp);
 
@@ -15,7 +15,7 @@ test('register, verify, create a project, edit the brief, switch modes and resto
   const email = uniqueEmail();
   let { app, page } = await launchApp(userDataDir);
 
-  await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Local projects', exact: true })).toBeVisible();
   await register(page, email);
 
   const banner = page.getByText('to run AI jobs');
@@ -84,6 +84,7 @@ test('a second session sees the project read-only while the first holds the edit
   await expect(first.page.getByRole('button', { name: 'Save brief' })).toBeVisible();
 
   const second = await launchApp(await newUserDataDir());
+  await openSignIn(second.page);
   await second.page.getByLabel('Email').fill(email);
   await second.page.getByLabel('Password').fill('correct horse battery staple');
   await second.page.getByRole('button', { name: 'Sign in' }).click();

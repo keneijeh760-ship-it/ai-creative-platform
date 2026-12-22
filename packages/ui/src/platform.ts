@@ -12,7 +12,7 @@ export interface LocalMediaAsset {
   projectId: string;
   locality: 'LOCAL_ONLY';
   fileName: string;
-  bindingStatus: 'available' | 'missing';
+  bindingStatus: 'available' | 'missing' | 'unreadable' | 'unsupported';
   mimeType: string;
   kind: LocalMediaKind;
   sizeBytes: number;
@@ -68,6 +68,60 @@ export interface LocalRenderJobView {
   error: string | null;
 }
 
+export interface LocalProjectManifest {
+  schemaVersion: 1;
+  projectId: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LocalProjectIssue {
+  projectId: string;
+  reason: 'corrupt' | 'unsupported' | 'incomplete';
+  message: string;
+}
+
+export interface LocalProjectList {
+  projects: LocalProjectManifest[];
+  issues: LocalProjectIssue[];
+}
+
+export interface LocalContentAssetView {
+  id: string;
+  kind: 'VIDEO' | 'AUDIO' | 'IMAGE';
+  fileName: string;
+  mimeType: string;
+  sha256: string;
+  durationSeconds: number | null;
+  width: number | null;
+  height: number | null;
+}
+
+export interface LocalProjectContentView {
+  schemaVersion: 1;
+  projectId: string;
+  revision: number;
+  composition: CompositionView;
+  assets: LocalContentAssetView[];
+  linkGroups?: Array<{ id: string; clipIds: string[] }>;
+}
+
+export interface LocalAddClipResultView {
+  content: LocalProjectContentView;
+  clipId: string;
+  revision: number;
+}
+
+export interface LocalHistoryView {
+  canUndo: boolean;
+  canRedo: boolean;
+  undoCount: number;
+  redoCount: number;
+  revision: number;
+  retentionPolicy: 'retain-all-committed-operations';
+}
+
 export interface PlatformAdapter {
   readonly kind: 'desktop' | 'web';
   readonly apiBaseUrl: string;
@@ -98,4 +152,41 @@ export interface PlatformAdapter {
   getLocalRenderJob?(jobId: string): Promise<LocalRenderJobView | null>;
   cancelLocalRender?(jobId: string): Promise<void>;
   exportLocalRender?(jobId: string): Promise<{ saved: boolean; path: string | null }>;
+  listLocalProjects?(): Promise<LocalProjectList>;
+  createLocalProject?(name: string): Promise<LocalProjectManifest>;
+  renameLocalProject?(projectId: string, name: string): Promise<LocalProjectManifest>;
+  getLocalProject?(projectId: string): Promise<LocalProjectManifest>;
+  getLocalProjectContent?(projectId: string): Promise<LocalProjectContentView>;
+  importLocalProjectMedia?(projectId: string): Promise<LocalMediaAsset[]>;
+  addLocalClip?(projectId: string, payload: { assetId: string; trackKind?: 'VIDEO' | 'AUDIO'; start?: { numerator: number; denominator: number } }): Promise<LocalAddClipResultView>;
+  moveLocalClip?(projectId: string, payload: { clipId: string; start: { numerator: number; denominator: number }; trackId?: string }): Promise<LocalProjectContentView>;
+  trimLocalClip?(
+    projectId: string,
+    payload: {
+      clipId: string;
+      start?: { numerator: number; denominator: number };
+      duration?: { numerator: number; denominator: number };
+      inPoint?: { numerator: number; denominator: number };
+      outPoint?: { numerator: number; denominator: number } | null;
+    },
+  ): Promise<LocalProjectContentView>;
+  splitLocalClip?(projectId: string, payload: { clipId: string; at: { numerator: number; denominator: number } }): Promise<LocalProjectContentView>;
+  removeLocalClip?(projectId: string, payload: { clipId: string }): Promise<LocalProjectContentView>;
+  undoLocalEdit?(projectId: string): Promise<LocalProjectContentView>;
+  redoLocalEdit?(projectId: string): Promise<LocalProjectContentView>;
+  getLocalProjectHistory?(projectId: string): Promise<LocalHistoryView>;
+  checkpointLocalProject?(projectId: string): Promise<{ id: string; contentRevision: number }>;
+  relinkLocalProjectMedia?(projectId: string, assetId: string): Promise<
+    | { status: 'canceled' }
+    | { status: 'relinked'; asset: LocalMediaAsset }
+    | { status: 'needs_confirmation'; fileName: string; reason: string }
+  >;
+  confirmLocalProjectRelink?(projectId: string, assetId: string, confirmed: boolean): Promise<LocalMediaAsset | null>;
+  addLocalTrack?(projectId: string, payload: { kind: 'VIDEO' | 'AUDIO'; name?: string }): Promise<LocalProjectContentView>;
+  renameLocalTrack?(projectId: string, payload: { trackId: string; name: string }): Promise<LocalProjectContentView>;
+  reorderLocalTracks?(projectId: string, payload: { trackIds: string[] }): Promise<LocalProjectContentView>;
+  removeLocalTrack?(projectId: string, payload: { trackId: string; relocateToTrackId?: string }): Promise<LocalProjectContentView>;
+  linkLocalClips?(projectId: string, payload: { clipIds: string[] }): Promise<LocalProjectContentView>;
+  unlinkLocalClips?(projectId: string, payload: { clipIds?: string[]; groupId?: string }): Promise<LocalProjectContentView>;
+  repairLocalLinks?(projectId: string): Promise<LocalProjectContentView>;
 }

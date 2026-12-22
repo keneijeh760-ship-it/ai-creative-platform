@@ -1,5 +1,5 @@
-import type { ClipView, CompositionView, ProjectDetailView } from '@acp/contracts';
-import { rationalSeconds, rationalToSeconds } from '@acp/contracts';
+import type { ClipView, CompositionView } from '@acp/contracts';
+import { compareRational, rationalSeconds, rationalToSeconds } from '@acp/contracts';
 import { useRef, useState } from 'react';
 import { Button, EmptyState } from '../../../components/primitives';
 import type { ProjectCommands } from '../../../hooks/useProjectCommands';
@@ -11,6 +11,11 @@ const MIN_CLIP = 0.1;
 
 type DragMode = 'move' | 'trim-in' | 'trim-out';
 
+export interface TimelineProjectView {
+  composition: CompositionView | null;
+  assets: Array<{ id: string; kind: string; fileName: string | null }>;
+}
+
 export function TimelinePanel({
   project,
   playheadSeconds,
@@ -19,14 +24,22 @@ export function TimelinePanel({
   commands,
   onSelectClip,
   onPlayheadChange,
+  clipEditing = true,
+  rippleDelete = true,
+  showRemove = false,
+  requireInteriorSplit = false,
 }: {
-  project: ProjectDetailView;
+  project: TimelineProjectView;
   playheadSeconds: number;
   selectedClipId: string | null;
   canEdit: boolean;
   commands: ProjectCommands;
   onSelectClip: (clipId: string | null) => void;
   onPlayheadChange: (t: number) => void;
+  clipEditing?: boolean;
+  rippleDelete?: boolean;
+  showRemove?: boolean;
+  requireInteriorSplit?: boolean;
 }) {
   const composition = project.composition;
   const duration = Math.max(10, compositionDuration(composition), playheadSeconds + 1);
@@ -51,6 +64,15 @@ export function TimelinePanel({
   };
 
   const clipCount = composition ? composition.tracks.reduce((n, t) => n + t.clips.length, 0) : 0;
+  const selectedClip = selectedClipId && composition ? composition.tracks.flatMap((track) => track.clips).find((clip) => clip.id === selectedClipId) : undefined;
+  const splitAt = rationalSeconds(playheadSeconds);
+  const canSplit =
+    !!selectedClip &&
+    (!requireInteriorSplit ||
+      (compareRational(splitAt, selectedClip.start) > 0 && compareRational(splitAt, {
+        numerator: selectedClip.start.numerator * selectedClip.duration.denominator + selectedClip.duration.numerator * selectedClip.start.denominator,
+        denominator: selectedClip.start.denominator * selectedClip.duration.denominator,
+      }) < 0));
   const tracks = composition
     ? [...composition.tracks].sort((a, b) => {
         if (a.kind !== b.kind) return a.kind === 'VIDEO' ? -1 : 1;
@@ -77,22 +99,38 @@ export function TimelinePanel({
         <span className="timeline-tool">Blade</span>
         <span className="timeline-timecode">{formatTimecode(playheadSeconds)}</span>
         <span className="panel-meta">{composition ? `${clipCount} ${clipCount === 1 ? 'clip' : 'clips'}` : 'No composition yet'}</span>
-        {canEdit && selectedClipId ? (
+        {canEdit && clipEditing && selectedClipId ? (
           <>
             <Button
               variant="ghost"
               busy={commands.busy === 'SplitClip'}
+              disabled={!canSplit}
               onClick={() => void commands.run('SplitClip', { clipId: selectedClipId, at: rationalSeconds(playheadSeconds) })}
             >
               Split
             </Button>
-            <Button
-              variant="ghost"
-              busy={commands.busy === 'RippleDeleteRange'}
-              onClick={() => void rippleSelected(composition, selectedClipId, commands, onSelectClip)}
-            >
-              Ripple delete
-            </Button>
+            {rippleDelete ? (
+              <Button
+                variant="ghost"
+                busy={commands.busy === 'RippleDeleteRange'}
+                onClick={() => void rippleSelected(composition, selectedClipId, commands, onSelectClip)}
+              >
+                Ripple delete
+              </Button>
+            ) : null}
+            {showRemove ? (
+              <Button
+                variant="ghost"
+                busy={commands.busy === 'RemoveClip'}
+                onClick={() =>
+                  void commands.run('RemoveClip', { clipId: selectedClipId }).then((result) => {
+                    if (result) onSelectClip(null);
+                  })
+                }
+              >
+                Remove
+              </Button>
+            ) : null}
           </>
         ) : null}
       </div>
@@ -165,7 +203,7 @@ export function TimelinePanel({
                       aria-pressed={clip.id === selectedClipId}
                       onClick={() => onSelectClip(clip.id)}
                       onMouseDown={(e) => {
-                        if (!canEdit || track.locked) return;
+                        if (!canEdit || !clipEditing || track.locked) return;
                         e.preventDefault();
                         e.stopPropagation();
                         onSelectClip(clip.id);

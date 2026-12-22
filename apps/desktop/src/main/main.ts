@@ -3,10 +3,14 @@ import { pathToFileURL } from 'node:url';
 import { BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent, app, ipcMain, net, protocol, session, shell } from 'electron';
 import type { CompositionView } from '@acp/contracts';
 import { type DesktopConfig, IPC } from '../shared/bridge';
+import { parseAddClipInput, parseConfirmFlag, parseLocalAddClipResult, parseLocalAssetId, parseLocalCheckpointResult, parseLocalEditInput, parseLocalHistoryView, parseLocalProjectContentView } from '../shared/local-content-view';
+import { parseLocalProjectId, parseLocalProjectList, parseLocalProjectName, parseLocalProjectView } from '../shared/local-project-view';
 import { contentSecurityPolicy, loadMainConfig } from './config';
 import { installCrashLogging } from './crash-log';
 import { assertAllowedDownloadUrl, saveRemoteFile } from './downloads';
 import { LocalMediaStore } from './local-media';
+import { LocalProjectContentStore } from './local-project-content';
+import { LocalProjectError, LocalProjectStore } from './local-projects';
 import { SessionStore } from './session-store';
 
 const APP_SCHEME = 'app';
@@ -35,6 +39,8 @@ installCrashLogging();
 let mainWindow: BrowserWindow | null = null;
 const sessionStore = new SessionStore(join(app.getPath('userData'), 'session.bin'));
 let localMedia: LocalMediaStore | null = null;
+let localProjects: LocalProjectStore | null = null;
+let localContent: LocalProjectContentStore | null = null;
 
 function isRendererUrl(url: string): boolean {
   try {
@@ -196,6 +202,279 @@ function registerIpc(): void {
     if (!localMedia || typeof jobId !== 'string') throw new Error('Invalid render job');
     return localMedia.exportRender(jobId, BrowserWindow.fromWebContents(event.sender));
   });
+  ipcMain.handle(IPC.localProjectsList, async (event) => {
+    assertTrustedSender(event);
+    if (!localProjects) throw new Error('Local project store not ready');
+    return parseLocalProjectList(await localProjects.list());
+  });
+  ipcMain.handle(IPC.localProjectsCreate, async (event, name: unknown) => {
+    assertTrustedSender(event);
+    if (!localProjects) throw new Error('Local project store not ready');
+    try {
+      return parseLocalProjectView(await localProjects.create(parseLocalProjectName(name)));
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectsRename, async (event, projectId: unknown, name: unknown) => {
+    assertTrustedSender(event);
+    if (!localProjects) throw new Error('Local project store not ready');
+    try {
+      return parseLocalProjectView(
+        await localProjects.updateName(parseLocalProjectId(projectId), parseLocalProjectName(name)),
+      );
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectsGet, async (event, projectId: unknown) => {
+    assertTrustedSender(event);
+    if (!localProjects) throw new Error('Local project store not ready');
+    try {
+      return parseLocalProjectView(await localProjects.get(parseLocalProjectId(projectId)));
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectContentGet, async (event, projectId: unknown) => {
+    assertTrustedSender(event);
+    if (!localContent) throw new Error('Local project content store not ready');
+    try {
+      return parseLocalProjectContentView(await localContent.open(parseLocalProjectId(projectId)));
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectMediaImport, async (event, projectId: unknown) => {
+    assertTrustedSender(event);
+    if (!localMedia || !localContent) throw new Error('Local project content store not ready');
+    const id = parseLocalProjectId(projectId);
+    try {
+      const imported = await localMedia.importWithDialog(id, BrowserWindow.fromWebContents(event.sender));
+      if (imported.length > 0) {
+        await localContent.recordImportedAssets(
+          id,
+          imported.map((asset) => ({
+            id: asset.id,
+            kind: asset.kind,
+            fileName: asset.fileName,
+            mimeType: asset.mimeType,
+            sha256: asset.sha256,
+            durationSeconds: asset.durationSeconds,
+            width: asset.width,
+            height: asset.height,
+          })),
+        );
+      }
+      return localMedia.list(id);
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+
+  ipcMain.handle(IPC.localProjectAddClip, async (event, projectId: unknown, payload: unknown) => {
+    assertTrustedSender(event);
+    if (!localContent) throw new Error('Local project content store not ready');
+    try {
+      return parseLocalAddClipResult(await localContent.addClip(parseLocalProjectId(projectId), parseAddClipInput(payload)));
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectMoveClip, async (event, projectId: unknown, payload: unknown) => {
+    assertTrustedSender(event);
+    if (!localContent) throw new Error('Local project content store not ready');
+    try {
+      return parseLocalProjectContentView(await localContent.moveClip(parseLocalProjectId(projectId), parseLocalEditInput(payload, 'MoveClip')));
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectTrimClip, async (event, projectId: unknown, payload: unknown) => {
+    assertTrustedSender(event);
+    if (!localContent) throw new Error('Local project content store not ready');
+    try {
+      return parseLocalProjectContentView(await localContent.trimClip(parseLocalProjectId(projectId), parseLocalEditInput(payload, 'TrimClip')));
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectSplitClip, async (event, projectId: unknown, payload: unknown) => {
+    assertTrustedSender(event);
+    if (!localContent) throw new Error('Local project content store not ready');
+    try {
+      return parseLocalProjectContentView(await localContent.splitClip(parseLocalProjectId(projectId), parseLocalEditInput(payload, 'SplitClip')));
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectRemoveClip, async (event, projectId: unknown, payload: unknown) => {
+    assertTrustedSender(event);
+    if (!localContent) throw new Error('Local project content store not ready');
+    try {
+      return parseLocalProjectContentView(await localContent.removeClip(parseLocalProjectId(projectId), parseLocalEditInput(payload, 'RemoveClip')));
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectUndo, async (event, projectId: unknown) => {
+    assertTrustedSender(event);
+    if (!localContent) throw new Error('Local project content store not ready');
+    try {
+      return parseLocalProjectContentView(await localContent.undo(parseLocalProjectId(projectId)));
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectRedo, async (event, projectId: unknown) => {
+    assertTrustedSender(event);
+    if (!localContent) throw new Error('Local project content store not ready');
+    try {
+      return parseLocalProjectContentView(await localContent.redo(parseLocalProjectId(projectId)));
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectHistoryGet, async (event, projectId: unknown) => {
+    assertTrustedSender(event);
+    if (!localContent) throw new Error('Local project content store not ready');
+    try {
+      return parseLocalHistoryView(await localContent.history(parseLocalProjectId(projectId)));
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectCheckpoint, async (event, projectId: unknown) => {
+    assertTrustedSender(event);
+    if (!localContent) throw new Error('Local project content store not ready');
+    try {
+      const checkpoint = await localContent.checkpoint(parseLocalProjectId(projectId));
+      return parseLocalCheckpointResult({ id: checkpoint.id, contentRevision: checkpoint.contentRevision });
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectMediaRelink, async (event, projectId: unknown, assetId: unknown) => {
+    assertTrustedSender(event);
+    if (!localMedia || !localProjects) throw new Error('Local project content store not ready');
+    const id = parseLocalProjectId(projectId);
+    try {
+      await localProjects.get(id);
+      const result = await localMedia.relinkLocalProjectWithDialog(id, parseLocalAssetId(assetId), BrowserWindow.fromWebContents(event.sender));
+      if (result.status === 'relinked' && localContent) {
+        await localContent.recordImportedAssets(id, [
+          {
+            id: result.asset.id,
+            kind: result.asset.kind,
+            fileName: result.asset.fileName,
+            mimeType: result.asset.mimeType,
+            sha256: result.asset.sha256,
+            durationSeconds: result.asset.durationSeconds,
+            width: result.asset.width,
+            height: result.asset.height,
+          },
+        ]);
+      }
+      return result;
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectMediaRelinkConfirm, async (event, projectId: unknown, assetId: unknown, confirmed: unknown) => {
+    assertTrustedSender(event);
+    if (!localMedia || !localProjects || !localContent) throw new Error('Local project content store not ready');
+    const id = parseLocalProjectId(projectId);
+    try {
+      await localProjects.get(id);
+      const asset = await localMedia.confirmLocalProjectRelink(id, parseLocalAssetId(assetId), parseConfirmFlag(confirmed));
+      if (asset) {
+        await localContent.recordImportedAssets(id, [
+          {
+            id: asset.id,
+            kind: asset.kind,
+            fileName: asset.fileName,
+            mimeType: asset.mimeType,
+            sha256: asset.sha256,
+            durationSeconds: asset.durationSeconds,
+            width: asset.width,
+            height: asset.height,
+          },
+        ]);
+      }
+      return asset;
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectAddTrack, async (event, projectId: unknown, payload: unknown) => {
+    assertTrustedSender(event);
+    if (!localContent) throw new Error('Local project content store not ready');
+    try {
+      return parseLocalProjectContentView(await localContent.addTrack(parseLocalProjectId(projectId), parseLocalEditInput(payload, 'AddTrack')));
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectRenameTrack, async (event, projectId: unknown, payload: unknown) => {
+    assertTrustedSender(event);
+    if (!localContent) throw new Error('Local project content store not ready');
+    try {
+      return parseLocalProjectContentView(await localContent.renameTrack(parseLocalProjectId(projectId), parseLocalEditInput(payload, 'RenameTrack')));
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectReorderTracks, async (event, projectId: unknown, payload: unknown) => {
+    assertTrustedSender(event);
+    if (!localContent) throw new Error('Local project content store not ready');
+    try {
+      return parseLocalProjectContentView(await localContent.reorderTracks(parseLocalProjectId(projectId), parseLocalEditInput(payload, 'ReorderTracks')));
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectRemoveTrack, async (event, projectId: unknown, payload: unknown) => {
+    assertTrustedSender(event);
+    if (!localContent) throw new Error('Local project content store not ready');
+    try {
+      return parseLocalProjectContentView(await localContent.removeTrack(parseLocalProjectId(projectId), parseLocalEditInput(payload, 'RemoveTrack')));
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectLinkClips, async (event, projectId: unknown, payload: unknown) => {
+    assertTrustedSender(event);
+    if (!localContent) throw new Error('Local project content store not ready');
+    try {
+      return parseLocalProjectContentView(await localContent.linkClips(parseLocalProjectId(projectId), parseLocalEditInput(payload, 'LinkClips')));
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectUnlinkClips, async (event, projectId: unknown, payload: unknown) => {
+    assertTrustedSender(event);
+    if (!localContent) throw new Error('Local project content store not ready');
+    try {
+      return parseLocalProjectContentView(await localContent.unlinkClips(parseLocalProjectId(projectId), parseLocalEditInput(payload, 'UnlinkClips')));
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+  ipcMain.handle(IPC.localProjectRepairLinks, async (event, projectId: unknown) => {
+    assertTrustedSender(event);
+    if (!localContent) throw new Error('Local project content store not ready');
+    try {
+      return parseLocalProjectContentView(await localContent.repairLinks(parseLocalProjectId(projectId)));
+    } catch (error) {
+      throw localProjectIpcError(error);
+    }
+  });
+}
+
+function localProjectIpcError(error: unknown): Error {
+  if (error instanceof LocalProjectError) return new Error(error.message);
+  if (error instanceof Error) return error;
+  return new Error('The local project request failed.');
 }
 
 async function serveFile(absolutePath: string, contentType: string): Promise<Response> {
@@ -214,7 +493,7 @@ function serveLocalMedia(): void {
     const pathPart = decodeURIComponent(url.pathname.replace(/^\//, ''));
     if (url.host === 'media') {
       const asset = localMedia.get(pathPart);
-      if (!asset) return new Response('Not found', { status: 404 });
+      if (!asset || asset.bindingStatus !== 'available') return new Response('Not found', { status: 404 });
       return serveFile(asset.absolutePath, asset.mimeType);
     }
     if (url.host === 'frame') {
@@ -290,6 +569,9 @@ void app.whenReady().then(async () => {
     config.director,
   );
   await localMedia.init();
+  localProjects = new LocalProjectStore(join(userData, 'Projects'));
+  await localProjects.init();
+  localContent = new LocalProjectContentStore(localProjects, join(userData, 'Projects'));
   serveLocalMedia();
   await sessionStore.init();
   registerIpc();
