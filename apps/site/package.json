@@ -7,17 +7,21 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:drafts": "vite build --mode drafts",
+    "build:live": "vite build --mode live",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src e2e",
     "test": "vitest run src",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "share-image": "node scripts/share-image.mjs"
   },
   "devDependencies": {
     "@acp/web": "workspace:*",
     "@playwright/test": "^1.65.2",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "axe-core": "4.14.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "vite": "^7.3.8",

@@ -1,52 +1,12 @@
-import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { EDITOR_DOWNLOAD_MB, site } from './config';
+import { type BuildKind, EDITOR_DOWNLOAD_MB, LEGAL, type LegalId, missingForLaunch, type Site, site as config } from './config';
 import { Demo } from './DemoMarkup';
-
-interface Page {
-  id: string;
-  /** Under 60 characters, so search results show it whole. */
-  title: string;
-  description: string;
-  script: 'main' | 'plain';
-  body: (editor: string) => ReactNode;
-}
-
-const Open = ({ to, quiet = false }: { to: string; quiet?: boolean }) => (
-  <a className={quiet ? 'button is-quiet' : 'button'} href={to}>
-    Open the editor
-  </a>
-);
-
-const PhoneNote = () => (
-  <p className="phone-note">The editor needs a laptop or desktop. Open this site there when you want to cut something.</p>
-);
-
-const Shot = ({ alt, eager = false }: { alt: string; eager?: boolean }) => (
-  <picture>
-    {/* A whole editor is unreadable at phone width, so phones get the preview panel alone. */}
-    <source media="(max-width: 600px)" srcSet="/img/preview.webp" width={890} height={714} />
-    <img
-      src="/img/editor-1440.webp"
-      srcSet="/img/editor-800.webp 800w, /img/editor-1440.webp 1440w"
-      sizes="(min-width: 1240px) 1176px, 94vw"
-      width={1440}
-      height={900}
-      alt={alt}
-      loading={eager ? 'eager' : 'lazy'}
-      decoding="async"
-    />
-  </picture>
-);
-
-const PageHead = ({ title, children }: { title: string; children: ReactNode }) => (
-  <header className="page-head">
-    <div className="wrap">
-      <h1>{title}</h1>
-      {children}
-    </div>
-  </header>
-);
+import { download } from './download';
+import { how } from './how';
+import { privacy, refunds, terms } from './legal';
+import { Closing, limits, List, Open, type Page, PageHead, PhoneNote, Shot } from './parts';
+import { pricing } from './pricing';
+import { support } from './support';
 
 /** A one minute 1080p recording at 8 megabits a second, a common phone setting. */
 const CLIP_MB = 60;
@@ -56,7 +16,7 @@ const home: Page = {
   title: 'Creative Studio: edit video without uploading it',
   description: 'A timeline video editor that runs in your browser. Import, cut and export an MP4 on your own computer. No upload and no account.',
   script: 'main',
-  body: (editor) => (
+  body: ({ editor }) => (
     <>
       <section className="hero" aria-labelledby="hero-title">
         <div className="hero-copy">
@@ -64,7 +24,7 @@ const home: Page = {
           <p>Creative Studio is a timeline editor that runs in your browser. Import, cut and export on your own computer.</p>
           <div className="actions">
             <Open to={editor} />
-            <a className="button is-quiet" href="/windows/">
+            <a className="button is-quiet" href="/download/">
               Windows app
             </a>
           </div>
@@ -119,7 +79,7 @@ const home: Page = {
             Type a request such as “close the gaps” or “remove the silences”. You get a list of the exact changes, and nothing moves until you press Apply.
           </p>
           <p>
-            Today the assistant follows built-in rules. It is not an AI model and it understands a short list of requests. When that changes, this page will say so.
+            In the web editor the assistant follows built-in rules. It is not an AI model and it understands a short list of requests. <a href="/how-it-works/">Agents in the Windows app</a> will use AI.
           </p>
           <figure className="before-after">
             <img src="/img/gaps-before.webp" width={1100} height={117} alt="A timeline with three gaps between four clips." loading="lazy" decoding="async" />
@@ -143,40 +103,30 @@ const home: Page = {
   ),
 };
 
-const Closing = ({ editor, title }: { editor: string; title: string }) => (
-  <section className="closing" aria-labelledby="closing-title">
-    <div className="wrap">
-      <h2 id="closing-title">{title}</h2>
-      <div>
-        <p>There is nothing to install and no account to make. Use Edge, Chrome or Firefox on a computer.</p>
-        <Open to={editor} />
-        <PhoneNote />
-      </div>
-    </div>
-  </section>
-);
-
 const FEATURES: [string, string[]][] = [
   ['Cut', ['Split, trim, move and delete clips', 'Drag the edge of a clip, or type an exact time', 'Snap to the playhead and to other clips', 'Link clips so they move together', 'Keyboard shortcuts for the whole job']],
   ['Layer', ['Add video and audio tracks', 'Put a second shot over your main one', 'Reorder, rename, lock and mute tracks']],
   ['Picture', ['Zoom from 100% and choose the part to show', 'Brightness, contrast and saturation per clip']],
   ['Sound', ['Volume for every clip', 'Waveforms on the timeline', 'Lower music under a second shot']],
   ['Save', ['Projects save in the browser after each edit', 'Undo still works after you close the tab', 'Checkpoints you can make yourself']],
-  ['Export', ['MP4 with H.264 picture and AAC sound', '1920 by 1080 at 30 frames per second', 'Made on your computer, from the same cut you see in the preview']],
+  ['Export', ['MP4 with H.264 picture and AAC sound', '30 frames per second', 'Made on your computer, from the same cut you see in the preview']],
 ];
+
+/** Shown when `newFeatures` is on. Check the words against the merged work first. */
+const NEW_FEATURES: [string, string[]] = ['Shape and captions', ['Wide, vertical and square projects', 'Captions made from English speech, on your computer, in the Windows app', 'Correct the words of a caption']];
 
 const features: Page = {
   id: 'features',
   title: 'Features | Creative Studio',
   description: 'What the Creative Studio video editor can do today, what it cannot do yet, and which files and browsers it works with.',
   script: 'plain',
-  body: (editor) => (
+  body: ({ site, editor }) => (
     <>
       <PageHead title="What it does today">
-        <p>Everything listed here works in the browser editor now. What is missing is on this page too.</p>
+        <p>{site.newFeatures ? 'Everything listed here works in the browser editor now, unless the line names the Windows app.' : 'Everything listed here works in the browser editor now.'} What is missing is on this page too.</p>
       </PageHead>
       <div className="wrap feature-list">
-        {FEATURES.map(([name, items]) => (
+        {(site.newFeatures ? [...FEATURES, NEW_FEATURES] : FEATURES).map(([name, items]) => (
           <section key={name}>
             <h2>{name}</h2>
             <ul>
@@ -198,13 +148,7 @@ const features: Page = {
       <div className="wrap band columns">
         <section>
           <h2>Not here yet</h2>
-          <ul>
-            <li>Vertical and square videos. Every export is 1920 by 1080.</li>
-            <li>Automatic captions, titles, transitions and templates</li>
-            <li>Voice input for the assistant</li>
-            <li>AI editing. The assistant follows built-in rules.</li>
-            <li>Mac, iPhone and Android apps</li>
-          </ul>
+          <List items={limits(site)} />
         </section>
         <section>
           <h2>Files you can import</h2>
@@ -229,7 +173,7 @@ const editorPage: Page = {
   title: 'Web editor | Creative Studio',
   description: 'Open the Creative Studio video editor in Edge, Chrome or Firefox. What you need, where your projects are kept and how to keep them safe.',
   script: 'plain',
-  body: (editor) => (
+  body: ({ editor }) => (
     <>
       <PageHead title="The web editor">
         <p>It opens in a tab and works with files on your computer.</p>
@@ -261,220 +205,12 @@ const editorPage: Page = {
   ),
 };
 
-const windows: Page = {
-  id: 'windows',
-  title: 'Windows app | Creative Studio',
-  description: 'The status of the Creative Studio app for Windows, how it differs from the web editor, and what you can use today.',
-  script: 'plain',
-  body: (editor) => (
-    <>
-      <PageHead title={site.windows ? 'Creative Studio for Windows' : 'The Windows app is not ready to download'}>
-        {site.windows ? (
-          <>
-            <p>
-              Version {site.windows.version}, {site.windows.sizeMb} MB.
-            </p>
-            <div className="actions">
-              <a className="button" href={site.windows.installerUrl}>
-                Download for Windows
-              </a>
-            </div>
-            <p className="hash">SHA-256: {site.windows.sha256}</p>
-          </>
-        ) : (
-          <>
-            <p>The app runs, but its installer has not been tested, so there is nothing to download yet. You can use the web editor now.</p>
-            <div className="actions">
-              <Open to={editor} />
-            </div>
-          </>
-        )}
-      </PageHead>
-      <div className="wrap band">
-        <h2 id="compare-title">Same editor, different home</h2>
-        <div className="table" role="region" aria-labelledby="compare-title" tabIndex={0}>
-          <table>
-            <thead>
-              <tr>
-                <td />
-                <th scope="col">Web editor</th>
-                <th scope="col">Windows app</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row">Can you use it today</th>
-                <td>Yes</td>
-                <td>{site.windows ? 'Yes' : 'Not yet'}</td>
-              </tr>
-              <tr>
-                <th scope="row">Your media</th>
-                <td>Copied into the browser. Very large files can stay in place in Edge and Chrome.</td>
-                <td>Stays where it is on your disk</td>
-              </tr>
-              <tr>
-                <th scope="row">Animated GIF</th>
-                <td>No</td>
-                <td>Yes</td>
-              </tr>
-              <tr>
-                <th scope="row">Projects survive clearing browser data</th>
-                <td>No</td>
-                <td>Yes</td>
-              </tr>
-              <tr>
-                <th scope="row">Export</th>
-                <td>MP4, 1920 by 1080, 30 frames per second</td>
-                <td>MP4, 1920 by 1080, 30 frames per second</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p>Projects do not move between the two versions yet.</p>
-      </div>
-    </>
-  ),
-};
-
-const pricing: Page = {
-  id: 'pricing',
-  title: 'Pricing | Creative Studio',
-  description: 'The Creative Studio web editor costs nothing to use today. Prices for later paid features have not been decided.',
-  script: 'plain',
-  body: (editor) => (
-    <>
-      <PageHead title={site.plans ? 'Pricing' : 'Free to use today'}>
-        {site.plans ? (
-          <p>Choose what you need. The terms are beside each price.</p>
-        ) : (
-          <>
-            <p>The web editor costs nothing. It has no paid features, no trial that runs out and no watermark on your video.</p>
-            <div className="actions">
-              <Open to={editor} />
-            </div>
-          </>
-        )}
-      </PageHead>
-      {site.plans ? (
-        <div className="wrap band columns">
-          {site.plans.map((plan) => (
-            <section key={plan.name}>
-              <h2>{plan.name}</h2>
-              <p className="price">{plan.price}</p>
-              <p>{plan.terms}</p>
-              <ul>
-                {plan.includes.map((item) => (
-                  <li key={item}>{item}</li>
-                ))}
-              </ul>
-            </section>
-          ))}
-        </div>
-      ) : (
-        <div className="wrap band columns">
-          <section>
-            <h2>What about later</h2>
-            <p>
-              We may charge for some features in the future, such as AI editing, which costs money each time it runs. We have not decided which features or how much, so there is
-              no price list to show you.
-            </p>
-          </section>
-          <section>
-            <h2>Why it can be free</h2>
-            <p>Your computer does the work. We do not store your footage or export your video on a server, so an extra person using the editor costs us very little.</p>
-          </section>
-        </div>
-      )}
-    </>
-  ),
-};
-
-const privacy: Page = {
-  id: 'privacy',
-  title: 'Privacy | Creative Studio',
-  description: 'What the Creative Studio website and web editor store, where they store it, and what they never send.',
-  script: 'plain',
-  body: () => (
-    <>
-      <PageHead title="Privacy">
-        <p>Your footage stays on your computer. This page explains what is stored, and where.</p>
-      </PageHead>
-      <div className="wrap band prose">
-        {site.privacyIsDraft ? (
-          <p className="notice" role="note">
-            This is a draft. It describes how the software works today and has not been reviewed or approved as a legal policy.
-          </p>
-        ) : null}
-        <h2>The web editor</h2>
-        <p>
-          When you import a file, the editor copies it into storage that belongs to this site inside your browser. Very large files can stay where they are if your browser allows it. Projects, undo
-          history, thumbnails and unsaved exports are kept in the same storage.
-        </p>
-        <p>
-          None of this is sent to us or to anyone else. The page is built with a browser rule that blocks connections to any other address, and it has no upload feature.
-        </p>
-        <p>
-          The assistant runs inside the page. What you type stays on your computer. The microphone button is turned off, because browser dictation can send recordings to the browser maker.
-        </p>
-        <h2>How to delete it</h2>
-        <p>Delete a project from the project list to remove it and its copied media. To remove everything, clear the data for this site in your browser settings.</p>
-        <h2>This website</h2>
-        <p>These pages set no cookies, have no analytics or advertising, and load nothing from other companies.</p>
-        <p>
-          The company that hosts this site receives your IP address and browser details when you load a page, as every web host does, and may keep them in its logs. We will name that company here when the
-          site has one.
-        </p>
-        <h2>The Windows app</h2>
-        <p>The app keeps projects in a folder on your computer and reads media from where it already is. This page will cover it in full before the app can be downloaded.</p>
-        <h2>Contact</h2>
-        <p>{site.contactEmail ? <a href={`mailto:${site.contactEmail}`}>{site.contactEmail}</a> : 'A contact address has not been set up yet. It will be here before the site is published.'}</p>
-        <p>Last changed on {site.privacyUpdated}.</p>
-      </div>
-    </>
-  ),
-};
-
-const QUESTIONS: [string, string][] = [
-  ['Is my video uploaded?', 'No. Import, editing and export all happen in your browser. The editor has no server to send files to.'],
-  ['Do I need an account?', 'No. There is no sign in.'],
-  ['Can I edit on my phone?', 'Not comfortably. The timeline needs a wide window and a mouse or trackpad. You can open the editor on a phone, but it warns you first.'],
-  ['Which browsers work?', 'Edge, Chrome and Firefox on a computer. We have tested Edge, Chrome and Firefox on Windows. Chrome shares its engine with Edge but has not been tested separately, and neither has Safari.'],
-  ['Does it work without internet?', 'Once the page is open, importing, editing and exporting need no connection. You need one to open or reload the page.'],
-  ['Is there a watermark or a length limit?', 'There is no watermark and no set limit. Free disk space and memory decide how long a video your computer can handle.'],
-  ['Where did my project go?', 'Projects belong to one browser on one computer. Look in the browser you used before. If its site data was cleared, the project is gone, but your original files are untouched.'],
-  ['Does it use AI?', 'Not today. The assistant follows built-in rules and shows you each change before you apply it.'],
-  ['Can I make a vertical video?', 'Not yet. Every project is 1920 by 1080.'],
-  ['When is the Windows app coming?', 'We do not have a date. It needs a tested installer first.'],
-];
-
-const faq: Page = {
-  id: 'faq',
-  title: 'Questions and answers | Creative Studio',
-  description: 'Answers about uploads, accounts, phones, browsers, working offline, watermarks and where your Creative Studio projects are kept.',
-  script: 'plain',
-  body: () => (
-    <>
-      <PageHead title="Questions and answers">
-        <p>Short answers, including the ones that are “not yet”.</p>
-      </PageHead>
-      <div className="wrap band faq">
-        {QUESTIONS.map(([question, answer]) => (
-          <section key={question}>
-            <h2>{question}</h2>
-            <p>{answer}</p>
-          </section>
-        ))}
-      </div>
-    </>
-  ),
-};
-
 const missing: Page = {
   id: 'missing',
   title: 'Page not found | Creative Studio',
   description: 'This page does not exist.',
   script: 'plain',
-  body: (editor) => (
+  body: ({ editor }) => (
     <PageHead title="There is nothing at this address">
       <p>The link may be old, or it may have a typing mistake.</p>
       <div className="actions">
@@ -487,17 +223,41 @@ const missing: Page = {
   ),
 };
 
-export const pages: Record<string, Page> = { '': home, features, editor: editorPage, windows, pricing, privacy, faq, '404': missing };
+export const pages: Record<string, Page> = {
+  '': home,
+  features,
+  'how-it-works': how,
+  editor: editorPage,
+  pricing,
+  download,
+  support,
+  terms,
+  refunds,
+  privacy,
+  '404': missing,
+};
 
 const NAV: [string, string][] = [
   ['features', 'Features'],
-  ['windows', 'Windows'],
+  ['how-it-works', 'How it works'],
   ['pricing', 'Pricing'],
-  ['faq', 'FAQ'],
+  ['download', 'Download'],
+  ['support', 'Support'],
 ];
 
-function Document({ path, page, editor }: { path: string; page: Page; editor: string }) {
-  const address = site.url && page !== missing ? `${site.url}/${path ? `${path}/` : ''}` : null;
+/** Search engines should not list a missing page or a legal page that says "not published yet". */
+const isListed = (page: Page, site: Site): boolean => page !== missing && !(LEGAL.includes(page.id as LegalId) && !site.legal.approved[page.id as LegalId]);
+
+export function sitemap(site: Site): string {
+  const urls = Object.entries(pages)
+    .filter(([, page]) => isListed(page, site))
+    .map(([path]) => `<url><loc>${site.url}/${path ? `${path}/` : ''}</loc></url>`);
+  return `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.join('')}</urlset>`;
+}
+
+function Document({ path, page, editor, kind, site }: { path: string; page: Page; editor: string; kind: BuildKind; site: Site }) {
+  const listed = kind !== 'drafts' && isListed(page, site);
+  const address = site.url && listed ? `${site.url}/${path ? `${path}/` : ''}` : null;
   const facts = {
     '@context': 'https://schema.org',
     '@type': 'WebApplication',
@@ -524,19 +284,23 @@ function Document({ path, page, editor }: { path: string; page: Page; editor: st
             <link rel="canonical" href={address} />
             <meta property="og:url" content={address} />
             <meta property="og:image" content={`${site.url}/img/share.jpg`} />
+            <meta property="og:image:width" content="1200" />
+            <meta property="og:image:height" content="630" />
+            <meta property="og:image:alt" content="Creative Studio: edit video without uploading it, above a picture of the editor's timeline" />
             <meta name="twitter:card" content="summary_large_image" />
           </>
         ) : null}
-        {page === missing ? <meta name="robots" content="noindex" /> : null}
+        {!listed ? <meta name="robots" content="noindex" /> : null}
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
         <link rel="preload" href="/fonts/archivo.woff2" as="font" type="font/woff2" crossOrigin="" />
-        {page === home && !site.plans ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(facts) }} /> : null}
+        {page === home ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(facts) }} /> : null}
         <script type="module" src={`/src/${page.script}.ts`} />
       </head>
       <body className={page === home ? 'is-home' : undefined}>
         <a className="skip" href="#content">
           Skip to the content
         </a>
+        {kind === 'drafts' ? <p className="draft-bar">Review copy with unapproved legal pages. Do not publish it.</p> : null}
         <header className="top">
           <div className="wrap">
             <a className="brand" href="/" aria-label={`${site.name}, home`} aria-current={path === '' ? 'page' : undefined}>
@@ -557,7 +321,7 @@ function Document({ path, page, editor }: { path: string; page: Page; editor: st
             <Open to={editor} />
           </div>
         </header>
-        <main id="content">{page.body(editor)}</main>
+        <main id="content">{page.body({ site, editor, drafts: kind === 'drafts' })}</main>
         <footer className="foot">
           <div className="wrap">
             <p>
@@ -566,9 +330,11 @@ function Document({ path, page, editor }: { path: string; page: Page; editor: st
             </p>
             <nav aria-label="Footer">
               <a href="/editor/">Web editor</a>
-              <a href="/windows/">Windows app</a>
+              <a href="/download/">Windows app</a>
+              <a href="/support/">Support</a>
+              <a href="/terms/">Terms</a>
+              <a href="/refunds/">Refunds</a>
               <a href="/privacy/">Privacy</a>
-              <a href="/faq/">FAQ</a>
             </nav>
           </div>
         </footer>
@@ -577,7 +343,15 @@ function Document({ path, page, editor }: { path: string; page: Page; editor: st
   );
 }
 
-export function renderPage(path: string, editor: string): string {
+export function renderPage(path: string, editor: string, kind: BuildKind = 'normal', site: Site = config): string {
   const page = pages[path] ?? missing;
-  return `<!doctype html>${renderToStaticMarkup(<Document path={path} page={page} editor={editor} />)}`;
+  return `<!doctype html>${renderToStaticMarkup(<Document path={path} page={page} editor={editor} kind={kind} site={site} />)}`;
+}
+
+/** Everything that must be fixed before the site can go live, from the config and from the text of the pages. */
+export function launchProblems(site: Site = config): string[] {
+  const gaps = Object.keys(pages).flatMap((path) =>
+    [...renderPage(path, '/app/', 'drafts', site).matchAll(/<mark data-missing="">\[To fill in: (.*?)\]<\/mark>/g)].map((match) => `/${path}/ still needs: ${match[1]}`),
+  );
+  return [...missingForLaunch(site), ...new Set(gaps)];
 }
