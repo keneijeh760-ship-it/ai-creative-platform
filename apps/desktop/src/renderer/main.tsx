@@ -57,6 +57,12 @@ const platform: PlatformAdapter = {
   linkLocalClips: (projectId, payload) => bridge.linkLocalClips(projectId, payload),
   unlinkLocalClips: (projectId, payload) => bridge.unlinkLocalClips(projectId, payload),
   repairLocalLinks: (projectId) => bridge.repairLocalLinks(projectId),
+  getLocalDirectorStatus: () => bridge.getLocalDirectorStatus(),
+  cancelLocalEditAgent: (projectId) => bridge.cancelLocalEditAgent(projectId),
+  getLocalWaveform: (projectId, assetId) => bridge.getLocalWaveform(projectId, assetId),
+  setLocalClipEffects: (projectId, payload) => bridge.setLocalClipEffects(projectId, payload),
+  setLocalTrackState: (projectId, payload) => bridge.setLocalTrackState(projectId, payload),
+  applyLocalEditBatch: (projectId, payload) => bridge.applyLocalEditBatch(projectId, payload),
 };
 
 const root = document.getElementById('root');
