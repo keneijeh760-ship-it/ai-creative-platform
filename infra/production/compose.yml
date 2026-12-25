@@ -1,0 +1,236 @@
+# The large cloud system on one server: API, Temporal, the two workers and Postgres.
+#
+# THE FIRST RELEASE DOES NOT NEED THIS. The Windows app, the browser editor and the website work without it.
+# Read docs/ops/DEPLOYMENT.md before switching it on: it costs money every month, and three gaps listed there
+# must be closed first.
+#
+# Every secret comes from the environment. A missing one stops the start; there are no default passwords.
+#   cp infra/production/.env.example infra/production/.env    (then fill it in, never commit it)
+#   docker compose -f infra/production/compose.yml up -d
+name: acp-production
+
+x-service: &service
+  restart: unless-stopped
+  init: true
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+x-locked: &locked
+  <<: *service
+  read_only: true
+  tmpfs: ["/tmp"]
+  cap_drop: [ALL]
+
+x-api: &api
+  <<: *locked
+  image: ${API_IMAGE:-acp-api:local}
+  build:
+    context: ../..
+    dockerfile: apps/api/Dockerfile
+  networks: [backend, outside]
+
+x-api-environment: &api-environment
+  NODE_ENV: production
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  API_PORT: "4000"
+  API_PUBLIC_URL: ${API_PUBLIC_URL:?}
+  CORS_ORIGINS: ${CORS_ORIGINS:?}
+  DATABASE_URL: postgresql://creative:${API_DB_PASSWORD:?}@postgres:5432/creative_platform?schema=public&application_name=acp-api
+  TEMPORAL_ADDRESS: temporal:7233
+  TEMPORAL_NAMESPACE: default
+  JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?}
+  SMTP_HOST: ${SMTP_HOST:?}
+  SMTP_PORT: ${SMTP_PORT:?}
+  SMTP_FROM: ${SMTP_FROM:?}
+  S3_ENDPOINT: ${S3_ENDPOINT:?}
+  S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:?}
+  S3_REGION: ${S3_REGION:?}
+  S3_BUCKET: ${S3_BUCKET:?}
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?}
+  S3_FORCE_PATH_STYLE: "true"
+  S3_AUTO_CREATE_BUCKET: "false"
+
+services:
+  postgres:
+    <<: *service
+    image: postgres:16.15-bookworm@sha256:5264710be20f409750ac6dc4e5706dcef929c87e241605463f0f9aefa932a8d9
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:?}
+      TEMPORAL_DB_PASSWORD: ${TEMPORAL_DB_PASSWORD:?}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/create-users.sh:/docker-entrypoint-initdb.d/create-users.sh:ro
+      - ./postgres:/ops:ro
+      - ${BACKUP_FOLDER:-./backups}:/backups
+    networks: [backend]
+    mem_limit: 768m
+    healthcheck:
+      # Asking over the network, because the server that runs the first setup listens only on a local socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d creative_platform"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  # Runs once and exits. Safe to run again.
+  temporal-schema:
+    <<: *service
+    image: &temporal-tools temporalio/admin-tools:1.33.0@sha256:6a92ffde3fd4d949204e3216b0c749bcc536b2902ec808ea665059762fcca27f
+    restart: "no"
+    entrypoint: ["/bin/sh", "/scripts/schema.sh"]
+    environment:
+      SQL_PASSWORD: ${TEMPORAL_DB_PASSWORD:?}
+    volumes: ["./temporal:/scripts:ro"]
+    networks: [backend]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  temporal:
+    <<: *service
+    image: temporalio/server:1.33.0@sha256:186e82429c2c22489a82cd1ef38f22b101d3b9e06a4e1d88b662061587182518
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_SEEDS: postgres
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: ${TEMPORAL_DB_PASSWORD:?}
+      BIND_ON_IP: 0.0.0.0
+      DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/production.yaml
+    volumes:
+      - ./temporal/dynamicconfig.yaml:/etc/temporal/config/dynamicconfig/production.yaml:ro
+    networks: [backend]
+    mem_limit: 768m
+    depends_on:
+      temporal-schema: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "7233"]
+      interval: 5s
+      timeout: 3s
+      start_period: 30s
+      retries: 30
+
+  # Runs once and exits. Safe to run again.
+  temporal-namespace:
+    <<: *service
+    image: *temporal-tools
+    restart: "no"
+    entrypoint: ["/bin/sh", "/scripts/namespace.sh"]
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    volumes: ["./temporal:/scripts:ro"]
+    networks: [backend]
+    depends_on:
+      temporal: { condition: service_healthy }
+
+  # Runs once and exits. A failed migration keeps the new API and worker from starting.
+  migrate:
+    <<: *api
+    restart: "no"
+    command: ["node", "docker/migrate.cjs"]
+    environment:
+      DATABASE_URL: postgresql://creative:${API_DB_PASSWORD:?}@postgres:5432/creative_platform?schema=public&application_name=acp-migrate
+    networks: [backend]
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck: { disable: true }
+
+  # Runs once and exits. Fills in plans, roles and the list of AI models. Safe to run again.
+  seed:
+    <<: *api
+    restart: "no"
+    command: ["node", "dist/seed.js"]
+    environment: *api-environment
+    networks: [backend]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck: { disable: true }
+
+  api:
+    <<: *api
+    environment: *api-environment
+    mem_limit: 512m
+    depends_on:
+      seed: { condition: service_completed_successfully }
+
+  worker:
+    <<: *api
+    command: ["node", "--enable-source-maps", "dist/worker.js"]
+    environment: *api-environment
+    mem_limit: 1g
+    depends_on:
+      seed: { condition: service_completed_successfully }
+      temporal-namespace: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "node", "docker/worker-health.cjs"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
+
+  ai-worker:
+    <<: *locked
+    image: ${AI_WORKER_IMAGE:-acp-ai-worker:local}
+    build:
+      context: ../..
+      dockerfile: services/ai-worker/Dockerfile
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_NAMESPACE: default
+      S3_ENDPOINT: ${S3_ENDPOINT:?}
+      S3_REGION: ${S3_REGION:?}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?}
+      # Without a key the worker starts and calls no paid provider.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    networks: [backend, outside]
+    mem_limit: 512m
+    depends_on:
+      temporal-namespace: { condition: service_completed_successfully }
+
+  # The only part that is open to the internet. Gets and renews its own free certificate.
+  edge:
+    <<: *service
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      # A name such as api.example.com. "http://localhost" turns the certificate off, for tests.
+      API_ADDRESS: ${API_ADDRESS:?}
+    ports:
+      - ${HTTP_PORT:-80}:80
+      - ${HTTPS_PORT:-443}:443
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - edge_data:/data
+      - edge_config:/config
+    networks: [outside]
+    mem_limit: 128m
+    depends_on:
+      api: { condition: service_healthy }
+
+  # Off unless asked for with "--profile site". Cloudflare Pages is the normal place for the website, and is free.
+  site:
+    <<: *locked
+    profiles: [site]
+    image: ${SITE_IMAGE:-acp-site:local}
+    build:
+      context: ../..
+      dockerfile: apps/site/Dockerfile
+    ports: ["127.0.0.1:${SITE_PORT:-8080}:8080"]
+    networks: [outside]
+    mem_limit: 128m
+
+networks:
+  # No way in or out: the database and Temporal have no login page to protect.
+  backend: { internal: true }
+  outside: {}
+
+volumes:
+  postgres_data:
+  edge_data:
+  edge_config:
