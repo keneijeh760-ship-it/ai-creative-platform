@@ -10,6 +10,7 @@ import { AccessService } from '../access/access.service';
 import { AuditService } from '../audit/audit.service';
 import { AppError } from '../common/app-error';
 import { type AuthUser, CurrentUser } from '../common/auth';
+import { parseOrThrow } from '../common/validation';
 import { PrismaService } from '../prisma/prisma.service';
 import { assetFileName } from '../projects/project.mapper';
 import { StorageService, uploadObjectKey } from './storage.service';
@@ -36,7 +37,7 @@ export class AssetsController {
     @Param('projectId', ParseUUIDPipe) projectId: string,
     @Body() body: unknown,
   ): Promise<UploadIntentView> {
-    const parsed = CreateUploadIntentRequest.parse(body);
+    const parsed = parseOrThrow(CreateUploadIntentRequest, body);
     const { permissions, project } = await this.access.getProjectAccess(this.prisma, user.id, projectId);
     this.access.require({ permissions, project }, 'project.edit');
     if (project.archivedAt) throw AppError.precondition('Archived projects are read-only');
