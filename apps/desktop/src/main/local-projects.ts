@@ -33,7 +33,7 @@ export interface LocalProjectFs {
   writeFile(path: string, data: string, encoding: 'utf8'): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   rm(path: string, options?: { recursive?: boolean; force?: boolean }): Promise<void>;
-  stat(path: string): Promise<{ isDirectory(): boolean; isFile(): boolean }>;
+  stat(path: string): Promise<{ isDirectory(): boolean; isFile(): boolean; mtimeMs?: number }>;
 }
 
 const nodeFs: LocalProjectFs = {
@@ -128,7 +128,8 @@ export class LocalProjectStore {
       if (!UUID_V4.test(entry)) continue;
       const projectId = entry.toLowerCase();
       try {
-        projects.push(await this.readValid(projectId));
+        const project = await this.readValid(projectId);
+        projects.push({ ...project, updatedAt: await this.lastEditedAt(projectId, project.updatedAt) });
       } catch (error) {
         issues.push(issueFromError(projectId, error));
       }
@@ -191,6 +192,13 @@ export class LocalProjectStore {
     const next: LocalProjectManifest = { ...current, name, updatedAt: new Date().toISOString() };
     await this.replaceManifest(this.projectDir(projectId), next);
     return this.readValid(projectId);
+  }
+
+  /** The manifest only changes on rename, so timeline edits are dated from the content file. */
+  private async lastEditedAt(projectId: string, manifestUpdatedAt: string): Promise<string> {
+    const stat = await this.io.stat(join(this.projectDir(projectId), 'content.json')).catch(() => null);
+    const edited = stat?.mtimeMs ? new Date(stat.mtimeMs).toISOString() : manifestUpdatedAt;
+    return edited > manifestUpdatedAt ? edited : manifestUpdatedAt;
   }
 
   private async readValid(projectId: string): Promise<LocalProjectManifest> {
