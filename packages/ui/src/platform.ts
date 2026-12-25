@@ -1,4 +1,5 @@
 import type { ClipEffects, CompositionView, MediaIndex, TimelineEditAction } from '@acp/contracts';
+import type { AgentApi } from './agent/types';
 
 /**
  * Everything the shared UI needs from its host. The Electron app implements this over its preload bridge;
@@ -150,6 +151,8 @@ export interface PlatformAdapter {
   setRefreshToken(token: string): Promise<void>;
   clearRefreshToken(): Promise<void>;
   readonly persistsSession: boolean;
+  /** Only hosts that can run agents next to the user's files have this. */
+  readonly agents?: AgentApi;
   saveFile(url: string, suggestedName: string): Promise<{ saved: boolean; path: string | null }>;
   importLocalMedia?(projectId: string): Promise<LocalMediaAsset[]>;
   listLocalMedia?(projectId: string): Promise<LocalMediaAsset[]>;

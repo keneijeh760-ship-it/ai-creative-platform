@@ -10,9 +10,12 @@ import {
   type LocalMediaInspection,
 } from './local-media-binding';
 import { dialog, type BrowserWindow } from 'electron';
+import { DEFAULT_MODELS, ResultCache } from '@acp/agent-runtime';
 import {
   buildMediaIndex,
+  type AiSdkDirectorOptions,
   AiSdkVisionDirector,
+  type CachedAnswer,
   compileComposition,
   compileLocalPreview,
   ensureProxy,
@@ -23,6 +26,10 @@ import {
   type LocalEditProposal,
   type MediaIndex,
   type ProjectMediaMap,
+  detectSilence,
+  fitWordsToSound,
+  transcribe,
+  type TranscriptWord,
   type WaveformPeaks,
 } from '@acp/media-local';
 import type { CompositionView } from '@acp/contracts';
@@ -193,6 +200,8 @@ interface RenderJob {
 
 export class LocalMediaStore {
   private projectContext: LocalMediaProjectContext | null = null;
+  private directorOptions: AiSdkDirectorOptions = {};
+  private readonly answers = new ResultCache<CachedAnswer>();
   private readonly byProject = new Map<string, DeviceMediaBinding[]>();
   private readonly byId = new Map<string, DeviceMediaBinding>();
   private readonly loading = new Map<string, Promise<DeviceMediaBinding[]>>();
@@ -204,6 +213,8 @@ export class LocalMediaStore {
   private readonly pendingRelinks = new Map<string, string>(); // `${projectId}:${assetId}` → absolute path
   private readonly editRuns = new Map<string, AbortController>();
   private readonly indexing = new Map<string, { run: Promise<MediaIndex>; controller: AbortController }>();
+  private readonly transcripts = new Map<string, Promise<TranscriptWord[]>>();
+  private transcriptQueue: Promise<unknown> = Promise.resolve();
   private readonly waveforms = new Map<string, Promise<WaveformPeaks | null>>();
   private readonly waveformQueue: Array<() => void> = [];
   private waveformJobs = 0;
@@ -218,9 +229,15 @@ export class LocalMediaStore {
     private readonly directorConfig: {
       mode: 'mock' | 'vision';
       modelKey: string;
+      strongModelKey?: string;
       fallbackToMock: boolean;
     } = { mode: 'mock', modelKey: 'local-deterministic-mock', fallbackToMock: true },
   ) {}
+
+  /** One budget for the assistant and the agents. Wired once in main.ts. */
+  setDirectorOptions(options: AiSdkDirectorOptions): void {
+    this.directorOptions = options;
+  }
 
   /** Gives the director the real timeline and names exported files. Wired once in main.ts. */
   setProjectContext(context: LocalMediaProjectContext): void {
@@ -592,6 +609,43 @@ export class LocalMediaStore {
     return waveform && { assetId, ...waveform };
   }
 
+  /** What is said in a file, written down on this computer and kept per file content. */
+  async getTranscript(projectId: string, assetId: string): Promise<TranscriptWord[]> {
+    const asset = await this.binding(projectId, assetId);
+    if (asset.kind === 'IMAGE' || asset.hasAudio === false) return [];
+    await this.refreshBinding(asset);
+    if (asset.bindingStatus !== 'available') throw new Error(`Media is offline: ${asset.fileName}`);
+    const key = asset.sha256;
+    let pending = this.transcripts.get(key);
+    if (!pending) {
+      // One at a time: speech recognition already uses several processor cores.
+      pending = this.transcriptQueue.then(() => this.readOrTranscribe(key, asset.absolutePath)).finally(() => this.transcripts.delete(key));
+      this.transcriptQueue = pending.catch(() => undefined);
+      this.transcripts.set(key, pending);
+    }
+    return pending;
+  }
+
+  private async readOrTranscribe(sha256: string, absolutePath: string): Promise<TranscriptWord[]> {
+    const dir = join(this.cacheDir, 'transcripts');
+    const file = join(dir, `${sha256}.json`);
+    try {
+      const cached = JSON.parse(await fs.readFile(file, 'utf8')) as TranscriptWord[];
+      if (Array.isArray(cached) && cached.every((word) => typeof word.text === 'string' && Number.isFinite(word.startSeconds) && Number.isFinite(word.endSeconds))) return cached;
+    } catch {
+      // Not cached yet, or damaged: listen again.
+    }
+    const controller = this.startWork();
+    try {
+      const words = await transcribe(absolutePath, dir, { signal: controller.signal });
+      const fitted = fitWordsToSound(words, await detectSilence(absolutePath, -35, 0.25, { signal: controller.signal }));
+      await writeAtomic(file, JSON.stringify(fitted));
+      return fitted;
+    } finally {
+      this.work.delete(controller);
+    }
+  }
+
   private async readOrExtractWaveform(sha256: string, absolutePath: string): Promise<WaveformPeaks | null> {
     const file = join(this.cacheDir, 'waveforms', `${sha256}.json`);
     try {
@@ -679,9 +733,12 @@ export class LocalMediaStore {
       compositionSummary: timeline ? `${clipCount} clips on ${timeline.tracks.length} tracks` : `${assets.length} local assets on device`,
       timeline,
     };
-    const { mode, modelKey, fallbackToMock } = this.directorConfig;
-    const provider = mode === 'vision' ? new AiSdkVisionDirector(modelKey) : undefined;
-    const proposal = await runDirector({ instruction, map, range }, { mode, provider, fallbackToMock, signal });
+    const { mode, modelKey, strongModelKey, fallbackToMock } = this.directorConfig;
+    const director = (key: string) => new AiSdkVisionDirector(key, this.directorOptions);
+    const provider = mode === 'vision' ? director(modelKey) : undefined;
+    // Cheapest first: built-in rules, an earlier answer, the small model, and the strong one only after failed checks.
+    const saving = gatewayCredentialsConfigured() ? { rulesFirst: true, cache: this.answers, standIn: director(DEFAULT_MODELS.fallback), escalateTo: strongModelKey ? director(strongModelKey) : undefined } : {};
+    const proposal = await runDirector({ instruction, map, range }, { mode, provider, ...saving, fallbackToMock, signal });
     const actions = toTimelineEditActions(proposal.actions, content);
     if (signal.aborted) throw new Error(EDIT_CANCELLED);
     this.proposals.set(proposal.id, { projectId, proposal, previewPath: null });
@@ -866,6 +923,15 @@ export class LocalMediaStore {
     if (result.canceled || !result.filePath) return { saved: false, path: null };
     await this.copyExport(source, result.filePath);
     return { saved: true, path: null };
+  }
+
+  /** Looks at every project on this computer, not only the ones that were opened. */
+  async usesFile(absolutePath: string): Promise<boolean> {
+    for (const name of await fs.readdir(this.rootDir).catch(() => [])) {
+      const projectId = name.replace(/\.json$/, '');
+      if (name.endsWith('.json') && UUID.test(projectId)) await this.bindings(projectId);
+    }
+    return [...this.byId.values()].some((asset) => samePath(asset.absolutePath, absolutePath));
   }
 
   async copyExport(source: string, target: string): Promise<void> {

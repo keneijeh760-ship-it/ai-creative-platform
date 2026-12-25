@@ -40,7 +40,9 @@ import {
   parseSetTrackStatePayload,
   parseStoredEffects,
   parseUnlinkClipsPayload,
+  parseSetCaptionsPayload,
   restoreInverse,
+  withCaptions,
   restoreTimeline,
   splitEffects,
   syncLinkedClipIds,
@@ -96,6 +98,7 @@ export type LocalJournalCommandType =
   | 'SetClipEffects'
   | 'SetTrackState'
   | 'ApplyEditBatch'
+  | 'SetCaptions'
   | 'Undo'
   | 'Redo';
 
@@ -115,6 +118,7 @@ export const UNDOABLE_COMMANDS: readonly LocalJournalCommandType[] = [
   'SetClipEffects',
   'SetTrackState',
   'ApplyEditBatch',
+  'SetCaptions',
 ];
 
 /** Committing a control without changing it must not add an undo step that does nothing. */
@@ -442,6 +446,16 @@ export class LocalProjectContentStore {
       }
       const next = applyEditActions(current, payload.actions, this.createId);
       return { content: { ...next, revision: current.revision + 1 }, inverse: restoreInverse(current) };
+    });
+  }
+
+  /** Captions for several clips as one journal entry and one undo step. */
+  async setCaptions(projectIdInput: unknown, payloadInput: unknown): Promise<LocalProjectContent> {
+    return this.applyEdit(projectIdInput, 'SetCaptions', payloadInput, parseSetCaptionsPayload, (current, payload) => {
+      if (payload.baseRevision !== current.revision) {
+        throw new LocalProjectError('The timeline changed after these captions were prepared. Nothing was applied, so make the request again.', 'INVALID_INPUT');
+      }
+      return { content: { ...withCaptions(current, payload.clips), revision: current.revision + 1 }, inverse: restoreInverse(current) };
     });
   }
 
@@ -1747,7 +1761,7 @@ function reapplyOperation(current: LocalProjectContent, operation: LocalJournalO
   if (operation.commandType === 'RepairLinks') return applyRepairLinks(current).content;
   if (operation.commandType === 'SetClipEffects') return applySetClipEffects(current, parseSetClipEffectsPayload(operation.payload)).content;
   if (operation.commandType === 'SetTrackState') return applySetTrackState(current, parseSetTrackStatePayload(operation.payload)).content;
-  if (operation.commandType === 'ApplyEditBatch') {
+  if (operation.commandType === 'ApplyEditBatch' || operation.commandType === 'SetCaptions') {
     // The recorded result already holds every generated id, so redo never replays the actions.
     const { composition, linkGroups } = operation.nextContent;
     return { ...current, composition: { ...current.composition, tracks: composition.tracks }, linkGroups };

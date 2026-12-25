@@ -6,10 +6,12 @@
   "scripts": {
     "eval": "tsx src/run-all.ts",
     "eval:live": "tsx src/live-acceptance.ts",
+    "bench:router": "tsx src/router-benchmark.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@acp/agent-runtime": "workspace:*",
     "@acp/media-local": "workspace:*"
   },
   "devDependencies": {

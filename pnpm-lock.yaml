@@ -150,6 +150,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@acp/agent-runtime':
+        specifier: workspace:*
+        version: link:../../packages/agent-runtime
       '@acp/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -257,6 +260,16 @@ importers:
       vite:
         specifier: ^7.3.8
         version: 7.3.8(@types/node@24.19.4)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)
+
+  packages/agent-runtime:
+    dependencies:
+      ai:
+        specifier: ^7.1.15
+        version: 7.1.15(zod@4.6.7)
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
       vitest:
         specifier: ^3.2.7
         version: 3.2.7(@types/node@24.19.4)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)
@@ -269,6 +282,9 @@ importers:
 
   packages/evals:
     dependencies:
+      '@acp/agent-runtime':
+        specifier: workspace:*
+        version: link:../agent-runtime
       '@acp/media-local':
         specifier: workspace:*
         version: link:../media-local
@@ -292,6 +308,9 @@ importers:
 
   packages/media-local:
     dependencies:
+      '@acp/agent-runtime':
+        specifier: workspace:*
+        version: link:../agent-runtime
       ai:
         specifier: ^7.1.15
         version: 7.1.15(zod@4.6.7)

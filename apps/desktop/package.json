@@ -16,6 +16,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@acp/agent-runtime": "workspace:*",
     "@acp/contracts": "workspace:*",
     "@acp/media-local": "workspace:*",
     "@acp/ui": "workspace:*",

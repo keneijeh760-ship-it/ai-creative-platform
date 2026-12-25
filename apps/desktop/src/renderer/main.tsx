@@ -17,6 +17,7 @@ const platform: PlatformAdapter = {
   apiBaseUrl: bridge.config.apiBaseUrl,
   appVersion: bridge.config.appVersion,
   persistsSession: bridge.config.persistsSession,
+  agents: bridge.agents,
   getRefreshToken: () => bridge.getRefreshToken(),
   setRefreshToken: (token) => bridge.setRefreshToken(token),
   clearRefreshToken: () => bridge.clearRefreshToken(),
