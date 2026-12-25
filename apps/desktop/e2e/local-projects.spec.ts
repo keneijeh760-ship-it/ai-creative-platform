@@ -1,9 +1,20 @@
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
-import { assertServicesUp, launchApp, newUserDataDir, register, uniqueEmail } from './support';
+import {
+  addVideoTrack,
+  assertServicesUp,
+  bridge,
+  callBridge,
+  launchApp,
+  newUserDataDir,
+  register,
+  saveCheckpoint,
+  startExport,
+  uniqueEmail,
+} from './support';
 
 const execFileAsync = promisify(execFile);
 
@@ -140,7 +151,7 @@ test('signed-out user can import media, add a clip, restart and restore the edit
   await app.evaluate(({ dialog }, filePath) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [filePath] })) as typeof dialog.showOpenDialog;
   }, fixture);
-  await page.getByRole('button', { name: 'Import local' }).click();
+  await page.getByRole('button', { name: 'Import media', exact: true }).click();
   const media = page.getByRole('region', { name: 'Media' });
   await expect(media.getByText('local-clip.mp4')).toBeVisible();
   await media.getByRole('listitem').first().hover();
@@ -177,7 +188,7 @@ test('signed-out user can edit, undo, redo, restart and restore local history', 
   await app.evaluate(({ dialog }, filePath) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [filePath] })) as typeof dialog.showOpenDialog;
   }, fixture);
-  await page.getByRole('button', { name: 'Import local' }).click();
+  await page.getByRole('button', { name: 'Import media', exact: true }).click();
   const media = page.getByRole('region', { name: 'Media' });
   await expect(media.getByText('local-clip.mp4')).toBeVisible();
   await media.getByRole('listitem').first().hover();
@@ -204,12 +215,12 @@ test('signed-out user can edit, undo, redo, restart and restore local history', 
   await timeline.locator('.timeline-clip').first().click();
   await page.keyboard.press('Shift+ArrowRight');
   await page.keyboard.press('Shift+ArrowRight');
-  await expect(page.getByRole('button', { name: 'Split' })).toBeEnabled();
-  await page.getByRole('button', { name: 'Split' }).click();
+  await expect(timeline.getByRole('button', { name: 'Split', exact: true })).toBeEnabled();
+  await timeline.getByRole('button', { name: 'Split', exact: true }).click();
   await expect(timeline.getByText('2 clips', { exact: true })).toBeVisible();
 
   await timeline.locator('.timeline-clip').nth(1).click();
-  await page.getByRole('button', { name: 'Remove' }).click();
+  await timeline.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(timeline.getByText('1 clip', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Undo' }).click();
@@ -258,13 +269,13 @@ test('checkpoint, restart, missing media and relink preserve local clips and his
   await app.evaluate(({ dialog }, filePath) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [filePath] })) as typeof dialog.showOpenDialog;
   }, fixture);
-  await page.getByRole('button', { name: 'Import local' }).click();
+  await page.getByRole('button', { name: 'Import media', exact: true }).click();
   const media = page.getByRole('region', { name: 'Media' });
   await expect(media.getByText('local-clip.mp4')).toBeVisible();
   await media.getByRole('listitem').first().hover();
   await media.locator('.add-clip').first().click();
   await expect(page.getByRole('region', { name: 'Timeline' }).getByText('1 clip', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Checkpoint' }).click();
+  await saveCheckpoint(page);
   await expect(page.getByRole('button', { name: 'Undo' })).toBeEnabled();
 
   await app.close();
@@ -323,11 +334,11 @@ test('local timeline tracks, linking, snapping, navigation, undo and checkpoint 
   await app.evaluate(({ dialog }, filePath) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [filePath] })) as typeof dialog.showOpenDialog;
   }, video);
-  await page.getByRole('button', { name: 'Import local' }).click();
+  await page.getByRole('button', { name: 'Import media', exact: true }).click();
   await app.evaluate(({ dialog }, filePath) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [filePath] })) as typeof dialog.showOpenDialog;
   }, audio);
-  await page.getByRole('button', { name: 'Import local' }).click();
+  await page.getByRole('button', { name: 'Import media', exact: true }).click();
 
   const media = page.getByRole('region', { name: 'Media' });
   await expect(media.getByText('local-clip.mp4')).toBeVisible();
@@ -340,7 +351,7 @@ test('local timeline tracks, linking, snapping, navigation, undo and checkpoint 
 
   const timeline = page.getByRole('region', { name: 'Timeline' });
   await expect(timeline.getByText('2 clips', { exact: true })).toBeVisible();
-  await timeline.getByRole('button', { name: 'Add video track' }).click();
+  await addVideoTrack(page);
   await expect(timeline.getByText('V3')).toBeVisible();
   await timeline.getByRole('button', { name: 'Zoom in' }).click();
   await timeline.getByRole('button', { name: 'Fit' }).click();
@@ -351,11 +362,11 @@ test('local timeline tracks, linking, snapping, navigation, undo and checkpoint 
   await clips.nth(0).click();
   await clips.nth(1).click({ modifiers: ['Control'] });
   await timeline.getByRole('button', { name: 'Link' }).click();
-  await expect(timeline.getByText('Link').first()).toBeVisible();
+  await expect(timeline.getByRole('button', { name: /linked group of 2/ })).toHaveCount(2);
 
   await page.getByRole('button', { name: 'Undo' }).click();
   await page.getByRole('button', { name: 'Redo' }).click();
-  await page.getByRole('button', { name: 'Checkpoint' }).click();
+  await saveCheckpoint(page);
   await app.close();
 
   ({ app, page } = await launchApp(userDataDir));
@@ -363,7 +374,7 @@ test('local timeline tracks, linking, snapping, navigation, undo and checkpoint 
   await expect(page.getByRole('heading', { name: 'Foundation cut', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Timeline' }).getByText('2 clips', { exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Timeline' }).getByText('V3')).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Timeline' }).getByText('Link').first()).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Timeline' }).getByRole('button', { name: /linked group of 2/ })).toHaveCount(2);
   await expect(page.getByRole('button', { name: 'Undo' })).toBeEnabled();
   await app.close();
 });
@@ -377,10 +388,10 @@ test('signed-out user can rename a local project from the list and editor', asyn
   await page.getByRole('button', { name: 'Create local project' }).click();
   await expect(page.getByRole('heading', { name: 'Draft name', exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Rename', exact: true }).click();
-  const editorRename = page.getByRole('dialog', { name: 'Rename local project' });
-  await editorRename.getByRole('textbox', { name: 'Name' }).fill('Editor renamed');
-  await editorRename.getByRole('button', { name: 'Save name' }).click();
+  await page.getByRole('button', { name: 'Rename project', exact: true }).click();
+  const editorName = page.getByRole('textbox', { name: 'Project name' });
+  await editorName.fill('Editor renamed');
+  await editorName.press('Enter');
   await expect(page.getByRole('heading', { name: 'Editor renamed', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Back to local projects' }).click();
@@ -418,12 +429,12 @@ test('signed-out user can export a local timeline MP4 and keeps project state', 
   await page.getByLabel('Name').fill('Export cut');
   await page.getByRole('button', { name: 'Create local project' }).click();
   await expect(page.getByRole('heading', { name: 'Export cut', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Export MP4' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeDisabled();
 
   await app.evaluate(({ dialog }, filePath) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [filePath] })) as typeof dialog.showOpenDialog;
   }, fixture);
-  await page.getByRole('button', { name: 'Import local' }).click();
+  await page.getByRole('button', { name: 'Import media', exact: true }).click();
   const media = page.getByRole('region', { name: 'Media' });
   await expect(media.getByText('local-clip.mp4')).toBeVisible();
   await media.getByRole('listitem').first().hover();
@@ -437,8 +448,8 @@ test('signed-out user can export a local timeline MP4 and keeps project state', 
     dialog.showSaveDialog = (async () => ({ canceled: false, filePath })) as typeof dialog.showSaveDialog;
   }, target);
 
-  await page.getByRole('button', { name: 'Export MP4' }).click();
-  await expect(page.getByRole('button', { name: 'Save MP4' })).toBeVisible({ timeout: 120_000 });
+  const dialog = await startExport(page);
+  await expect(dialog.getByRole('button', { name: 'Save MP4' })).toBeVisible({ timeout: 120_000 });
   await page.getByRole('button', { name: 'Save MP4' }).click();
   await expect(page.getByText('Export complete.')).toBeVisible();
   expect((await readFile(target)).byteLength).toBeGreaterThan(1024);
@@ -465,7 +476,7 @@ test('local export fails closed when required media is missing', async () => {
   await app.evaluate(({ dialog }, filePath) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [filePath] })) as typeof dialog.showOpenDialog;
   }, fixture);
-  await page.getByRole('button', { name: 'Import local' }).click();
+  await page.getByRole('button', { name: 'Import media', exact: true }).click();
   const media = page.getByRole('region', { name: 'Media' });
   await media.getByRole('listitem').first().hover();
   await media.locator('.add-clip').first().click();
@@ -478,9 +489,11 @@ test('local export fails closed when required media is missing', async () => {
   ({ app, page } = await launchApp(userDataDir));
   await page.getByText('Offline export').click();
   await expect(page.getByRole('region', { name: 'Media' }).locator('.media-fallback', { hasText: 'Missing' })).toBeVisible();
-  await page.getByRole('button', { name: 'Export MP4' }).click();
-  await expect(page.getByText(/Media is offline/i)).toBeVisible({ timeout: 30_000 });
+  const failed = await startExport(page);
+  await expect(failed.getByRole('alert').filter({ hasText: /Media is offline/i })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('button', { name: 'Save MP4' })).toHaveCount(0);
+  await expect(page.getByText('Export complete.')).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('region', { name: 'Timeline' }).getByText('1 clip', { exact: true })).toBeVisible();
   await app.close();
 });
@@ -503,7 +516,7 @@ test('local export save-dialog cancellation does not claim success or write outp
   await app.evaluate(({ dialog }, filePath) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [filePath] })) as typeof dialog.showOpenDialog;
   }, fixture);
-  await page.getByRole('button', { name: 'Import local' }).click();
+  await page.getByRole('button', { name: 'Import media', exact: true }).click();
   const media = page.getByRole('region', { name: 'Media' });
   await media.getByRole('listitem').first().hover();
   await media.locator('.add-clip').first().click();
@@ -515,13 +528,16 @@ test('local export save-dialog cancellation does not claim success or write outp
   const journalBefore = await readFile(join(projectDir, 'journal.json'), 'utf8');
   const target = join(userDataDir, 'cancelled-export.mp4');
 
-  await page.getByRole('button', { name: 'Export MP4' }).click();
-  await expect(page.getByRole('button', { name: 'Save MP4' })).toBeVisible({ timeout: 120_000 });
+  const dialog = await startExport(page);
+  await expect(dialog.getByRole('button', { name: 'Save MP4' })).toBeVisible({ timeout: 120_000 });
   await app.evaluate(({ dialog }) => {
     dialog.showSaveDialog = (async () => ({ canceled: true })) as unknown as typeof dialog.showSaveDialog;
   });
   await page.getByRole('button', { name: 'Save MP4' }).click();
-  await expect(page.getByText('Export cancelled.')).toBeVisible();
+  // The render is still there, so the user can choose a place again.
+  await expect(dialog.getByRole('button', { name: 'Save MP4' })).toBeEnabled();
+  await page.waitForTimeout(500);
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
   await expect(page.getByText('Export complete.')).toHaveCount(0);
   await expect(readFile(target)).rejects.toThrow();
   expect(await readFile(join(projectDir, 'content.json'), 'utf8')).toBe(contentBefore);
@@ -547,7 +563,7 @@ test('local export encode failure fails closed without mutating project state', 
   await app.evaluate(({ dialog }, filePath) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [filePath] })) as typeof dialog.showOpenDialog;
   }, fixture);
-  await page.getByRole('button', { name: 'Import local' }).click();
+  await page.getByRole('button', { name: 'Import media', exact: true }).click();
   const media = page.getByRole('region', { name: 'Media' });
   await media.getByRole('listitem').first().hover();
   await media.locator('.add-clip').first().click();
@@ -559,55 +575,23 @@ test('local export encode failure fails closed without mutating project state', 
   const journalBefore = await readFile(join(projectDir, 'journal.json'), 'utf8');
   const projectId = projectDirs[0]!;
 
-  const result = await page.evaluate(async (id) => {
-    const acp = (
-      window as unknown as {
-        acp: {
-          getLocalProjectContent(projectId: string): Promise<{
-            revision: number;
-            composition: {
-              width: number;
-              height: number;
-              frameRate: { numerator: number; denominator: number };
-              tracks: Array<{
-                kind: string;
-                role: string;
-                clips: Array<{
-                  id: string;
-                  assetId: string;
-                  start: { numerator: number; denominator: number };
-                  duration: { numerator: number; denominator: number };
-                  inPoint: { numerator: number; denominator: number };
-                  effects: unknown;
-                }>;
-              }>;
-            };
-          }>;
-          renderLocalComposition(
-            projectId: string,
-            revision: number,
-            composition: unknown,
-          ): Promise<{ id: string; status: string; error: string | null }>;
-          getLocalRenderJob(jobId: string): Promise<{ id: string; status: string; error: string | null } | null>;
-        };
-      }
-    ).acp;
-    const content = await acp.getLocalProjectContent(id);
-    const broken = {
-      ...content.composition,
-      width: 0,
-      height: 0,
-    };
-    let job = await acp.renderLocalComposition(id, content.revision, broken);
-    for (let i = 0; i < 120 && job.status === 'RUNNING'; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      job = (await acp.getLocalRenderJob(job.id)) ?? job;
-    }
-    return job;
-  }, projectId);
+  // A malformed composition is refused before it reaches FFmpeg.
+  const { revision, composition } = await bridge(page, 'getLocalProjectContent', projectId);
+  const malformed = await callBridge(page, 'renderLocalComposition', projectId, revision, { ...composition, width: 0, height: 0 });
+  expect(malformed.error).toBe('Invalid composition snapshot');
+
+  // Same size and time but unreadable content, so the file passes the offline check and FFmpeg itself has to fail.
+  const { size, atime, mtime } = await stat(fixture);
+  await writeFile(fixture, Buffer.alloc(size, 7));
+  await utimes(fixture, atime, mtime);
+  let result = await bridge(page, 'renderLocalComposition', projectId, revision, composition);
+  await expect
+    .poll(async () => (result = (await bridge(page, 'getLocalRenderJob', result.id)) ?? result).status, { timeout: 60_000 })
+    .not.toBe('RUNNING');
 
   expect(result.status).toBe('FAILED');
   expect(result.error).toBeTruthy();
+  expect(result.error).not.toContain(userDataDir);
   await expect(page.getByRole('button', { name: 'Save MP4' })).toHaveCount(0);
   expect(await readFile(join(projectDir, 'content.json'), 'utf8')).toBe(contentBefore);
   expect(await readFile(join(projectDir, 'journal.json'), 'utf8')).toBe(journalBefore);
