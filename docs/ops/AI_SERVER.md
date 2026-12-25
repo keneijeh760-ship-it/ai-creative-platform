@@ -172,6 +172,7 @@ What remains:
 
 - Anyone can send many empty requests and use up the free daily requests. AI and buying would then stop until midnight, but nothing would be charged. Cloudflare's own rate limiting rules can help once there is a domain.
 - A program running as the same Windows user can read the licence key, as it can read anything of that user.
+- After a user's connection drops, Cloudflare lets the call go on for [at most 30 seconds](https://developers.cloudflare.com/workers/runtime-apis/context/). An answer that takes longer is lost, and its highest price stays counted.
 - When the provider fails with a server error, the highest price is counted against the user, because the provider may still charge.
 - Prices are a list in our code. If a provider raises them, the count is too low until the list is changed. The prepaid credit is then the limit.
 - The browser editor has no AI yet. It says that its rules are not AI, and that is still true.
