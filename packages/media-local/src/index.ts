@@ -14,5 +14,5 @@ export * from './proxy';
 export * from './waveform';
 export * from './transcribe';
 export * from './background-export';
-export { FfmpegCancelledError, runBinary, runFfmpeg, runFfprobeJson } from './ffmpeg';
+export { FfmpegCancelledError, runBinary, runFfmpeg, runFfprobeJson, setBundledFfmpegFolder } from './ffmpeg';
 export { redactPrivatePaths } from './redact';
