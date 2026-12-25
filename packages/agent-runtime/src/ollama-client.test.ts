@@ -23,6 +23,14 @@ describe('the model on this computer', () => {
     expect(JSON.stringify(answerSchema(tools))).not.toContain('maxLength');
   });
 
+  it('makes a repeating model choose something else', async () => {
+    const seen: unknown[] = [];
+    const again = { role: 'assistant' as const, text: '', toolCalls: [{ id: 'a', name: 'list_folder', input: { folder: 'Raw' } }], model: 'small' };
+    const both = [...tools, { ...tools[0]!, name: 'finish' }];
+    await client({ message: { content: '{"tool":"finish","input":{}}' } }, 200, seen).generate({ ...request, tools: both, messages: [...request.messages, again, again] });
+    expect((seen[1] as { format: unknown }).format).toEqual(answerSchema([both[1]!]));
+  });
+
   it('gives every call its own id', async () => {
     const model = client({ message: { content: '{"tool":"list_folder","input":{"folder":"Raw"}}' } });
     const ids = [await model.generate(request), await model.generate(request)].map((reply) => reply.toolCalls[0]!.id);

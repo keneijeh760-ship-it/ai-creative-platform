@@ -60,9 +60,17 @@ export function answerSchema(tools: readonly ToolSpec[]): Schema {
   };
 }
 
+/** A small model can ask for the same thing for ever. After an exact repeat it must choose another tool. */
+function allowedNow({ mustCall, messages }: ModelRequest, tools: readonly ToolSpec[]): readonly ToolSpec[] {
+  if (mustCall) return tools.filter((tool) => tool.name === mustCall);
+  const [before, last] = messages.flatMap((message) => (message.role === 'assistant' ? message.toolCalls : [])).slice(-2);
+  const repeated = before && last && before.name === last.name && JSON.stringify(before.input) === JSON.stringify(last.input);
+  return repeated ? tools.filter((tool) => tool.name !== last.name) : tools;
+}
+
 function toOllama(message: ChatMessage): { role: string; content: string } {
   if (message.role === 'user') return { role: 'user', content: message.text };
-  if (message.role === 'tool') return { role: 'user', content: message.results.map((result) => `Result of ${result.toolName}: ${result.text}`).join('\n\n') };
+  if (message.role === 'tool') return { role: 'user', content: `${message.results.map((result) => `Result of ${result.toolName}: ${result.text}`).join('\n\n')}\n\nThat call is finished. Do not repeat it. Call the tool for the next step.` };
   const [call] = message.toolCalls;
   return { role: 'assistant', content: call ? JSON.stringify({ tool: call.name, input: call.input }) : message.text };
 }
@@ -109,7 +117,7 @@ export class OllamaModelClient implements ModelClient {
           stream: false,
           keep_alive: '30m',
           messages: [{ role: 'system', content: tools.length > 0 ? `${request.system}\n\n${describeTools(tools)}` : request.system }, ...request.messages.map(toOllama)],
-          ...(tools.length > 0 ? { format: answerSchema(request.mustCall ? tools.filter((tool) => tool.name === request.mustCall) : tools) } : {}),
+          ...(tools.length > 0 ? { format: answerSchema(allowedNow(request, tools)) } : {}),
           options: { temperature: 0, num_ctx: this.options.contextTokens ?? 8_192, num_predict: request.maxOutputTokens },
         }),
       });
