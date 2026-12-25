@@ -67,7 +67,7 @@ export function useWorkspace(): WorkspaceContextValue {
 }
 
 export function WorkspaceBar() {
-  const { state, setActiveWorkspace, isEnabled } = useWorkspace();
+  const { state, setActiveWorkspace } = useWorkspace();
   return (
     <nav className="workspace-bar" role="tablist" aria-label="Workspaces">
       {WORKSPACE_DEFINITIONS.map((ws) => (
