@@ -32,3 +32,6 @@ reference/caprocket/
 reference/aicut/
 reference/kinoklip/
 reference/picasso/
+
+# Database backups made on a server
+infra/production/backups/

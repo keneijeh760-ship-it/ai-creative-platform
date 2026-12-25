@@ -1,0 +1,4 @@
+# DL3008 asks for exact Debian package versions. Debian removes old versions from its mirrors, so an exact version
+# breaks the build a few weeks later. The base image is pinned by digest instead.
+ignored:
+  - DL3008
