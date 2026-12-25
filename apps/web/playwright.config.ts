@@ -13,7 +13,7 @@ export default defineConfig({
   reporter: [['list']],
   use: { baseURL: 'http://localhost:4311', viewport: { width: 1440, height: 900 }, acceptDownloads: true, screenshot: 'only-on-failure' },
   projects: [
-    { name: 'edge', use: { browserName: 'chromium', channel: 'msedge' } },
+    { name: 'edge', use: { browserName: 'chromium', channel: process.env.PLAYWRIGHT_CHANNEL ?? 'msedge' } },
     { name: 'firefox', use: { browserName: 'firefox', launchOptions: { executablePath: process.env.FIREFOX_PATH } } },
     { name: 'webkit', use: { browserName: 'webkit', launchOptions: { executablePath: process.env.WEBKIT_PATH } } },
   ],
