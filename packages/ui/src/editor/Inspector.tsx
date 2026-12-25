@@ -13,6 +13,7 @@ import {
 import { Icon } from '../components/icons';
 import { Button, formatDate } from '../components/primitives';
 import type { LocalMediaAsset } from '../platform';
+import { useSession } from '../session';
 import {
   clipEnd,
   clipStart,
@@ -668,6 +669,7 @@ function Facts({ rows }: { rows: [string, ReactNode][] }) {
 }
 
 function MediaFacts({ asset, onRelink }: { asset: LocalMediaAsset; onRelink: (assetId: string) => void }) {
+  const { platform } = useSession();
   const offline = asset.bindingStatus !== 'available';
   return (
     <>
@@ -682,7 +684,7 @@ function MediaFacts({ asset, onRelink }: { asset: LocalMediaAsset; onRelink: (as
           ],
           ['Codec', asset.codec],
           ['File size', fileSize(asset.sizeBytes)],
-          ['Location', 'On this computer'],
+          ['Location', platform.kind === 'web' ? 'In this browser' : 'On this computer'],
           ['Status', offline ? 'File not found' : 'Available'],
         ]}
       />

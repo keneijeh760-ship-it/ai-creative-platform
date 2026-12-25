@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '../components/icons';
 import { Button, Spinner } from '../components/primitives';
 import { useSpeechInput } from '../hooks/useSpeechInput';
-import type { LocalDirectorStatus } from '../platform';
+import type { LocalDirectorStatus, PlatformAdapter } from '../platform';
 import { useSession } from '../session';
 import type { ReplyEntry, ThreadEntry } from './assistantThread';
 import { clipEnd, clipStart, fileSize, timecode } from './composition';
@@ -62,7 +62,10 @@ const SETUP_HINT =
   'To use an AI model, set AI_GATEWAY_API_KEY and ACP_LOCAL_DIRECTOR_MODE=vision before starting the app.';
 
 /** Plain words for what will answer. The rule-based planner must never pass for an AI model. */
-export function describeDirector(status: LocalDirectorStatus | undefined): {
+export function describeDirector(
+  status: LocalDirectorStatus | undefined,
+  host: PlatformAdapter['kind'] = 'desktop',
+): {
   label: string;
   detail: string;
   model: boolean;
@@ -71,7 +74,7 @@ export function describeDirector(status: LocalDirectorStatus | undefined): {
   if (status.mode === 'mock') {
     return {
       label: 'Mock planner',
-      detail: `Built-in rules on this computer, not an AI model. Nothing is uploaded. ${SETUP_HINT}`,
+      detail: `Built-in rules on this computer, not an AI model. Nothing is uploaded.${host === 'web' ? '' : ` ${SETUP_HINT}`}`,
       model: false,
     };
   }
@@ -144,7 +147,7 @@ export function AssistantPanel({
     .filter(Boolean);
   const director = status.isError
     ? { label: 'Planner status unavailable', detail: '', model: false }
-    : describeDirector(status.data);
+    : describeDirector(status.data, platform.kind);
   const log = useRef<HTMLDivElement>(null);
   const count = thread.length;
   const last = thread[count - 1];

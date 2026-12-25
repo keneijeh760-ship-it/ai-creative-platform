@@ -1,0 +1,115 @@
+import type { CompositionView } from '@acp/contracts';
+import type { LocalMediaAsset, LocalRenderJobView } from '../../../../packages/ui/src/platform';
+import { CANCELLED, runTask } from '../engine/client';
+import { planRender } from '../engine/render-plan';
+import { openFolder, readStored, removeStored } from '../engine/storage';
+import { exportName, saveFile } from './files';
+import type { MediaStore } from './media-store';
+
+const FOLDER = 'exports';
+const STALE_MS = 24 * 60 * 60 * 1000;
+
+interface Job {
+  view: LocalRenderJobView;
+  controller: AbortController;
+  file: File | null;
+  name: string;
+}
+
+/** Export jobs, one at a time. Results wait in private storage until they are saved or replaced by the next export. */
+export class Exporter {
+  private readonly jobs = new Map<string, Job>();
+
+  constructor(private readonly media: MediaStore) {
+    window.addEventListener('beforeunload', (event) => {
+      if ([...this.jobs.values()].some((job) => job.view.status === 'RUNNING')) event.preventDefault();
+    });
+    void this.removeStale().catch(() => undefined);
+  }
+
+  async start(projectName: string, composition: CompositionView, assets: LocalMediaAsset[]): Promise<LocalRenderJobView> {
+    if ([...this.jobs.values()].some((job) => job.view.status === 'RUNNING')) throw new Error('Another export is still running. Wait for it, or cancel it first.');
+    await this.discardFinished();
+    const id = crypto.randomUUID();
+    const job: Job = {
+      view: { id, status: 'RUNNING', progress: 0, previewUrl: null, error: null },
+      controller: new AbortController(),
+      file: null,
+      name: exportName(projectName),
+    };
+    this.jobs.set(id, job);
+    void this.run(job, composition, assets).then(
+      () => Object.assign(job.view, { status: 'SUCCEEDED', progress: 100 }),
+      async (error: unknown) => {
+        await removeStored(FOLDER, id).catch(() => undefined);
+        const cancelled = error instanceof Error && error.message === CANCELLED;
+        Object.assign(job.view, {
+          status: cancelled ? 'CANCELLED' : 'FAILED',
+          error: cancelled ? null : error instanceof Error ? error.message : 'The export failed.',
+        });
+      },
+    );
+    return { ...job.view };
+  }
+
+  get(id: string): LocalRenderJobView | null {
+    const job = this.jobs.get(id);
+    return job ? { ...job.view } : null;
+  }
+
+  cancel(id: string): void {
+    this.jobs.get(id)?.controller.abort();
+  }
+
+  async save(id: string): Promise<boolean> {
+    const job = this.jobs.get(id);
+    if (!job?.file) throw new Error('That export is no longer available. Export the video again.');
+    return saveFile(job.file, job.name);
+  }
+
+  private async run(job: Job, composition: CompositionView, assets: LocalMediaAsset[]): Promise<void> {
+    const used = new Set(composition.tracks.flatMap((track) => track.clips.map((clip) => clip.assetId)));
+    if (used.size === 0) throw new Error('The timeline has no clips to export.');
+    const offline = [...used].filter((id) => assets.find((asset) => asset.id === id)?.bindingStatus !== 'available');
+    if (offline.length > 0) {
+      const names = offline.map((id) => assets.find((asset) => asset.id === id)?.fileName ?? 'a file that is not in this project');
+      throw new Error(`Media is offline: ${names.join(', ')}. Locate it, or remove its clips.`);
+    }
+    const files: Record<string, { file: File; kind: LocalMediaAsset['kind'] }> = {};
+    const plan = planRender(composition, assets);
+    const silent = new Set<string>();
+    for (const id of used) {
+      const { file, kind, hasAudio } = await this.media.fileFor(id);
+      files[id] = { file, kind };
+      if (!hasAudio) silent.add(id);
+    }
+    plan.sounds = plan.sounds.filter((sound) => !silent.has(sound.assetId));
+    const { signal } = job.controller;
+    await runTask(
+      { type: 'render', plan, files, target: { folder: FOLDER, name: job.view.id } },
+      { signal, onProgress: (percent) => (job.view.progress = Math.min(99, percent)) },
+    );
+    const stored = await readStored(FOLDER, job.view.id);
+    if (!stored) throw new Error('The browser removed the finished export. Free some disk space and try again.');
+    job.file = new File([stored], job.name, { type: 'video/mp4' });
+    job.view.previewUrl = URL.createObjectURL(job.file);
+  }
+
+  private async discardFinished(): Promise<void> {
+    for (const [id, job] of this.jobs) {
+      if (job.view.previewUrl) URL.revokeObjectURL(job.view.previewUrl);
+      this.jobs.delete(id);
+      await removeStored(FOLDER, id).catch(() => undefined);
+    }
+  }
+
+  /** Left by an earlier visit. Another tab may be exporting now, so recent files stay. */
+  private async removeStale(): Promise<void> {
+    const folder = await openFolder(FOLDER);
+    for await (const [name, handle] of folder.entries()) {
+      if (handle.kind !== 'file') continue;
+      const file = await (handle as FileSystemFileHandle).getFile();
+      if (Date.now() - file.lastModified > STALE_MS) await removeStored(FOLDER, name).catch(() => undefined);
+    }
+  }
+}

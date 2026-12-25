@@ -1,0 +1,58 @@
+/* The browser shell around the shared editor. Everything else comes from @acp/ui. */
+.web-bar {
+  position: relative;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--s2);
+  color: var(--text);
+}
+.web-bar p {
+  flex: 1;
+  margin: 0;
+}
+.web-bar svg {
+  flex: none;
+  color: var(--warning);
+}
+#root {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+}
+#root > :last-child {
+  flex: 1;
+  min-height: 0;
+}
+#root > .app {
+  overflow: auto;
+}
+.web-gate {
+  display: grid;
+  place-content: center;
+  justify-items: start;
+  gap: 12px;
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 24px;
+  font-size: 15px;
+  line-height: 1.55;
+}
+.web-gate h1 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.25;
+}
+.web-gate p {
+  margin: 0;
+  color: var(--text-muted);
+}
+.web-gate .btn {
+  min-height: 44px;
+  margin-top: 4px;
+}

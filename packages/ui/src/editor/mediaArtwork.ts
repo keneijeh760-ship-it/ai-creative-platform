@@ -10,13 +10,16 @@ export interface FilmFrame {
 const framesKey = (assetId: string) => ['local-media-frames', assetId] as const;
 const waveformKey = (assetId: string) => ['local-media-waveform', assetId] as const;
 
-/** Frame keys are portable paths under the local media scheme; older hosts only list preview URLs. */
+/** Each sample pairs with the preview URL at its index. Hosts that list none serve frame keys from the local media scheme. */
 export function filmFrames(
   index: Pick<LocalMediaIndexView, 'portableIndex' | 'framePreviewUrls' | 'durationSeconds'>,
 ): FilmFrame[] {
   const sampled = index.portableIndex?.frames ?? [];
   if (sampled.length > 0) {
-    return sampled.map((frame) => ({ time: frame.timeSeconds, url: `acplocal://${frame.frameKey}` }));
+    return sampled.map((frame, i) => ({
+      time: frame.timeSeconds,
+      url: index.framePreviewUrls[i] ?? `acplocal://${frame.frameKey}`,
+    }));
   }
   return index.framePreviewUrls.map((url, i) => ({ time: i, url }));
 }

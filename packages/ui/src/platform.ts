@@ -137,6 +137,11 @@ export interface LocalWaveformView {
   peaks: number[];
 }
 
+/** Where a host keeps local projects, for sentences such as "Saved on this computer". */
+export function storagePlace(platform: Pick<PlatformAdapter, 'kind'>): string {
+  return platform.kind === 'web' ? 'in this browser' : 'on this computer';
+}
+
 export interface PlatformAdapter {
   readonly kind: 'desktop' | 'web';
   readonly apiBaseUrl: string;
@@ -171,6 +176,8 @@ export interface PlatformAdapter {
   createLocalProject?(name: string): Promise<LocalProjectManifest>;
   renameLocalProject?(projectId: string, name: string): Promise<LocalProjectManifest>;
   getLocalProject?(projectId: string): Promise<LocalProjectManifest>;
+  /** Removes the project and its copies of media for good. Hosts that keep originals in place may leave it out. */
+  deleteLocalProject?(projectId: string): Promise<void>;
   getLocalProjectContent?(projectId: string): Promise<LocalProjectContentView>;
   importLocalProjectMedia?(projectId: string): Promise<LocalMediaAsset[]>;
   addLocalClip?(

@@ -1,0 +1,293 @@
+import type { LocalContentAsset } from '../../../desktop/src/main/local-project-content';
+import type { LocalMediaAsset, LocalMediaIndexView, LocalWaveformView } from '../../../../packages/ui/src/platform';
+import { runTask } from '../engine/client';
+import type { FrameSamples, MediaFacts } from '../engine/protocol';
+import { type AudioAnalysis, keepRanges } from '../engine/silence';
+import { readStored, removeStored } from '../engine/storage';
+import { deleteValues, readAll, readValue, writeValue } from './database';
+import { STORAGE_FULL } from './errors';
+import { kindOf, mimeOf, type PickedFile, pickFiles } from './files';
+
+const FOLDER = 'media';
+/** Copies survive a reload without asking again. Larger files stay where they are if the browser can reopen them. */
+const COPY_LIMIT = 500 * 1024 * 1024;
+/** Room left for edits, thumbnails and an export after a copy. */
+const RESERVE = 200 * 1024 * 1024;
+
+type Source = { type: 'copy'; name: string } | { type: 'original'; handle: FileSystemFileHandle; lastModified: number };
+
+/** What is stored. The preview URL only lives as long as the page, and the status is worked out on every read. */
+interface MediaRecord extends Omit<LocalMediaAsset, 'previewUrl' | 'bindingStatus'> {
+  source: Source | null;
+  hasAudio: boolean;
+}
+
+type PermissionHandle = FileSystemFileHandle & {
+  queryPermission?(options: { mode: 'read' }): Promise<PermissionState>;
+  requestPermission?(options: { mode: 'read' }): Promise<PermissionState>;
+};
+
+export type RelinkResult =
+  | { status: 'canceled' }
+  | { status: 'relinked'; asset: LocalMediaAsset }
+  | { status: 'needs_confirmation'; fileName: string; reason: string };
+
+export class MediaStore {
+  private readonly urls = new Map<string, { url: string; key: string }>();
+  private readonly pending = new Map<string, PickedFile>();
+  private readonly analysing = new Map<string, Promise<AudioAnalysis | null>>();
+  private queue: Promise<unknown> = Promise.resolve();
+
+  /** Media the timeline names but this browser no longer has comes back as missing, so it can be located. */
+  async list(projectId: string, named: LocalContentAsset[]): Promise<LocalMediaAsset[]> {
+    const records = (await readAll<MediaRecord>('media')).filter((record) => record.projectId === projectId);
+    const known = new Set(records.map((record) => record.id));
+    for (const asset of named) if (!known.has(asset.id)) records.push(missingRecord(projectId, asset));
+    const order = new Map(named.map((asset, i) => [asset.id, i]));
+    records.sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
+    return Promise.all(records.map((record) => this.view(record)));
+  }
+
+  /** Keeps every file that works. Throws when none did; otherwise says which were left out. */
+  async import(projectId: string): Promise<{ added: LocalMediaAsset[]; problem: string | null }> {
+    const picked = await pickFiles(true);
+    const added: LocalMediaAsset[] = [];
+    const failures: string[] = [];
+    for (const item of picked) {
+      try {
+        const facts = await inspect(item.file);
+        added.push(await this.adopt(projectId, crypto.randomUUID(), item, facts));
+      } catch (error) {
+        failures.push(`${item.file.name}: ${error instanceof Error ? error.message : 'The file could not be read.'}`);
+      }
+    }
+    if (failures.length > 0 && added.length === 0) throw new Error(failures.join(' '));
+    return { added, problem: failures.length > 0 ? `Some files were not imported. ${failures.join(' ')}` : null };
+  }
+
+  /** Asks to reopen the original first. Only when that is refused or it is gone does the person have to find it. */
+  async relink(projectId: string, asset: LocalContentAsset): Promise<RelinkResult> {
+    const record = (await readValue<MediaRecord>('media', asset.id)) ?? missingRecord(projectId, asset);
+    if (record.source?.type === 'original') {
+      const handle: PermissionHandle = record.source.handle;
+      if ((await handle.queryPermission?.({ mode: 'read' })) === 'prompt' && (await handle.requestPermission?.({ mode: 'read' })) === 'granted') {
+        const view = await this.view(record);
+        if (view.bindingStatus === 'available') return { status: 'relinked', asset: view };
+      }
+    }
+    const [item] = await pickFiles(false);
+    if (!item) return { status: 'canceled' };
+    const facts = await inspect(item.file);
+    if (facts.kind !== record.kind) throw new Error('That file is a different kind of media from the original.');
+    const { sha256 } = await runTask({ type: 'store', file: item.file, target: null });
+    if (record.sha256 && sha256 !== record.sha256) {
+      this.pending.set(asset.id, item);
+      return { status: 'needs_confirmation', fileName: item.file.name, reason: 'The selected file is not identical to the original media.' };
+    }
+    return { status: 'relinked', asset: await this.adopt(projectId, asset.id, item, facts) };
+  }
+
+  async confirmRelink(projectId: string, assetId: string, confirmed: boolean): Promise<LocalMediaAsset | null> {
+    const item = this.pending.get(assetId);
+    this.pending.delete(assetId);
+    return item && confirmed ? this.adopt(projectId, assetId, item, await inspect(item.file)) : null;
+  }
+
+  async index(assetId: string): Promise<LocalMediaIndexView> {
+    const record = await this.record(assetId);
+    let frames = await readValue<FrameSamples>('frames', record.sha256);
+    if (!frames && record.kind === 'VIDEO') {
+      frames = await runTask({ type: 'frames', file: await this.open(record), durationSeconds: record.durationSeconds ?? 0 });
+      await writeValue('frames', record.sha256, frames);
+    }
+    return this.indexView(record, frames ?? { times: [], pictures: [] }, await this.audio(record));
+  }
+
+  async existingIndex(assetId: string): Promise<LocalMediaIndexView | null> {
+    const record = await readValue<MediaRecord>('media', assetId);
+    const frames = record && (await readValue<FrameSamples>('frames', record.sha256));
+    if (!record || !frames) return null;
+    return this.indexView(record, frames, (await readValue<AudioAnalysis>('analysis', record.sha256)) ?? null);
+  }
+
+  async waveform(assetId: string): Promise<LocalWaveformView | null> {
+    const analysis = await this.audio(await this.record(assetId));
+    return analysis && { assetId, durationSeconds: analysis.durationSeconds, peaks: analysis.peaks };
+  }
+
+  async fileFor(assetId: string): Promise<{ file: File; hasAudio: boolean; kind: MediaFacts['kind'] }> {
+    const record = await this.record(assetId);
+    return { file: await this.open(record), hasAudio: record.hasAudio, kind: record.kind };
+  }
+
+  async deleteProject(projectId: string): Promise<void> {
+    const all = await readAll<MediaRecord>('media');
+    const own = all.filter((record) => record.projectId === projectId);
+    const shared = new Set(all.filter((record) => record.projectId !== projectId).map((record) => record.sha256));
+    const hashes = own.map((record) => record.sha256).filter((hash) => !shared.has(hash));
+    await deleteValues('media', own.map((record) => record.id));
+    await deleteValues('frames', hashes);
+    await deleteValues('analysis', hashes);
+    for (const { id, source } of own) {
+      this.forgetUrl(id);
+      if (source?.type === 'copy') await removeStored(FOLDER, source.name);
+    }
+  }
+
+  private async record(assetId: string): Promise<MediaRecord> {
+    const record = await readValue<MediaRecord>('media', assetId);
+    if (!record) throw new Error('That media is no longer in this browser. Locate the file again.');
+    return record;
+  }
+
+  private async open(record: MediaRecord): Promise<File> {
+    const file = await openSource(record);
+    if (!file) throw new Error(`Media is offline: ${record.fileName}. Locate it, or remove its clips.`);
+    return file;
+  }
+
+  private async view({ source, hasAudio: _hasAudio, ...record }: MediaRecord): Promise<LocalMediaAsset> {
+    const file = await openSource({ source });
+    if (!file) return { ...record, bindingStatus: 'missing', previewUrl: '' };
+    const known = this.urls.get(record.id);
+    if (known?.key === record.sha256) return { ...record, bindingStatus: 'available', previewUrl: known.url };
+    this.forgetUrl(record.id);
+    const url = URL.createObjectURL(file.type ? file : new File([file], record.fileName, { type: record.mimeType }));
+    this.urls.set(record.id, { url, key: record.sha256 });
+    return { ...record, bindingStatus: 'available', previewUrl: url };
+  }
+
+  private forgetUrl(assetId: string): void {
+    const known = this.urls.get(assetId);
+    if (known) URL.revokeObjectURL(known.url);
+    this.urls.delete(assetId);
+  }
+
+  private async adopt(projectId: string, id: string, { file, handle }: PickedFile, facts: MediaFacts): Promise<LocalMediaAsset> {
+    const previous = await readValue<MediaRecord>('media', id);
+    const { quota = 0, usage = 0 } = await navigator.storage.estimate();
+    const fits = quota - usage > file.size + RESERVE;
+    const copy = !(handle && (file.size > COPY_LIMIT || !fits));
+    if (copy && !fits) throw new Error(STORAGE_FULL);
+    const name = `${id}-${Date.now()}`;
+    let sha256: string;
+    try {
+      ({ sha256 } = await runTask({ type: 'store', file, target: copy ? { folder: FOLDER, name } : null }));
+    } catch (error) {
+      if (copy) await removeStored(FOLDER, name).catch(() => undefined);
+      throw error;
+    }
+    const record: MediaRecord = {
+      id,
+      projectId,
+      locality: 'LOCAL_ONLY',
+      fileName: file.name,
+      mimeType: file.type || mimeOf(file.name),
+      kind: facts.kind,
+      sizeBytes: file.size,
+      sha256,
+      width: facts.width,
+      height: facts.height,
+      durationSeconds: facts.durationSeconds,
+      frameRate: facts.frameRate,
+      codec: facts.codec,
+      hasAudio: facts.hasAudio,
+      probedAt: new Date().toISOString(),
+      source: copy ? { type: 'copy', name } : { type: 'original', handle: handle!, lastModified: file.lastModified },
+    };
+    try {
+      await writeValue('media', id, record);
+    } catch (error) {
+      if (copy) await removeStored(FOLDER, name).catch(() => undefined);
+      throw error;
+    }
+    if (previous?.source?.type === 'copy') await removeStored(FOLDER, previous.source.name).catch(() => undefined);
+    return this.view(record);
+  }
+
+  /** One soundtrack at a time: each is decoded from start to end. */
+  private audio(record: MediaRecord): Promise<AudioAnalysis | null> {
+    if (!record.hasAudio) return Promise.resolve(null);
+    let work = this.analysing.get(record.sha256);
+    if (!work) {
+      work = (async () => {
+        const known = await readValue<AudioAnalysis>('analysis', record.sha256);
+        if (known) return known;
+        const run = this.queue.then(async () => runTask({ type: 'analyse', file: await this.open(record) }));
+        this.queue = run.catch(() => undefined);
+        const analysis = await run;
+        if (analysis) await writeValue('analysis', record.sha256, analysis);
+        return analysis;
+      })().finally(() => this.analysing.delete(record.sha256));
+      this.analysing.set(record.sha256, work);
+    }
+    return work;
+  }
+
+  private readonly frameUrls = new Map<string, string[]>();
+
+  private indexView(record: MediaRecord, frames: FrameSamples, audio: AudioAnalysis | null): LocalMediaIndexView {
+    let urls = this.frameUrls.get(record.sha256);
+    if (!urls) this.frameUrls.set(record.sha256, (urls = frames.pictures.map((picture) => URL.createObjectURL(picture))));
+    const durationSeconds = record.durationSeconds ?? 0;
+    const silenceRanges = audio?.silenceRanges ?? [];
+    const shared = {
+      version: 1 as const,
+      assetId: record.id,
+      durationSeconds,
+      silenceRanges,
+      keepRanges: keepRanges(durationSeconds, silenceRanges),
+      indexedAt: record.probedAt,
+      isMockTranscript: true,
+    };
+    return {
+      ...shared,
+      frameCount: urls.length,
+      framePreviewUrls: urls,
+      portableIndex: {
+        ...shared,
+        width: record.width,
+        height: record.height,
+        frameRate: record.frameRate,
+        codec: record.codec,
+        frames: frames.times.map((timeSeconds, i) => ({ timeSeconds, frameKey: `frame/${record.id}/${i}` })),
+      },
+    };
+  }
+}
+
+async function inspect(file: File): Promise<MediaFacts> {
+  const kind = kindOf(file.name);
+  if (/\.gif$/i.test(file.name)) throw new Error('Animated GIFs only work in the Windows app. Convert it to MP4 to use it here.');
+  if (!kind) throw new Error('This file type is not supported. Use MP4, MOV, MKV, WebM, MP3, WAV, AAC, M4A, FLAC, PNG, JPEG or WebP.');
+  if (file.size === 0) throw new Error('The file is empty.');
+  return runTask({ type: 'probe', file, kind });
+}
+
+async function openSource({ source }: { source: Source | null }): Promise<File | null> {
+  if (!source) return null;
+  if (source.type === 'copy') return readStored(FOLDER, source.name);
+  try {
+    const handle: PermissionHandle = source.handle;
+    if (handle.queryPermission && (await handle.queryPermission({ mode: 'read' })) !== 'granted') return null;
+    const file = await handle.getFile();
+    // Changed content would no longer match its clips, so it has to be located again and confirmed.
+    return file.lastModified === source.lastModified ? file : null;
+  } catch {
+    return null;
+  }
+}
+
+function missingRecord(projectId: string, asset: LocalContentAsset): MediaRecord {
+  return {
+    ...asset,
+    projectId,
+    locality: 'LOCAL_ONLY',
+    sizeBytes: 0,
+    frameRate: null,
+    codec: null,
+    probedAt: new Date().toISOString(),
+    hasAudio: asset.kind !== 'IMAGE',
+    source: null,
+  };
+}

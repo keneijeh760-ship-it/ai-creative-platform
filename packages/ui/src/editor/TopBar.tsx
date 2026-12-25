@@ -1,6 +1,8 @@
 import { memo, useState } from 'react';
 import { Icon } from '../components/icons';
 import { Button } from '../components/primitives';
+import { storagePlace } from '../platform';
+import { useSession } from '../session';
 import { IconButton, MenuButton } from './controls';
 import type { PanelLayout } from './layout';
 import type { ExportState } from './useExport';
@@ -40,6 +42,7 @@ export const TopBar = memo(function TopBar({
   onToggle: (panel: 'media' | 'inspector' | 'assistant') => void;
   onExport: () => void;
 }) {
+  const { platform } = useSession();
   const [renaming, setRenaming] = useState(false);
   const rendering = exportState.phase === 'running' || exportState.phase === 'starting';
   return (
@@ -73,7 +76,7 @@ export const TopBar = memo(function TopBar({
           </>
         )}
         <span className="ed-saved" role="status">
-          {saving ? 'Saving' : 'Saved on this computer'}
+          {saving ? 'Saving' : `Saved ${storagePlace(platform)}`}
         </span>
       </div>
       <div className="ed-topbar-group">

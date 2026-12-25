@@ -1879,6 +1879,9 @@ button.as-chip:hover {
   right: 0;
   bottom: 12px;
 }
+.home-card > .ed-icon-btn + .ed-icon-btn {
+  right: 32px;
+}
 .home-empty {
   display: grid;
   justify-items: start;

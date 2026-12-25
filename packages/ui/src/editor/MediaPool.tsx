@@ -2,6 +2,7 @@ import { memo, type PointerEvent, useDeferredValue, useMemo, useRef, useState } 
 import { Icon } from '../components/icons';
 import { Button, Spinner } from '../components/primitives';
 import type { LocalMediaAsset, LocalMediaKind } from '../platform';
+import { useSession } from '../session';
 import { fileSize, kindLabel, shortDuration } from './composition';
 import { IconButton, MenuButton, Tabs } from './controls';
 import { frameAt, useFilmFrames, useWaveform } from './mediaArtwork';
@@ -59,6 +60,7 @@ export const MediaPool = memo(function MediaPool({
   onImport: () => void;
   onDragAsset: (asset: LocalMediaAsset | null) => void;
 }) {
+  const { platform } = useSession();
   const [filter, setFilter] = useState<Filter>('ALL');
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<Sort>('recent');
@@ -134,8 +136,10 @@ export const MediaPool = memo(function MediaPool({
             <Icon name="film" size={28} />
             <h3>No media yet</h3>
             <p>
-              Import video, audio or images from this computer. Files stay where they are; nothing is
-              uploaded.
+              Import video, audio or images from this computer.{' '}
+              {platform.kind === 'web'
+                ? 'The browser keeps its own copy, so they are here when you come back. Nothing is uploaded.'
+                : 'Files stay where they are; nothing is uploaded.'}
             </p>
             <Button variant="primary" busy={importing} onClick={onImport}>
               Choose files

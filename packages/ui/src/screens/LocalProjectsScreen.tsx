@@ -5,7 +5,7 @@ import { clipEnd, clipStart, displayTracks, shortDuration } from '../editor/comp
 import { IconButton, TooltipLayer } from '../editor/controls';
 import { filmFrames, frameAt } from '../editor/mediaArtwork';
 import { describeError } from '../errors';
-import type { LocalProjectManifest, PlatformAdapter } from '../platform';
+import { type LocalProjectManifest, type PlatformAdapter, storagePlace } from '../platform';
 import { queryKeys } from '../queryKeys';
 import { useSession } from '../session';
 import { Icon } from '../components/icons';
@@ -54,6 +54,7 @@ export function LocalProjectsScreen({
   const queryClient = useQueryClient();
   const [creating, setCreating] = useState(false);
   const [renaming, setRenaming] = useState<LocalProjectManifest | null>(null);
+  const [deleting, setDeleting] = useState<LocalProjectManifest | null>(null);
   const projects = useQuery({
     queryKey: queryKeys.localProjects,
     queryFn: () => platform.listLocalProjects!(),
@@ -82,7 +83,7 @@ export function LocalProjectsScreen({
         <div className="home-head">
           <div>
             <h1>Local projects</h1>
-            <p>Stored on this computer. No account or connection needed.</p>
+            <p>Stored {storagePlace(platform)}. No account or connection needed.</p>
           </div>
           <Button variant="primary" onClick={() => setCreating(true)}>
             <Icon name="plus" size={14} />
@@ -117,6 +118,7 @@ export function LocalProjectsScreen({
                 project={project}
                 onOpen={() => onOpen(project.projectId)}
                 onRename={() => setRenaming(project)}
+                onDelete={platform.deleteLocalProject ? () => setDeleting(project) : undefined}
               />
             ))}
           </ul>
@@ -141,6 +143,16 @@ export function LocalProjectsScreen({
             }}
           />
         ) : null}
+        {deleting ? (
+          <DeleteLocalProjectDialog
+            project={deleting}
+            onClose={() => setDeleting(null)}
+            onDeleted={async () => {
+              setDeleting(null);
+              await queryClient.invalidateQueries({ queryKey: queryKeys.localProjects });
+            }}
+          />
+        ) : null}
       </main>
       <TooltipLayer />
     </div>
@@ -151,10 +163,12 @@ function LocalProjectCard({
   project,
   onOpen,
   onRename,
+  onDelete,
 }: {
   project: LocalProjectManifest;
   onOpen: () => void;
   onRename: () => void;
+  onDelete?: () => void;
 }) {
   const { platform } = useSession();
   const content = useQuery({
@@ -223,6 +237,9 @@ function LocalProjectCard({
         </span>
       </button>
       <IconButton icon="edit" size={14} label={`Rename ${project.name}`} tip="Rename" onClick={onRename} />
+      {onDelete ? (
+        <IconButton icon="trash" size={14} label={`Delete ${project.name}`} tip="Delete" onClick={onDelete} />
+      ) : null}
     </li>
   );
 }
@@ -275,6 +292,44 @@ function CreateLocalProjectDialog({
           )}
         </Field>
       </form>
+    </Modal>
+  );
+}
+
+function DeleteLocalProjectDialog({
+  project,
+  onClose,
+  onDeleted,
+}: {
+  project: LocalProjectManifest;
+  onClose: () => void;
+  onDeleted: () => Promise<void>;
+}) {
+  const { platform } = useSession();
+  const remove = useMutation({
+    mutationFn: () => platform.deleteLocalProject!(project.projectId),
+    onSuccess: () => onDeleted(),
+  });
+  return (
+    <Modal
+      title={`Delete ${project.name}?`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="danger" busy={remove.isPending} onClick={() => remove.mutate()}>
+            Delete project
+          </Button>
+        </>
+      }
+    >
+      {remove.isError ? <Notice tone="error">{describeError(remove.error)}</Notice> : null}
+      <p>
+        This removes the timeline, its undo history and the copies of its media kept {storagePlace(platform)}. It
+        cannot be undone. Your original files and any videos you saved are not touched.
+      </p>
     </Modal>
   );
 }

@@ -1,0 +1,26 @@
+{
+  "name": "@acp/site",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The public website for Creative Studio. Static pages, plus the browser editor at /app/.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src e2e",
+    "test": "vitest run src",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@acp/web": "workspace:*",
+    "@playwright/test": "^1.65.2",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^7.3.8",
+    "vitest": "^3.2.7"
+  }
+}
