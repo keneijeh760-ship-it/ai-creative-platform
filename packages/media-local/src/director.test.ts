@@ -3,11 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  AiSdkVisionDirector,
   DIRECTOR_LIMITS,
   FrameInspectionBudget,
   proposalFingerprint,
   redactPrivatePaths,
   runDirector,
+  toLocalEditAction,
+  VisionProposalSchema,
   type VisionDirectorProvider,
 } from './index';
 import type { MediaIndex, ProjectMediaMap } from './types';
@@ -97,5 +100,135 @@ describe('M14 local director', () => {
     expect(first.fallbackReason).not.toContain('Kene');
     expect(proposalFingerprint(first)).toBe(proposalFingerprint(second));
     expect(redactPrivatePaths('/Users/person/private/frame.jpg')).toBe('[local-path]');
+  });
+
+  describe('on a timeline', () => {
+    async function timelineMap(): Promise<ProjectMediaMap> {
+      const map = await fixtureMap();
+      const clip = {
+        id: 'clip-1',
+        assetId: 'asset-1',
+        linkedClipId: null,
+        startSeconds: 0,
+        durationSeconds: 8,
+        inPointSeconds: 1,
+        label: null,
+      };
+      const track = {
+        id: 'v1',
+        kind: 'VIDEO' as const,
+        role: 'PRIMARY_VIDEO' as const,
+        name: 'V1',
+        sortIndex: 0,
+        muted: false,
+        locked: false,
+      };
+      return { ...map, timeline: { frameRate: 30, tracks: [{ ...track, clips: [clip] }] } };
+    }
+    const provider = (propose: VisionDirectorProvider['propose']): VisionDirectorProvider => ({
+      provider: 'test',
+      modelKey: 'test/vision',
+      propose,
+    });
+    const split = { type: 'SplitClip', clipId: 'clip-1', atSeconds: 4 } as const;
+
+    it('gives the model the timeline and asks once more after an invalid answer', async () => {
+      const calls: Parameters<VisionDirectorProvider['propose']>[0][] = [];
+      const model = provider(async (input) => {
+        calls.push(input);
+        const actions = input.rejection ? [split] : [{ type: 'RemoveClip' as const, clipId: 'made-up' }];
+        return { rationaleSummary: 'Splits the clip.', actions };
+      });
+      const map = await timelineMap();
+      const proposal = await runDirector(
+        { instruction: 'split it', map },
+        { mode: 'vision', provider: model },
+      );
+      expect(calls).toHaveLength(2);
+      expect(calls[0]!.timeline?.tracks[0]!.clips[0]!.id).toBe('clip-1');
+      expect(calls[1]!.rejection).toMatch(/made-up is not on the timeline/);
+      expect(proposal).toMatchObject({ isMock: false, fallbackReason: null, actions: [split] });
+      expect(proposal.inspectedFrames).toBeGreaterThan(0);
+    });
+
+    it('falls back loudly after a second invalid answer, and never after a refusal or a cancel', async () => {
+      const map = await timelineMap();
+      const range = { playheadSeconds: 4 };
+      let calls = 0;
+      const wrong = provider(async () => {
+        calls += 1;
+        return { rationaleSummary: 'x', actions: [{ ...split, atSeconds: 99 }] };
+      });
+      const fallback = await runDirector(
+        { instruction: 'split here', map, range },
+        { mode: 'vision', provider: wrong },
+      );
+      expect(calls).toBe(2);
+      expect(fallback).toMatchObject({ isMock: true, directorMode: 'vision', actions: [split] });
+      expect(fallback.fallbackReason).toMatch(/not inside the clip/);
+      expect(fallback.rationaleSummary).toMatch(/no AI model/);
+      await expect(
+        runDirector({ instruction: 'make it pop', map, range }, { mode: 'vision', provider: wrong }),
+      ).rejects.toThrow(/AI model request failed .*did not understand/);
+
+      const declines = provider(async () => ({
+        rationaleSummary: 'Captions are not available.',
+        actions: [],
+      }));
+      await expect(
+        runDirector({ instruction: 'split here', map, range }, { mode: 'vision', provider: declines }),
+      ).rejects.toThrow('Captions are not available.');
+
+      const controller = new AbortController();
+      const slow = provider(async () => {
+        controller.abort();
+        throw new Error('aborted');
+      });
+      const cancelled = runDirector(
+        { instruction: 'split here', map, range },
+        { mode: 'vision', provider: slow, signal: controller.signal },
+      );
+      await expect(cancelled).rejects.toThrow('Edit request cancelled');
+    });
+
+    it('reports missing credentials without contacting the provider', async () => {
+      const saved = { key: process.env.AI_GATEWAY_API_KEY, token: process.env.VERCEL_OIDC_TOKEN };
+      delete process.env.AI_GATEWAY_API_KEY;
+      delete process.env.VERCEL_OIDC_TOKEN;
+      try {
+        const map = await timelineMap();
+        const model = new AiSdkVisionDirector('anthropic/claude-opus-5.5');
+        const proposal = await runDirector(
+          { instruction: 'split here', map, range: { playheadSeconds: 4 } },
+          { mode: 'vision', provider: model },
+        );
+        expect(proposal).toMatchObject({
+          isMock: true,
+          fallbackReason: 'AI_GATEWAY_API_KEY is not set in the app environment',
+        });
+      } finally {
+        if (saved.key !== undefined) process.env.AI_GATEWAY_API_KEY = saved.key;
+        if (saved.token !== undefined) process.env.VERCEL_OIDC_TOKEN = saved.token;
+      }
+    });
+
+    it('accepts model output in the published schema', () => {
+      const parsed = VisionProposalSchema.parse({
+        rationaleSummary: 'ok',
+        actions: [
+          { type: 'TrimClip', clipId: 'clip-1', inSeconds: null, durationSeconds: 3 },
+          { type: 'PunchIn', clipId: 'clip-1', scale: 1.2, x: 0.5, y: 0.5 },
+        ],
+      });
+      expect(parsed.actions.map(toLocalEditAction)).toEqual([
+        { type: 'TrimClip', clipId: 'clip-1', inSeconds: undefined, durationSeconds: 3 },
+        {
+          type: 'ApplyPrimitive',
+          name: 'punch_in',
+          clipId: 'clip-1',
+          params: { scale: 1.2, x: 0.5, y: 0.5 },
+        },
+      ]);
+    });
   });
 });
