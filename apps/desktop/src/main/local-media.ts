@@ -1,7 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { basename, join } from 'node:path';
-import { identitiesMatch, identityIsConfident, inspectMediaFile, sha256File, type LocalMediaIdentity } from './local-media-binding';
+import { basename, dirname, join, resolve } from 'node:path';
+import {
+  identitiesMatch,
+  identityIsConfident,
+  inspectMediaFile,
+  statMediaFile,
+  type LocalMediaIdentity,
+  type LocalMediaInspection,
+} from './local-media-binding';
 import { dialog, type BrowserWindow } from 'electron';
 import {
   buildMediaIndex,
@@ -9,21 +16,129 @@ import {
   compileComposition,
   compileLocalPreview,
   ensureProxy,
-  probeMedia,
+  extractWaveform,
+  gatewayCredentialsConfigured,
   readMediaIndex,
   runDirector,
   type LocalEditProposal,
   type MediaIndex,
   type ProjectMediaMap,
+  type WaveformPeaks,
 } from '@acp/media-local';
 import type { CompositionView } from '@acp/contracts';
-import type { LocalEditProposalView, LocalMediaAsset, LocalMediaIndexView, LocalRenderJobView } from '../shared/bridge';
+import { userFacingError } from './ipc-validation';
+import { timelineSummary, toTimelineEditActions } from './local-media-director';
+import type { LocalContentAsset, LocalProjectContent } from './local-project-content';
+import { LocalProjectError } from './local-projects';
+import type {
+  LocalDirectorStatus,
+  LocalEditProposalView,
+  LocalMediaAsset,
+  LocalMediaIndexView,
+  LocalRenderJobView,
+  LocalWaveformView,
+} from '../shared/bridge';
 
-type DeviceMediaBinding = LocalMediaAsset & { absolutePath: string };
+/** Everything after `LocalMediaAsset` stays in the main process. */
+type DeviceMediaBinding = LocalMediaAsset & {
+  absolutePath: string;
+  /** Modification time when the file was last hashed and probed. Absent in older manifests. */
+  mtimeMs?: number;
+  hasAudio?: boolean;
+  audioChannels?: number | null;
+};
+
+const EDIT_CANCELLED = 'Edit request cancelled';
+/** Part of the render cache key. Raise it when the renderer changes what it produces. */
+const RENDERER_VERSION = 3;
+const MAX_FINISHED_RENDERS = 5;
+const MAX_PROPOSALS = 20;
+const STALE_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_WAVEFORM_JOBS = 2;
+/** Sources this small scrub fine without a proxy. */
+const PROXY_MIN_EDGE = 960;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const FRAME_FILE = /^frame-\d+\.jpg$/;
+const MEDIA_KINDS = ['VIDEO', 'AUDIO', 'IMAGE'];
 
 function publicAsset(asset: DeviceMediaBinding): LocalMediaAsset {
-  const { absolutePath: _privatePath, ...view } = asset;
+  const { absolutePath: _path, mtimeMs: _mtime, hasAudio: _hasAudio, audioChannels: _channels, ...view } = asset;
   return view;
+}
+
+function isBinding(value: unknown): value is DeviceMediaBinding {
+  if (!value || typeof value !== 'object') return false;
+  const { id, absolutePath, fileName, kind } = value as Record<string, unknown>;
+  return typeof id === 'string' && UUID.test(id) && typeof absolutePath === 'string' && typeof fileName === 'string' && MEDIA_KINDS.includes(kind as string);
+}
+
+/** Stands in for a lost binding, so the clips that use it can be relinked. */
+function missingBinding(projectId: string, asset: LocalContentAsset): DeviceMediaBinding {
+  return {
+    ...asset,
+    projectId,
+    locality: 'LOCAL_ONLY',
+    bindingStatus: 'missing',
+    absolutePath: '',
+    sizeBytes: 0,
+    frameRate: null,
+    codec: null,
+    previewUrl: `acplocal://media/${asset.id}`,
+    probedAt: new Date().toISOString(),
+    indexStatus: 'idle',
+    indexError: null,
+  };
+}
+
+function samePath(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const [left, right] = [resolve(a), resolve(b)];
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+/** A project name as a file name every desktop file system accepts. */
+export function exportFileName(name: string): string {
+  const cleaned = [...name]
+    .map((char) => (char < ' ' || '<>:"/\\|?*'.includes(char) ? ' ' : char))
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 100)
+    .replace(/[. ]+$/, '');
+  return `${!cleaned || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(cleaned) ? 'composition' : cleaned}.mp4`;
+}
+
+async function writeAtomic(path: string, data: string): Promise<void> {
+  const partial = `${path}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(partial, data, 'utf8');
+    await fs.rename(partial, path);
+  } catch (error) {
+    await fs.rm(partial, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+/** Copies next to the target first, so a full disk never leaves a broken file under the chosen name. */
+async function copyAtomic(from: string, to: string): Promise<void> {
+  const partial = join(dirname(to), `.${randomUUID()}.partial`);
+  try {
+    await fs.copyFile(from, partial);
+    await fs.rename(partial, to);
+  } catch (error) {
+    await fs.rm(partial, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+/** Settles as soon as the signal aborts. The work itself may be shared with another caller, so it is left alone. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((done, fail) => {
+    const onAbort = () => fail(new Error(EDIT_CANCELLED));
+    if (signal.aborted) onAbort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    void work.then(done, fail).finally(() => signal.removeEventListener('abort', onAbort));
+  });
 }
 
 function toIndexView(index: MediaIndex): LocalMediaIndexView {
@@ -51,7 +166,7 @@ function toIndexView(index: MediaIndex): LocalMediaIndexView {
     silenceRanges: index.silenceRanges,
     keepRanges: index.keepRanges,
     frameCount: index.frames.length,
-    framePreviewUrls: index.frames.slice(0, 12).map((f) => `acplocal://frame/${index.assetId}/${encodeURIComponent(basename(f.absolutePath))}`),
+    framePreviewUrls: index.frames.map((f) => `acplocal://frame/${index.assetId}/${encodeURIComponent(basename(f.absolutePath))}`),
     indexedAt: index.indexedAt,
     isMockTranscript: index.isMockTranscript,
     portableIndex,
@@ -63,16 +178,39 @@ export type LocalRelinkResult =
   | { status: 'relinked'; asset: LocalMediaAsset }
   | { status: 'needs_confirmation'; fileName: string; reason: string };
 
+/** Read-only view of a project owned by the other local stores. */
+export interface LocalMediaProjectContext {
+  content(projectId: string): Promise<LocalProjectContent>;
+  name(projectId: string): Promise<string>;
+}
+
+interface RenderJob {
+  view: LocalRenderJobView;
+  projectId: string;
+  outputPath: string;
+  controller: AbortController;
+}
+
 export class LocalMediaStore {
+  private projectContext: LocalMediaProjectContext | null = null;
   private readonly byProject = new Map<string, DeviceMediaBinding[]>();
   private readonly byId = new Map<string, DeviceMediaBinding>();
+  private readonly loading = new Map<string, Promise<DeviceMediaBinding[]>>();
+  private readonly refreshing = new Map<string, Promise<void>>();
+  private readonly saves = new Map<string, Promise<void>>();
+  private readonly savedManifests = new Map<string, string>();
   private readonly proposals = new Map<string, { projectId: string; proposal: LocalEditProposal; previewPath: string | null }>();
-  private readonly renderJobs = new Map<
-    string,
-    { view: LocalRenderJobView; projectId: string; outputPath: string; controller: AbortController }
-  >();
-  private readonly frameFiles = new Map<string, string>(); // `${assetId}/${fileName}` → absolute
-  private readonly pendingRelinks = new Map<string, { projectId: string; assetId: string; absolutePath: string; identity: LocalMediaIdentity }>();
+  private readonly renderJobs = new Map<string, RenderJob>();
+  private readonly pendingRelinks = new Map<string, string>(); // `${projectId}:${assetId}` → absolute path
+  private readonly editRuns = new Map<string, AbortController>();
+  private readonly indexing = new Map<string, { run: Promise<MediaIndex>; controller: AbortController }>();
+  private readonly waveforms = new Map<string, Promise<WaveformPeaks | null>>();
+  private readonly waveformQueue: Array<() => void> = [];
+  private waveformJobs = 0;
+  private proxyQueue: Promise<void> = Promise.resolve();
+  /** Every running piece of FFmpeg or model work, so quitting can stop all of it. */
+  private readonly work = new Set<AbortController>();
+  private closed = false;
 
   constructor(
     private readonly rootDir: string,
@@ -84,9 +222,27 @@ export class LocalMediaStore {
     } = { mode: 'mock', modelKey: 'local-deterministic-mock', fallbackToMock: true },
   ) {}
 
+  /** Gives the director the real timeline and names exported files. Wired once in main.ts. */
+  setProjectContext(context: LocalMediaProjectContext): void {
+    this.projectContext = context;
+  }
+
   async init(): Promise<void> {
     await fs.mkdir(this.rootDir, { recursive: true });
     await fs.mkdir(this.cacheDir, { recursive: true });
+    await this.removeInterruptedRenders();
+    void this.removeStaleRenders();
+  }
+
+  /** Synchronous, because the app is about to exit. Stops exports, edit requests, indexing and waveforms. */
+  shutdown(): void {
+    this.closed = true;
+    for (const controller of this.work) controller.abort();
+  }
+
+  directorStatus(): LocalDirectorStatus {
+    const { mode, modelKey, fallbackToMock } = this.directorConfig;
+    return { mode, modelKey, credentialsConfigured: gatewayCredentialsConfigured(), fallbackToMock };
   }
 
   get(id: string): DeviceMediaBinding | undefined {
@@ -94,24 +250,38 @@ export class LocalMediaStore {
   }
 
   getFramePath(assetId: string, fileName: string): string | undefined {
-    return this.frameFiles.get(`${assetId}/${fileName}`) ?? join(this.cacheDir, assetId, 'frames', fileName);
+    if (!UUID.test(assetId) || !FRAME_FILE.test(fileName)) return undefined;
+    return join(this.cacheDir, assetId, 'frames', fileName);
   }
 
   getPreviewPath(proposalId: string): string | null {
-    return this.proposals.get(proposalId)?.previewPath ?? this.renderJobs.get(proposalId)?.outputPath ?? null;
+    const job = this.renderJobs.get(proposalId);
+    return this.proposals.get(proposalId)?.previewPath ?? (job?.view.status === 'SUCCEEDED' ? job.outputPath : null);
   }
 
   async list(projectId: string): Promise<LocalMediaAsset[]> {
-    if (!this.byProject.has(projectId)) await this.loadProject(projectId);
-    const assets = this.byProject.get(projectId) ?? [];
-    for (const asset of assets) await this.refreshBinding(asset);
+    const assets = await this.bindings(projectId);
+    for (const asset of [...assets]) await this.refreshBinding(asset);
     await this.saveProject(projectId);
     return assets.map(publicAsset);
   }
 
-  private async bindings(projectId: string): Promise<DeviceMediaBinding[]> {
-    if (!this.byProject.has(projectId)) await this.loadProject(projectId);
-    return this.byProject.get(projectId) ?? [];
+  private bindings(projectId: string): Promise<DeviceMediaBinding[]> {
+    const loaded = this.byProject.get(projectId);
+    if (loaded) return Promise.resolve(loaded);
+    let pending = this.loading.get(projectId);
+    if (!pending) {
+      // Shared by concurrent callers: two separate lists for one project would overwrite each other.
+      pending = this.loadProject(projectId).finally(() => this.loading.delete(projectId));
+      this.loading.set(projectId, pending);
+    }
+    return pending;
+  }
+
+  private async binding(projectId: string, assetId: string): Promise<DeviceMediaBinding> {
+    const asset = (await this.bindings(projectId)).find((item) => item.id === assetId);
+    if (!asset) throw new Error('Local media binding not found');
+    return asset;
   }
 
   async importWithDialog(projectId: string, parent: BrowserWindow | null): Promise<LocalMediaAsset[]> {
@@ -128,17 +298,23 @@ export class LocalMediaStore {
     return this.importPaths(projectId, result.filePaths);
   }
 
+  /** Keeps every file that works. Throws only when none did. */
   async importPaths(projectId: string, paths: string[]): Promise<LocalMediaAsset[]> {
-    if (!this.byProject.has(projectId)) await this.loadProject(projectId);
-    const existing = this.byProject.get(projectId) ?? [];
-    const added: DeviceMediaBinding[] = [];
+    const existing = await this.bindings(projectId);
+    const added = new Set<DeviceMediaBinding>();
+    const failures: string[] = [];
     for (const absolutePath of paths) {
-      const stat = await fs.stat(absolutePath);
-      if (!stat.isFile()) continue;
-      const probe = await probeMedia(absolutePath);
-      const duplicate = existing.find((a) => a.absolutePath === absolutePath);
+      const fileName = basename(absolutePath);
+      const inspection = await inspectMediaFile(absolutePath);
+      const { identity, probe } = inspection;
+      if (inspection.status !== 'available' || !identity || !probe) {
+        failures.push(`${fileName}: ${inspection.reason ?? 'The file could not be read.'}`);
+        continue;
+      }
+      const duplicate = existing.find((asset) => samePath(asset.absolutePath, absolutePath));
       if (duplicate) {
-        added.push(duplicate);
+        await this.adoptFile(duplicate, inspection);
+        added.add(duplicate);
         continue;
       }
       const id = randomUUID();
@@ -146,18 +322,21 @@ export class LocalMediaStore {
         id,
         projectId,
         locality: 'LOCAL_ONLY',
-        fileName: basename(absolutePath),
+        fileName,
         bindingStatus: 'available',
         absolutePath,
+        mtimeMs: inspection.mtimeMs,
         mimeType: probe.mimeType,
         kind: probe.kind,
-        sizeBytes: stat.size,
-        sha256: await sha256File(absolutePath),
+        sizeBytes: identity.sizeBytes,
+        sha256: identity.sha256,
         width: probe.width,
         height: probe.height,
         durationSeconds: probe.durationSeconds,
         frameRate: probe.frameRate,
         codec: probe.codec,
+        hasAudio: probe.hasAudio,
+        audioChannels: probe.audioChannels,
         previewUrl: `acplocal://media/${id}`,
         probedAt: new Date().toISOString(),
         indexStatus: 'idle',
@@ -165,63 +344,68 @@ export class LocalMediaStore {
       };
       existing.push(asset);
       this.byId.set(id, asset);
-      added.push(asset);
+      added.add(asset);
     }
-    this.byProject.set(projectId, existing);
     await this.saveProject(projectId);
-    return added.map(publicAsset);
+    if (failures.length > 0) {
+      if (added.size === 0) throw new Error(failures.length === 1 ? failures[0] : `None of the files could be imported. ${failures.join(' ')}`);
+      const count = failures.length === 1 ? '1 file was not imported' : `${failures.length} files were not imported`;
+      this.warn(count, failures.join('\n'));
+    }
+    return [...added].map(publicAsset);
+  }
+
+  /** For problems that must not fail the call they happened in. Does not wait for the person to close it. */
+  protected warn(message: string, detail: string): void {
+    void dialog?.showMessageBox({ type: 'warning', title: 'Creative Studio', message, detail, buttons: ['OK'] }).catch(() => undefined);
   }
 
   async relinkWithDialog(projectId: string, assetId: string, parent: BrowserWindow | null): Promise<LocalMediaAsset | null> {
-    if (!this.byProject.has(projectId)) await this.loadProject(projectId);
-    const asset = this.byProject.get(projectId)?.find((item) => item.id === assetId);
-    if (!asset) throw new Error('Local media binding not found');
-    const options = { title: `Locate ${asset.fileName}`, properties: ['openFile'] as Array<'openFile'> };
-    const result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
-    if (result.canceled || !result.filePaths[0]) return null;
-    const replacement = result.filePaths[0];
-    const inspection = await inspectMediaFile(replacement);
-    if (inspection.status !== 'available' || !inspection.identity) {
-      throw new Error(inspection.reason ?? 'The selected file could not be used as a replacement.');
-    }
-    if (inspection.identity.kind !== asset.kind) throw new Error('Selected file does not match the original media kind');
-    if (asset.sha256 && inspection.identity.sha256 !== asset.sha256) throw new Error('Selected file does not match the original media');
-    await this.applyRelink(projectId, asset, replacement, inspection.identity);
+    const asset = await this.binding(projectId, assetId);
+    const replacement = await this.pickReplacement(asset, parent);
+    if (!replacement) return null;
+    const { inspection, identity } = await this.inspectReplacement(asset, replacement);
+    if (asset.sha256 && identity.sha256 !== asset.sha256) throw new Error('Selected file does not match the original media');
+    await this.applyRelink(projectId, asset, replacement, inspection);
     return publicAsset(asset);
   }
 
   async relinkLocalProjectWithDialog(projectId: string, assetId: string, parent: BrowserWindow | null): Promise<LocalRelinkResult> {
-    if (!this.byProject.has(projectId)) await this.loadProject(projectId);
-    const asset = this.byProject.get(projectId)?.find((item) => item.id === assetId);
-    if (!asset) throw new Error('Local media binding not found');
-    const options = { title: `Locate ${asset.fileName}`, properties: ['openFile'] as Array<'openFile'> };
-    const result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
-    if (result.canceled || !result.filePaths[0]) return { status: 'canceled' };
-    return this.evaluateLocalRelink(projectId, asset, result.filePaths[0], false);
+    const asset = await this.binding(projectId, assetId);
+    const replacement = await this.pickReplacement(asset, parent);
+    return replacement ? this.evaluateLocalRelink(projectId, asset, replacement, false) : { status: 'canceled' };
   }
 
   async confirmLocalProjectRelink(projectId: string, assetId: string, confirmed: boolean): Promise<LocalMediaAsset | null> {
     const key = `${projectId}:${assetId}`;
-    const pending = this.pendingRelinks.get(key);
+    const absolutePath = this.pendingRelinks.get(key);
     this.pendingRelinks.delete(key);
-    if (!confirmed || !pending) return null;
-    if (!this.byProject.has(projectId)) await this.loadProject(projectId);
-    const asset = this.byProject.get(projectId)?.find((item) => item.id === assetId);
-    if (!asset) throw new Error('Local media binding not found');
-    const inspection = await inspectMediaFile(pending.absolutePath);
-    if (inspection.status !== 'available' || !inspection.identity) {
-      throw new Error(inspection.reason ?? 'The selected file could not be used as a replacement.');
-    }
-    if (inspection.identity.kind !== asset.kind) throw new Error('Selected file does not match the original media kind');
-    await this.applyRelink(projectId, asset, pending.absolutePath, inspection.identity);
+    if (!confirmed || !absolutePath) return null;
+    const asset = await this.binding(projectId, assetId);
+    const { inspection } = await this.inspectReplacement(asset, absolutePath);
+    await this.applyRelink(projectId, asset, absolutePath, inspection);
     return publicAsset(asset);
   }
 
   async relinkLocalProjectFromPath(projectId: string, assetId: string, absolutePath: string, confirmed = false): Promise<LocalRelinkResult> {
-    if (!this.byProject.has(projectId)) await this.loadProject(projectId);
-    const asset = this.byProject.get(projectId)?.find((item) => item.id === assetId);
-    if (!asset) throw new Error('Local media binding not found');
-    return this.evaluateLocalRelink(projectId, asset, absolutePath, confirmed);
+    return this.evaluateLocalRelink(projectId, await this.binding(projectId, assetId), absolutePath, confirmed);
+  }
+
+  private async pickReplacement(asset: DeviceMediaBinding, parent: BrowserWindow | null): Promise<string | null> {
+    const options = { title: `Locate ${asset.fileName}`, properties: ['openFile'] as Array<'openFile'> };
+    const result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
+    return result.canceled ? null : (result.filePaths[0] ?? null);
+  }
+
+  private async inspectReplacement(
+    asset: DeviceMediaBinding,
+    absolutePath: string,
+  ): Promise<{ inspection: LocalMediaInspection; identity: LocalMediaIdentity }> {
+    const inspection = await inspectMediaFile(absolutePath);
+    const { identity } = inspection;
+    if (inspection.status !== 'available' || !identity) throw new Error(inspection.reason ?? 'The selected file could not be used as a replacement.');
+    if (identity.kind !== asset.kind) throw new Error('Selected file does not match the original media kind');
+    return { inspection, identity };
   }
 
   private async evaluateLocalRelink(
@@ -230,11 +414,7 @@ export class LocalMediaStore {
     absolutePath: string,
     confirmed: boolean,
   ): Promise<LocalRelinkResult> {
-    const inspection = await inspectMediaFile(absolutePath);
-    if (inspection.status !== 'available' || !inspection.identity) {
-      throw new Error(inspection.reason ?? 'The selected file could not be used as a replacement.');
-    }
-    if (inspection.identity.kind !== asset.kind) throw new Error('Selected file does not match the original media kind');
+    const { inspection, identity } = await this.inspectReplacement(asset, absolutePath);
     const expected: LocalMediaIdentity = {
       kind: asset.kind,
       sizeBytes: asset.sizeBytes,
@@ -243,86 +423,202 @@ export class LocalMediaStore {
       width: asset.width,
       height: asset.height,
     };
-    if (identitiesMatch(expected, inspection.identity) || confirmed) {
-      await this.applyRelink(projectId, asset, absolutePath, inspection.identity);
+    if (identitiesMatch(expected, identity) || confirmed) {
+      await this.applyRelink(projectId, asset, absolutePath, inspection);
       return { status: 'relinked', asset: publicAsset(asset) };
     }
-    this.pendingRelinks.set(`${projectId}:${asset.id}`, {
-      projectId,
-      assetId: asset.id,
-      absolutePath,
-      identity: inspection.identity,
-    });
+    this.pendingRelinks.set(`${projectId}:${asset.id}`, absolutePath);
     return {
       status: 'needs_confirmation',
       fileName: basename(absolutePath),
-      reason: identityIsConfident(expected, inspection.identity)
+      reason: identityIsConfident(expected, identity)
         ? 'The selected file looks similar but its content hash does not match the original media.'
         : 'The selected file could not be confirmed as the original media.',
     };
   }
 
-  private async applyRelink(projectId: string, asset: DeviceMediaBinding, absolutePath: string, identity: LocalMediaIdentity): Promise<void> {
-    asset.sha256 = identity.sha256;
+  private async applyRelink(projectId: string, asset: DeviceMediaBinding, absolutePath: string, inspection: LocalMediaInspection): Promise<void> {
     asset.absolutePath = absolutePath;
     asset.fileName = basename(absolutePath);
-    asset.sizeBytes = identity.sizeBytes;
-    asset.durationSeconds = identity.durationSeconds;
-    asset.width = identity.width;
-    asset.height = identity.height;
-    asset.bindingStatus = 'available';
+    await this.adoptFile(asset, inspection);
     this.byId.set(asset.id, asset);
     await this.saveProject(projectId);
   }
 
-  private async refreshBinding(asset: DeviceMediaBinding): Promise<void> {
-    const inspection = await inspectMediaFile(asset.absolutePath);
-    asset.bindingStatus = inspection.status;
-    if (inspection.status === 'available' && inspection.identity) {
-      asset.sha256 = asset.sha256 || inspection.identity.sha256;
+  /** Records what was just measured. Different content drops the index, which described the old file. */
+  private async adoptFile(asset: DeviceMediaBinding, { identity, probe, mtimeMs }: LocalMediaInspection): Promise<void> {
+    if (!identity || !probe) return;
+    const changed = asset.sha256 !== '' && asset.sha256 !== identity.sha256;
+    Object.assign(asset, {
+      bindingStatus: 'available',
+      mtimeMs,
+      mimeType: probe.mimeType,
+      sizeBytes: identity.sizeBytes,
+      sha256: identity.sha256,
+      durationSeconds: probe.durationSeconds,
+      width: probe.width,
+      height: probe.height,
+      frameRate: probe.frameRate,
+      codec: probe.codec,
+      hasAudio: probe.hasAudio,
+      audioChannels: probe.audioChannels,
+      probedAt: new Date().toISOString(),
+    } satisfies Partial<DeviceMediaBinding>);
+    if (!changed) return;
+    const running = this.indexing.get(asset.id);
+    running?.controller.abort();
+    await running?.run.catch(() => undefined);
+    await fs.rm(join(this.cacheDir, asset.id), { recursive: true, force: true });
+    asset.indexStatus = 'idle';
+    asset.indexError = null;
+  }
+
+  private refreshBinding(asset: DeviceMediaBinding): Promise<void> {
+    let pending = this.refreshing.get(asset.id);
+    if (!pending) {
+      pending = this.checkBinding(asset).finally(() => this.refreshing.delete(asset.id));
+      this.refreshing.set(asset.id, pending);
+    }
+    return pending;
+  }
+
+  /** Hashing and probing happen only when the size or the modification time differ from the last inspection. */
+  private async checkBinding(asset: DeviceMediaBinding): Promise<void> {
+    const { absolutePath } = asset;
+    const file = await statMediaFile(absolutePath);
+    if (file.status !== 'available') {
+      asset.bindingStatus = file.status;
+      return;
+    }
+    if (asset.mtimeMs === file.mtimeMs && asset.sizeBytes === file.sizeBytes) {
+      asset.bindingStatus = 'available';
+      return;
+    }
+    const inspection = await inspectMediaFile(absolutePath);
+    // Relinked while the old file was being read.
+    if (asset.absolutePath !== absolutePath) return;
+    if (inspection.status !== 'available') {
+      if (!inspection.toolMissing) asset.bindingStatus = inspection.status;
+    } else if (inspection.identity?.kind !== asset.kind) {
+      asset.bindingStatus = 'unsupported';
+    } else {
+      await this.adoptFile(asset, inspection);
     }
   }
 
+  private startWork(): AbortController {
+    const controller = new AbortController();
+    if (this.closed) controller.abort();
+    this.work.add(controller);
+    return controller;
+  }
+
+  /** Resolves when the frames are ready. The scrubbing proxy is made afterwards, one file at a time. */
   async indexAsset(projectId: string, localAssetId: string): Promise<LocalMediaIndexView> {
-    const assets = await this.bindings(projectId);
-    const asset = assets.find((a) => a.id === localAssetId);
+    const asset = (await this.bindings(projectId)).find((item) => item.id === localAssetId);
     if (!asset) throw new Error('Local media not found');
+    return toIndexView(await this.ensureIndex(projectId, asset));
+  }
+
+  private ensureIndex(projectId: string, asset: DeviceMediaBinding): Promise<MediaIndex> {
+    const running = this.indexing.get(asset.id);
+    if (running) return running.run;
+    const controller = this.startWork();
+    const run = this.createIndex(projectId, asset, controller.signal).finally(() => {
+      this.work.delete(controller);
+      this.indexing.delete(asset.id);
+    });
+    this.indexing.set(asset.id, { run, controller });
+    return run;
+  }
+
+  private async createIndex(projectId: string, asset: DeviceMediaBinding, signal: AbortSignal): Promise<MediaIndex> {
+    const existing = await readMediaIndex(this.cacheDir, asset.id);
+    if (existing) {
+      asset.indexStatus = 'ready';
+      return existing;
+    }
     asset.indexStatus = 'indexing';
     asset.indexError = null;
-    await this.saveProject(projectId);
     try {
-      const index = await buildMediaIndex({ assetId: asset.id, absolutePath: asset.absolutePath, cacheDir: this.cacheDir, thumbFps: 1 });
-      for (const f of index.frames) {
-        this.frameFiles.set(`${asset.id}/${basename(f.absolutePath)}`, f.absolutePath);
-      }
+      const index = await buildMediaIndex({ assetId: asset.id, absolutePath: asset.absolutePath, cacheDir: this.cacheDir, thumbFps: 1, signal });
       asset.indexStatus = 'ready';
-      asset.durationSeconds = index.durationSeconds;
-      asset.width = index.width;
-      asset.height = index.height;
-      asset.codec = index.codec;
-      asset.frameRate = index.frameRate;
-      if (asset.kind === 'VIDEO') {
-        try {
-          await ensureProxy({ absolutePath: asset.absolutePath, cacheDir: this.cacheDir, assetId: asset.id });
-        } catch {
-          // Proxy generation is best-effort; masters remain authoritative for render.
-        }
-      }
+      this.queueProxy(asset);
+      return index;
+    } catch (error) {
+      const failure = userFacingError(error);
+      asset.indexStatus = signal.aborted ? 'idle' : 'error';
+      asset.indexError = signal.aborted ? null : failure.message;
+      throw failure;
+    } finally {
       await this.saveProject(projectId);
-      return toIndexView(index);
-    } catch (err) {
-      asset.indexStatus = 'error';
-      asset.indexError = err instanceof Error ? err.message : String(err);
-      await this.saveProject(projectId);
-      throw err;
     }
+  }
+
+  private queueProxy(asset: DeviceMediaBinding): void {
+    if (asset.kind !== 'VIDEO' || Math.max(asset.width ?? 0, asset.height ?? 0) <= PROXY_MIN_EDGE) return;
+    const { id, absolutePath } = asset;
+    this.proxyQueue = this.proxyQueue.then(async () => {
+      if (this.closed || this.byId.get(id)?.absolutePath !== absolutePath) return;
+      const controller = this.startWork();
+      try {
+        await ensureProxy({ absolutePath, cacheDir: this.cacheDir, assetId: id, signal: controller.signal });
+      } catch {
+        // Best effort: masters remain authoritative for playback and render.
+      } finally {
+        this.work.delete(controller);
+      }
+    });
   }
 
   async getIndexView(localAssetId: string): Promise<LocalMediaIndexView | null> {
+    if (!UUID.test(localAssetId)) return null;
     const index = await readMediaIndex(this.cacheDir, localAssetId);
-    if (!index) return null;
-    for (const f of index.frames) this.frameFiles.set(`${localAssetId}/${basename(f.absolutePath)}`, f.absolutePath);
-    return toIndexView(index);
+    return index ? toIndexView(index) : null;
+  }
+
+  async getWaveform(projectId: string, assetId: string): Promise<LocalWaveformView | null> {
+    const asset = await this.binding(projectId, assetId);
+    if (asset.kind === 'IMAGE' || asset.hasAudio === false) return null;
+    await this.refreshBinding(asset);
+    if (asset.bindingStatus !== 'available') throw new Error(`Media is offline: ${asset.fileName}`);
+    const key = asset.sha256;
+    let pending = this.waveforms.get(key);
+    if (!pending) {
+      pending = this.readOrExtractWaveform(key, asset.absolutePath).finally(() => this.waveforms.delete(key));
+      this.waveforms.set(key, pending);
+    }
+    const waveform = await pending;
+    return waveform && { assetId, ...waveform };
+  }
+
+  private async readOrExtractWaveform(sha256: string, absolutePath: string): Promise<WaveformPeaks | null> {
+    const file = join(this.cacheDir, 'waveforms', `${sha256}.json`);
+    try {
+      const cached = JSON.parse(await fs.readFile(file, 'utf8')) as WaveformPeaks | null;
+      if (cached === null || (Array.isArray(cached.peaks) && Number.isFinite(cached.durationSeconds))) return cached;
+    } catch {
+      // Not cached yet, or damaged: measure again.
+    }
+    if (this.waveformJobs >= MAX_WAVEFORM_JOBS) await new Promise<void>((start) => this.waveformQueue.push(start));
+    else this.waveformJobs += 1;
+    const controller = this.startWork();
+    try {
+      const waveform = await extractWaveform(absolutePath, { signal: controller.signal });
+      await fs.mkdir(dirname(file), { recursive: true });
+      await writeAtomic(file, JSON.stringify(waveform));
+      return waveform;
+    } finally {
+      this.work.delete(controller);
+      // A finished job hands its place straight to the next one.
+      const next = this.waveformQueue.shift();
+      if (next) next();
+      else this.waveformJobs -= 1;
+    }
+  }
+
+  cancelEditAgent(projectId: string): void {
+    this.editRuns.get(projectId)?.abort();
   }
 
   async runEditAgent(
@@ -335,74 +631,88 @@ export class LocalMediaStore {
       selectedClipId?: string | null;
     } | null,
   ): Promise<LocalEditProposalView> {
+    this.cancelEditAgent(projectId);
+    const controller = this.startWork();
+    const { signal } = controller;
+    this.editRuns.set(projectId, controller);
+    try {
+      return await untilAborted(this.proposeEdit(projectId, instruction, range ?? null, signal), signal);
+    } finally {
+      this.work.delete(controller);
+      if (this.editRuns.get(projectId) === controller) this.editRuns.delete(projectId);
+    }
+  }
+
+  private async proposeEdit(
+    projectId: string,
+    instruction: string,
+    range: Parameters<LocalMediaStore['runEditAgent']>[2] & object | null,
+    signal: AbortSignal,
+  ): Promise<LocalEditProposalView> {
     const assets = await this.bindings(projectId);
     if (assets.length === 0) throw new Error('Import local media before running the local edit agent');
-    const mapAssets = [];
-    for (const a of assets) {
-      let index = await readMediaIndex(this.cacheDir, a.id);
-      if (!index && a.kind === 'VIDEO') {
-        await this.indexAsset(projectId, a.id);
-        index = await readMediaIndex(this.cacheDir, a.id);
-      }
-      mapAssets.push({ id: a.id, fileName: a.fileName, kind: a.kind, index });
+    const content = await this.projectContent(projectId);
+    const timeline = content && timelineSummary(content);
+    const used = new Set(timeline?.tracks.flatMap((track) => track.clips.map((clip) => clip.assetId)));
+    const mapAssets: ProjectMediaMap['assets'] = [];
+    for (const asset of [...assets]) {
+      if (signal.aborted) throw new Error(EDIT_CANCELLED);
+      await this.refreshBinding(asset);
+      const online = asset.bindingStatus === 'available';
+      if (!online && !used.has(asset.id)) continue;
+      // Silence and frames matter for footage in the cut, or for all video when a cut is built from scratch.
+      const wanted = timeline ? used.has(asset.id) && asset.kind !== 'IMAGE' : asset.kind === 'VIDEO';
+      let index = await readMediaIndex(this.cacheDir, asset.id);
+      if (!index && online && wanted) index = await this.ensureIndex(projectId, asset).catch(() => null);
+      mapAssets.push({
+        id: asset.id,
+        fileName: asset.fileName,
+        kind: asset.kind,
+        index,
+        durationSeconds: asset.kind === 'IMAGE' ? null : asset.durationSeconds,
+      });
     }
+    if (signal.aborted) throw new Error(EDIT_CANCELLED);
+    const clipCount = timeline?.tracks.reduce((count, track) => count + track.clips.length, 0) ?? 0;
     const map: ProjectMediaMap = {
       assets: mapAssets,
-      compositionSummary: `${assets.length} local assets on device`,
+      compositionSummary: timeline ? `${clipCount} clips on ${timeline.tracks.length} tracks` : `${assets.length} local assets on device`,
+      timeline,
     };
-    const proposal = await runDirector(
-      { instruction, map, range: range ?? null },
-      {
-        mode: this.directorConfig.mode,
-        provider:
-          this.directorConfig.mode === 'vision'
-            ? new AiSdkVisionDirector(this.directorConfig.modelKey)
-            : undefined,
-        fallbackToMock: this.directorConfig.fallbackToMock,
-      },
-    );
+    const { mode, modelKey, fallbackToMock } = this.directorConfig;
+    const provider = mode === 'vision' ? new AiSdkVisionDirector(modelKey) : undefined;
+    const proposal = await runDirector({ instruction, map, range }, { mode, provider, fallbackToMock, signal });
+    const actions = toTimelineEditActions(proposal.actions, content);
+    if (signal.aborted) throw new Error(EDIT_CANCELLED);
     this.proposals.set(proposal.id, { projectId, proposal, previewPath: null });
-    let timelineCursor = 0;
-    const actions = proposal.actions.flatMap((action) => {
-      if (action.type === 'KeepSegment') {
-        const mapped = {
-          type: 'InsertClipSegment' as const,
-          assetId: action.localAssetId,
-          trackKind: 'VIDEO' as const,
-          start: { numerator: Math.round(timelineCursor * 1000), denominator: 1000 },
-          inPoint: { numerator: Math.round(action.inSeconds * 1000), denominator: 1000 },
-          outPoint: { numerator: Math.round(action.outSeconds * 1000), denominator: 1000 },
-          label: action.label,
-        };
-        timelineCursor += action.outSeconds - action.inSeconds;
-        return [mapped];
-      }
-      if (action.type === 'InsertBroll') {
-        return [{
-          type: 'InsertClipSegment' as const,
-          assetId: action.localAssetId,
-          trackKind: 'VIDEO' as const,
-          trackRole: 'BROLL' as const,
-          start: { numerator: Math.round(action.atTimelineSeconds * 1000), denominator: 1000 },
-          inPoint: { numerator: Math.round(action.inSeconds * 1000), denominator: 1000 },
-          outPoint: { numerator: Math.round(action.outSeconds * 1000), denominator: 1000 },
-          label: 'B-roll',
-        }];
-      }
-      return [];
-    });
+    for (const id of [...this.proposals.keys()].slice(0, -MAX_PROPOSALS)) this.proposals.delete(id);
     return { ...proposal, actions, previewUrl: null };
+  }
+
+  /** Null for cloud projects, which have media bindings here but no local timeline. */
+  private async projectContent(projectId: string): Promise<LocalProjectContent | null> {
+    if (!this.projectContext) return null;
+    try {
+      return await this.projectContext.content(projectId);
+    } catch (error) {
+      if (error instanceof LocalProjectError && (error.code === 'NOT_FOUND' || error.code === 'INVALID_INPUT')) return null;
+      throw error;
+    }
   }
 
   async compileProposal(projectId: string, proposalId: string): Promise<{ previewUrl: string }> {
     const entry = this.proposals.get(proposalId);
     if (!entry || entry.projectId !== projectId) throw new Error('Edit proposal not found');
     const assets = await this.bindings(projectId);
-    const paths: Record<string, string> = {};
-    for (const a of assets) paths[a.id] = a.absolutePath;
+    const paths = Object.fromEntries(assets.map((asset) => [asset.id, asset.absolutePath]));
     const workDir = join(this.cacheDir, 'compile', proposalId);
     const outFile = join(workDir, 'preview.mp4');
-    await compileLocalPreview({ proposal: entry.proposal, paths, outFile, workDir: join(workDir, 'parts') });
+    const controller = this.startWork();
+    try {
+      await compileLocalPreview({ proposal: entry.proposal, paths, outFile, workDir: join(workDir, 'parts'), signal: controller.signal });
+    } finally {
+      this.work.delete(controller);
+    }
     entry.previewPath = outFile;
     return { previewUrl: `acplocal://preview/${proposalId}` };
   }
@@ -411,92 +721,125 @@ export class LocalMediaStore {
     const entry = this.proposals.get(proposalId);
     if (!entry || entry.projectId !== projectId) throw new Error('Edit proposal not found');
     if (!entry.previewPath) await this.compileProposal(projectId, proposalId);
-    const previewPath = this.proposals.get(proposalId)?.previewPath;
-    if (!previewPath) throw new Error('Preview missing');
-    const result = parent
-      ? await dialog.showSaveDialog(parent, { defaultPath: 'local-edit-preview.mp4', filters: [{ name: 'MP4', extensions: ['mp4'] }] })
-      : await dialog.showSaveDialog({ defaultPath: 'local-edit-preview.mp4', filters: [{ name: 'MP4', extensions: ['mp4'] }] });
-    if (result.canceled || !result.filePath) return { saved: false, path: null };
-    await fs.copyFile(previewPath, result.filePath);
-    return { saved: true, path: result.filePath };
+    if (!entry.previewPath) throw new Error('Preview missing');
+    return this.saveCopy(entry.previewPath, 'local-edit-preview.mp4', parent);
   }
 
   async startCompositionRender(projectId: string, revision: number, composition: CompositionView): Promise<LocalRenderJobView> {
     const assets = await this.bindings(projectId);
-    for (const asset of assets) await this.refreshBinding(asset);
-    const byId = new Map(assets.map((asset) => [asset.id, asset]));
     const renderTracks = composition.tracks.filter((track) => track.kind === 'VIDEO' || track.kind === 'AUDIO');
-    const clipCount = renderTracks.reduce((count, track) => count + track.clips.length, 0);
-    const failClosed = (error: string): LocalRenderJobView => {
-      const id = randomUUID();
-      const view: LocalRenderJobView = { id, status: 'FAILED', progress: 0, previewUrl: null, error };
-      this.renderJobs.set(id, { view, projectId, outputPath: '', controller: new AbortController() });
+    const used = new Set(renderTracks.flatMap((track) => track.clips.map((clip) => clip.assetId)));
+    for (const asset of [...assets]) if (used.has(asset.id)) await this.refreshBinding(asset);
+    const byId = new Map(assets.filter((asset) => used.has(asset.id)).map((asset) => [asset.id, asset]));
+    const id = randomUUID();
+    const controller = this.startWork();
+    const view: LocalRenderJobView = { id, status: 'RUNNING', progress: 0, previewUrl: null, error: null };
+    const job: RenderJob = { view, projectId, outputPath: '', controller };
+    this.renderJobs.set(id, job);
+    const finish = (change: Partial<LocalRenderJobView>): LocalRenderJobView => {
+      Object.assign(view, change);
+      this.work.delete(controller);
+      void this.pruneRenders();
       return { ...view };
     };
-    if (clipCount === 0) return failClosed('The composition has no clips to render');
-    for (const track of renderTracks) {
-      for (const clip of track.clips) {
-        const binding = byId.get(clip.assetId);
-        if (!binding || binding.bindingStatus !== 'available') {
-          return failClosed(`Media is offline: ${clip.assetId}`);
+    if (used.size === 0) return finish({ status: 'FAILED', error: 'The composition has no clips to render' });
+    const offline = [...used].filter((assetId) => byId.get(assetId)?.bindingStatus !== 'available');
+    if (offline.length > 0) {
+      const names = offline.map((assetId) => byId.get(assetId)?.fileName ?? 'a file that is not in this project');
+      return finish({ status: 'FAILED', error: `Media is offline: ${names.join(', ')}. Relink it or remove its clips.` });
+    }
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify([RENDERER_VERSION, composition, [...byId.values()].map((asset) => [asset.id, asset.sha256]).sort()]))
+      .digest('hex')
+      .slice(0, 24);
+    const outputPath = join(this.cacheDir, 'renders', fingerprint, 'composition.mp4');
+    job.outputPath = outputPath;
+    const succeed = () => finish({ status: 'SUCCEEDED', progress: 100, previewUrl: `acplocal://preview/${id}` });
+    const snapshot = {
+      revision,
+      width: composition.width,
+      height: composition.height,
+      frameRate: composition.frameRate.numerator / composition.frameRate.denominator,
+      tracks: renderTracks.map((track) => ({
+        kind: track.kind as 'VIDEO' | 'AUDIO',
+        role: track.role,
+        sortIndex: track.sortIndex,
+        muted: track.muted,
+        clips: track.clips.map((clip) => {
+          const source = byId.get(clip.assetId)!;
+          return {
+            id: clip.id,
+            assetId: clip.assetId,
+            linkedClipId: clip.linkedClipId,
+            sourceKind: source.kind,
+            startSeconds: clip.start.numerator / clip.start.denominator,
+            durationSeconds: clip.duration.numerator / clip.duration.denominator,
+            inPointSeconds: clip.inPoint.numerator / clip.inPoint.denominator,
+            transform: clip.effects?.transform ?? null,
+            captions: clip.effects?.captions ?? null,
+            audio: clip.effects?.audio ?? null,
+            color: clip.effects?.color ?? null,
+            hasAudio: source.hasAudio,
+            audioChannels: source.audioChannels,
+          };
+        }),
+      })),
+    };
+    const paths = Object.fromEntries([...byId.values()].map((asset) => [asset.id, asset.absolutePath]));
+    const render = async () => {
+      const cached = await fs.stat(outputPath).catch(() => null);
+      if (!cached?.size) {
+        await compileComposition({
+          snapshot,
+          paths,
+          outFile: outputPath,
+          signal: controller.signal,
+          onProgress: (progress) => (view.progress = Math.min(99, Math.max(view.progress, Math.floor(progress)))),
+        });
+      }
+      succeed();
+    };
+    void render().catch((error: unknown) => {
+      const cancelled = controller.signal.aborted;
+      finish({ status: cancelled ? 'CANCELLED' : 'FAILED', error: cancelled ? null : userFacingError(error).message });
+    });
+    return { ...view };
+  }
+
+  /** Keeps the latest finished jobs and deletes output no remaining job points to. */
+  private async pruneRenders(): Promise<void> {
+    const finished = [...this.renderJobs.values()].filter((job) => job.view.status !== 'RUNNING');
+    for (const job of finished.slice(0, -MAX_FINISHED_RENDERS)) {
+      this.renderJobs.delete(job.view.id);
+      const shared = [...this.renderJobs.values()].some((other) => other.outputPath === job.outputPath);
+      if (job.outputPath && !shared) await fs.rm(dirname(job.outputPath), { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Work folders left by a quit or a crash. Only one instance runs and nothing has started yet, so none is in use.
+   * Awaited by `init`, so it can never meet the work folder of a new render.
+   */
+  private async removeInterruptedRenders(): Promise<void> {
+    for (const folder of ['renders', 'compile']) {
+      const root = join(this.cacheDir, folder);
+      for (const name of await fs.readdir(root).catch(() => [])) {
+        for (const item of await fs.readdir(join(root, name)).catch(() => [])) {
+          if (item.startsWith('.render-')) await fs.rm(join(root, name, item), { recursive: true, force: true }).catch(() => undefined);
         }
       }
     }
-    const fingerprint = createHash('sha256')
-      .update(JSON.stringify({ revision, composition, assets: assets.map((asset) => [asset.id, asset.sha256, asset.bindingStatus]) }))
-      .digest('hex')
-      .slice(0, 24);
-    const id = randomUUID();
-    const outputPath = join(this.cacheDir, 'renders', fingerprint, 'composition.mp4');
-    const controller = new AbortController();
-    const view: LocalRenderJobView = { id, status: 'RUNNING', progress: 0, previewUrl: null, error: null };
-    const entry = { view, projectId, outputPath, controller };
-    this.renderJobs.set(id, entry);
-    void fs.access(outputPath).then(
-      () => Object.assign(view, { status: 'SUCCEEDED', progress: 100, previewUrl: `acplocal://preview/${id}` }),
-      async () => {
-        try {
-          await compileComposition({
-            snapshot: {
-              revision,
-              width: composition.width,
-              height: composition.height,
-              frameRate: composition.frameRate.numerator / composition.frameRate.denominator,
-              tracks: renderTracks.map((track) => ({
-                kind: track.kind as 'VIDEO' | 'AUDIO',
-                role: track.role,
-                clips: track.clips.map((clip) => {
-                  const binding = byId.get(clip.assetId)!;
-                  return {
-                    id: clip.id,
-                    assetId: clip.assetId,
-                    sourceKind: binding.kind,
-                    startSeconds: clip.start.numerator / clip.start.denominator,
-                    durationSeconds: clip.duration.numerator / clip.duration.denominator,
-                    inPointSeconds: clip.inPoint.numerator / clip.inPoint.denominator,
-                    transform: clip.effects?.transform ?? null,
-                    captions: clip.effects?.captions ?? null,
-                    audio: clip.effects?.audio ?? null,
-                    color: clip.effects?.color ?? null,
-                  };
-                }),
-              })),
-            },
-            paths: Object.fromEntries(assets.filter((asset) => asset.bindingStatus === 'available').map((asset) => [asset.id, asset.absolutePath])),
-            outFile: outputPath,
-            signal: controller.signal,
-            onProgress: (progress) => (view.progress = progress),
-          });
-          Object.assign(view, { status: 'SUCCEEDED', progress: 100, previewUrl: `acplocal://preview/${id}` });
-        } catch (error) {
-          Object.assign(view, {
-            status: controller.signal.aborted ? 'CANCELLED' : 'FAILED',
-            error: controller.signal.aborted ? null : error instanceof Error ? error.message : String(error),
-          });
-        }
-      },
-    );
-    return { ...view };
+  }
+
+  /** Renders and previews of earlier sessions have no job left. Recent ones stay, so an unchanged export is instant. */
+  private async removeStaleRenders(): Promise<void> {
+    for (const folder of ['renders', 'compile']) {
+      const root = join(this.cacheDir, folder);
+      for (const name of await fs.readdir(root).catch(() => [])) {
+        const stat = await fs.stat(join(root, name)).catch(() => null);
+        if (stat && Date.now() - stat.mtimeMs > STALE_CACHE_MS) await fs.rm(join(root, name), { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
   }
 
   getRenderJob(id: string): LocalRenderJobView | null {
@@ -512,39 +855,88 @@ export class LocalMediaStore {
   async exportRender(id: string, parent: BrowserWindow | null): Promise<{ saved: boolean; path: string | null }> {
     const job = this.renderJobs.get(id);
     if (!job || job.view.status !== 'SUCCEEDED') throw new Error('Local render is not ready');
-    const result = parent
-      ? await dialog.showSaveDialog(parent, { defaultPath: 'composition.mp4', filters: [{ name: 'MP4', extensions: ['mp4'] }] })
-      : await dialog.showSaveDialog({ defaultPath: 'composition.mp4', filters: [{ name: 'MP4', extensions: ['mp4'] }] });
+    const name = await this.projectContext?.name(job.projectId).catch(() => '');
+    return this.saveCopy(job.outputPath, exportFileName(name ?? ''), parent);
+  }
+
+  /** Never returns the chosen path: absolute paths stay out of the renderer. */
+  private async saveCopy(source: string, defaultPath: string, parent: BrowserWindow | null): Promise<{ saved: boolean; path: null }> {
+    const options = { defaultPath, filters: [{ name: 'MP4', extensions: ['mp4'] }] };
+    const result = parent ? await dialog.showSaveDialog(parent, options) : await dialog.showSaveDialog(options);
     if (result.canceled || !result.filePath) return { saved: false, path: null };
-    await fs.copyFile(job.outputPath, result.filePath);
-    // Keep success boolean; avoid returning absolute filesystem paths to the renderer.
+    await this.copyExport(source, result.filePath);
     return { saved: true, path: null };
+  }
+
+  async copyExport(source: string, target: string): Promise<void> {
+    if ([...this.byId.values()].some((asset) => samePath(asset.absolutePath, target))) {
+      throw new Error('That file is media used by a project. Choose another name for the export.');
+    }
+    await copyAtomic(source, target);
   }
 
   private projectFile(projectId: string): string {
     return join(this.rootDir, `${projectId}.json`);
   }
 
-  private async loadProject(projectId: string): Promise<void> {
-    try {
-      const raw = await fs.readFile(this.projectFile(projectId), 'utf8');
-      const assets = JSON.parse(raw) as DeviceMediaBinding[];
-      const alive: DeviceMediaBinding[] = [];
-      for (const a of assets) {
-        await this.refreshBinding(a);
-        a.indexStatus = a.indexStatus ?? 'idle';
-        alive.push(a);
-        this.byId.set(a.id, a);
+  private async loadProject(projectId: string): Promise<DeviceMediaBinding[]> {
+    const file = this.projectFile(projectId);
+    const raw = await fs.readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    let entries: unknown = [];
+    let damaged = false;
+    if (raw !== null) {
+      try {
+        entries = JSON.parse(raw);
+      } catch {
+        damaged = true;
       }
-      this.byProject.set(projectId, alive);
-      await this.saveProject(projectId);
-    } catch {
-      this.byProject.set(projectId, []);
     }
+    const listed = Array.isArray(entries) ? entries : [];
+    const assets = listed.filter(isBinding);
+    damaged ||= !Array.isArray(entries) || assets.length !== listed.length;
+
+    if (damaged || raw === null) {
+      // The timeline still names its media, so lost entries come back as missing files that can be relinked.
+      const content = await this.projectContent(projectId).catch((error: unknown) => {
+        if (damaged) throw error;
+        return null;
+      });
+      if (damaged && !content && assets.length === 0) {
+        throw new Error('The media list for this project is damaged and was left unchanged. Import the media again in a new project.');
+      }
+      const known = new Set(assets.map((asset) => asset.id));
+      for (const asset of content?.assets ?? []) if (!known.has(asset.id)) assets.push(missingBinding(projectId, asset));
+    }
+    if (damaged) await fs.copyFile(file, `${file}.corrupt-${Date.now()}`);
+
+    for (const asset of assets) {
+      // "indexing" on disk means the app closed in the middle of it.
+      if (!asset.indexStatus || asset.indexStatus === 'indexing') asset.indexStatus = 'idle';
+      this.byId.set(asset.id, asset);
+    }
+    this.byProject.set(projectId, assets);
+    if (damaged) {
+      await this.saveProject(projectId);
+      this.warn('The media list for this project was damaged', 'A copy was kept and the list was rebuilt from the timeline. Relink any media shown as missing.');
+    }
+    return assets;
   }
 
-  private async saveProject(projectId: string): Promise<void> {
-    const assets = this.byProject.get(projectId) ?? [];
-    await fs.writeFile(this.projectFile(projectId), JSON.stringify(assets, null, 2), 'utf8');
+  /** One write at a time per project, and none when nothing changed. */
+  private saveProject(projectId: string): Promise<void> {
+    const previous = this.saves.get(projectId) ?? Promise.resolve();
+    const next = previous
+      .catch(() => undefined)
+      .then(async () => {
+        const data = JSON.stringify(this.byProject.get(projectId) ?? [], null, 2);
+        if (this.savedManifests.get(projectId) === data) return;
+        await writeAtomic(this.projectFile(projectId), data);
+        this.savedManifests.set(projectId, data);
+      });
+    this.saves.set(projectId, next);
+    return next;
   }
 }
