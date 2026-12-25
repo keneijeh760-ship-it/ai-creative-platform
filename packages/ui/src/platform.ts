@@ -1,5 +1,6 @@
 import type { ClipEffects, CompositionView, MediaIndex, TimelineEditAction } from '@acp/contracts';
 import type { AgentApi } from './agent/types';
+import type { LicenceApi } from './licence/types';
 
 /**
  * Everything the shared UI needs from its host. The Electron app implements this over its preload bridge;
@@ -129,6 +130,8 @@ export interface LocalDirectorStatus {
   modelKey: string;
   credentialsConfigured: boolean;
   fallbackToMock: boolean;
+  /** Why the user's plan gives no AI now. Missing when there is nothing to say. */
+  problem?: string;
 }
 
 /** Peak amplitudes (0..1) for drawing waveforms, evenly spaced over the whole source. */
@@ -153,6 +156,8 @@ export interface PlatformAdapter {
   readonly persistsSession: boolean;
   /** Only hosts that can run agents next to the user's files have this. */
   readonly agents?: AgentApi;
+  /** Only hosts that can use a paid plan have this. */
+  readonly licence?: LicenceApi;
   saveFile(url: string, suggestedName: string): Promise<{ saved: boolean; path: string | null }>;
   importLocalMedia?(projectId: string): Promise<LocalMediaAsset[]>;
   listLocalMedia?(projectId: string): Promise<LocalMediaAsset[]>;

@@ -71,6 +71,7 @@ export function describeDirector(
   model: boolean;
 } {
   if (!status) return { label: 'Checking planner', detail: '', model: false };
+  if (status.problem) return { label: 'Built-in rules', detail: `${status.problem} Built-in rules, which are not AI, answer simple requests.`, model: false };
   if (status.mode === 'mock') {
     return {
       label: 'Mock planner',

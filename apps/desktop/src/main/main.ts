@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent, app, dialog, ipcMain, net, protocol, session, shell } from 'electron';
+import { BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent, app, dialog, ipcMain, net, protocol, safeStorage, session, shell } from 'electron';
 import { type DesktopConfig, IPC } from '../shared/bridge';
 import { parseAddClipInput, parseConfirmFlag, parseLocalAddClipResult, parseLocalAssetId, parseLocalCheckpointResult, parseLocalEditInput, parseLocalHistoryView, parseLocalProjectContentView } from '../shared/local-content-view';
 import { parseLocalProjectId, parseLocalProjectList, parseLocalProjectName, parseLocalProjectView } from '../shared/local-project-view';
@@ -9,6 +9,9 @@ import { contentSecurityPolicy, loadMainConfig } from './config';
 import { installCrashLogging, recordCrash } from './crash-log';
 import { assertAllowedDownloadUrl, saveRemoteFile } from './downloads';
 import { assertIpcUuid, parseEditRange, parseInstruction, parseRenderComposition, userFacingError } from './ipc-validation';
+import { LicenceFile } from './licence/licence-file';
+import { registerLicenceIpc } from './licence/licence-ipc';
+import { LicenceService } from './licence/licence-service';
 import { LocalMediaStore } from './local-media';
 import { LocalProjectContentStore } from './local-project-content';
 import { LocalProjectStore } from './local-projects';
@@ -593,12 +596,24 @@ async function start(): Promise<void> {
   await localProjects.init();
   localContent = new LocalProjectContentStore(localProjects, join(userData, 'Projects'));
   localMedia.setProjectContext({ content: (id) => localContent!.open(id), name: async (id) => (await localProjects!.get(id)).name });
-  agents = await createAgentService({ userData, media: localMedia, content: localContent, window: () => mainWindow });
-  localMedia.setDirectorOptions({ model: agents.directorModel, prepareFrame });
+  const licence = new LicenceService({ file: new LicenceFile(join(userData, 'licence.bin'), safeStorage), serverUrl: config.aiServerUrl, openExternal: (url) => shell.openExternal(url) });
+  await licence.load();
+  const agentSetup = await createAgentService({ userData, media: localMedia, content: localContent, window: () => mainWindow, licence, aiServerUrl: config.aiServerUrl });
+  agents = agentSetup;
+  localMedia.setDirectorOptions(
+    { model: agentSetup.directorModel, prepareFrame },
+    config.aiServerUrl ? { wantsAi: () => config.director.followLicence && licence.keyForAi() !== null, problem: () => licence.view().problem } : null,
+  );
   serveLocalMedia();
   await sessionStore.init();
   registerIpc();
-  registerAgentIpc(agents.service, assertTrustedSender);
+  registerAgentIpc(agentSetup.service, assertTrustedSender);
+  const licenceChanged = () => agentSetup.service.refreshView();
+  registerLicenceIpc(licence, assertTrustedSender, licenceChanged);
+  // Not awaited: a slow or missing connection must not hold up the app.
+  const checkLicence = () => void licence.refresh().then(licenceChanged, () => undefined);
+  checkLicence();
+  setInterval(checkLicence, 3_600_000).unref();
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
