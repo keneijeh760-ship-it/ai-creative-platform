@@ -16,6 +16,7 @@
     "vitest": "^3.2.7"
   },
   "dependencies": {
+    "@acp/agent-runtime": "workspace:*",
     "ai": "^7.1.15",
     "zod": "^4.6.7"
   }

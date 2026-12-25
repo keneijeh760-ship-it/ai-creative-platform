@@ -1,6 +1,6 @@
 import { memo, useState } from 'react';
 import { Icon } from '../components/icons';
-import { Button } from '../components/primitives';
+import { Badge, Button } from '../components/primitives';
 import { IconButton, MenuButton } from './controls';
 import type { PanelLayout } from './layout';
 import type { ExportState } from './useExport';
@@ -22,6 +22,7 @@ export const TopBar = memo(function TopBar({
   onResetLayout,
   onToggle,
   onExport,
+  agents,
 }: {
   name: string;
   saving: boolean;
@@ -39,6 +40,8 @@ export const TopBar = memo(function TopBar({
   onResetLayout: () => void;
   onToggle: (panel: 'media' | 'inspector' | 'assistant') => void;
   onExport: () => void;
+  /** Absent on hosts that cannot run agents. */
+  agents?: { open: boolean; questions: number; working: number; onToggle: () => void } | undefined;
 }) {
   const [renaming, setRenaming] = useState(false);
   const rendering = exportState.phase === 'running' || exportState.phase === 'starting';
@@ -101,6 +104,16 @@ export const TopBar = memo(function TopBar({
             onClick={() => onToggle('assistant')}
           />
         </div>
+        {agents ? (
+          <Button variant="ghost" aria-pressed={agents.open} onClick={agents.onToggle}>
+            Agents
+            {agents.questions > 0 ? (
+              <Badge tone="warning">{agents.questions === 1 ? '1 question' : `${agents.questions} questions`}</Badge>
+            ) : agents.working > 0 ? (
+              <Badge>{agents.working} working</Badge>
+            ) : null}
+          </Button>
+        ) : null}
         <MenuButton
           label="Project menu"
           align="end"

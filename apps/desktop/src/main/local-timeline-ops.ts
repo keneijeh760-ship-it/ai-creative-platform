@@ -1,4 +1,5 @@
 import {
+  ClipCaptions,
   ClipEffects,
   rationalSeconds,
   type ClipView,
@@ -189,6 +190,35 @@ export function applySetClipEffects(
     content: { ...replaceClipInContent(current, { ...found.clip, effects: payload.effects }), revision: current.revision + 1 },
     inverse: { type: 'SetClipEffects', payload: { clipId: found.clip.id, effects: found.clip.effects } },
   };
+}
+
+export interface LocalSetCaptionsPayload {
+  baseRevision: number;
+  clips: { clipId: string; captions: ClipCaptions }[];
+}
+
+export function parseSetCaptionsPayload(value: unknown): LocalSetCaptionsPayload {
+  const invalid = (): never => {
+    throw new LocalProjectError('Invalid captions', 'INVALID_INPUT');
+  };
+  const { baseRevision, clips } = (value ?? {}) as Record<string, unknown>;
+  if (typeof baseRevision !== 'number' || !Number.isInteger(baseRevision) || !Array.isArray(clips) || clips.length === 0 || clips.length > 200) return invalid();
+  return {
+    baseRevision,
+    clips: clips.map((item) => {
+      const { clipId, captions } = (item ?? {}) as Record<string, unknown>;
+      const parsed = ClipCaptions.safeParse(captions);
+      return typeof clipId === 'string' && parsed.success ? { clipId, captions: parsed.data } : invalid();
+    }),
+  };
+}
+
+/** Replaces the captions of these clips and keeps every other effect. */
+export function withCaptions(current: LocalProjectContent, clips: LocalSetCaptionsPayload['clips']): LocalProjectContent {
+  return clips.reduce(
+    (content, { clipId, captions }) => applySetClipEffects(content, { clipId, effects: { ...findClip(content, clipId)?.clip.effects, captions } }).content,
+    current,
+  );
 }
 
 export function applySetTrackState(

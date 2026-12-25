@@ -12,6 +12,7 @@ export * from './edit-range';
 export * from './native-engine';
 export * from './proxy';
 export * from './waveform';
+export * from './transcribe';
 export * from './background-export';
 export { FfmpegCancelledError, runBinary, runFfmpeg, runFfprobeJson } from './ffmpeg';
 export { redactPrivatePaths } from './redact';

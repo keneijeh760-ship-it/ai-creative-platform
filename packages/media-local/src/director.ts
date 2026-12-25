@@ -1,9 +1,29 @@
 import { promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { generateText, NoObjectGeneratedError, NoOutputGeneratedError, Output } from 'ai';
+import {
+  type AnswerSource,
+  BudgetedModel,
+  BudgetLedger,
+  climb,
+  COMPACT_LEGEND,
+  compactTimeline,
+  contentHash,
+  formatUsd,
+  gatewayKeyPresent,
+  GatewayModelClient,
+  type ImagePart,
+  jpegSize,
+  MemoryLedgerStore,
+  ModelCallError,
+  PriceTable,
+  type ResultCache,
+  type Rung,
+  selectFrames,
+  type SpendContext,
+} from '@acp/agent-runtime';
 import { z } from 'zod';
 import { runLocalEditAgentLoop as runMockDirector } from './agent-tools';
-import { resolveEditRange, type EditRangeContext } from './edit-range';
+import { parseInstructionRange, resolveEditRange, type EditRangeContext } from './edit-range';
 import { redactPrivatePaths } from './redact';
 import { EditRequestError, MAX_TIMELINE_ACTIONS, clipEnd, isMediaAction, resolveTimelineActions, validateTimelineActions } from './timeline-actions';
 import type { LocalEditAction, LocalEditProposal, MediaIndex, ProjectMediaMap, TimelineSummary } from './types';
@@ -45,14 +65,34 @@ export interface VisionDirectorProvider {
   readonly provider: string;
   readonly modelKey: string;
   /** An empty action list means the model declined; the rationale then says why. */
-  propose(input: VisionDirectorInput): Promise<{ rationaleSummary: string; actions: LocalEditAction[] }>;
+  propose(input: VisionDirectorInput): Promise<DirectorAnswer>;
+}
+
+export interface DirectorAnswer {
+  rationaleSummary: string;
+  actions: LocalEditAction[];
+  /** What the call used and cost, for the trace. */
+  usageNote?: string;
 }
 
 export interface DirectorRunOptions {
   mode?: 'mock' | 'vision';
   provider?: VisionDirectorProvider;
+  /** Asked only when `provider` could not be reached. */
+  standIn?: VisionDirectorProvider;
+  /** A stronger, dearer model. Asked only when a cheaper answer failed the checks. */
+  escalateTo?: VisionDirectorProvider;
+  /** Let the built-in rules answer requests they fully understand, which costs nothing. The result is labelled as rules. */
+  rulesFirst?: boolean;
+  /** Answers already paid for, by content. */
+  cache?: ResultCache<CachedAnswer>;
   fallbackToMock?: boolean;
   signal?: AbortSignal;
+}
+
+export interface CachedAnswer extends DirectorAnswer {
+  provider: string;
+  modelKey: string;
 }
 
 /** The model answered, but not with a usable edit. Worth one more try with the reason. */
@@ -60,10 +100,7 @@ export class InvalidProposalError extends Error {}
 
 class ModelDeclinedError extends EditRequestError {}
 
-/** Presence only: the value is read by the AI SDK itself and never leaves it. */
-export function gatewayCredentialsConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
-  return Boolean(env.AI_GATEWAY_API_KEY?.trim() || env.VERCEL_OIDC_TOKEN?.trim());
-}
+export const gatewayCredentialsConfigured = gatewayKeyPresent;
 
 export class FrameInspectionBudget {
   inspectCalls = 0;
@@ -128,6 +165,12 @@ const ModelAction = z.discriminatedUnion('type', [
 
 export const VisionProposalSchema = z.object({ rationaleSummary: z.string(), actions: z.array(ModelAction) });
 
+/** The same edits without the ones that build a cut from media, for callers that always have a timeline. */
+export const TimelineProposalActions = z.array(z.discriminatedUnion('type', [
+  ModelAction.options[0], ModelAction.options[1], ModelAction.options[2], ModelAction.options[3], ModelAction.options[4],
+  ModelAction.options[5], ModelAction.options[6], ModelAction.options[7], ModelAction.options[8], ModelAction.options[9],
+]));
+
 export function toLocalEditAction(action: z.infer<typeof ModelAction>): LocalEditAction {
   switch (action.type) {
     case 'TrimClip':
@@ -173,51 +216,124 @@ const MEDIA_INSTRUCTIONS = [
 ].join('\n');
 
 const MODEL_TIMEOUT_MS = 120_000;
+const MAX_OUTPUT_TOKENS = 2_000;
+const MAX_FRAMES_SENT = 8;
+/** Below this size the whole timeline is cheap enough to send. */
+const WINDOW_FROM_CLIPS = 40;
+const WINDOW_MARGIN_SECONDS = 20;
+const ABOUT_SOUND = /silen|pause|gap|speech|speak|talk|voice|word|breath|quiet|dead air|sound|audio|tight|filler/i;
+const ABOUT_ONE_PLACE = /\b(here|this|playhead|selected|current)\b/i;
+const ABOUT_EVERYTHING = /\b(all|every|each|whole|entire|first|last|beginning|start|end|ending|intro|outro|rest|reorder|order|between|before|after)\b/i;
+
+const PROPOSAL_JSON_SCHEMA = z.toJSONSchema(VisionProposalSchema);
+
+/** A frame made smaller, with a picture hash to spot near copies. */
+export interface PreparedFrame {
+  bytes: Uint8Array;
+  width: number;
+  height: number;
+  hash: bigint;
+}
+
+export interface AiSdkDirectorOptions {
+  /** Shares the budget with the rest of the app. Without it the default limits apply for as long as the app runs. */
+  model?: BudgetedModel;
+  spend?: SpendContext;
+  prepareFrame?: (bytes: Uint8Array) => PreparedFrame | null;
+}
+
+let standaloneModel: Promise<BudgetedModel> | null = null;
+const defaultModel = (): Promise<BudgetedModel> =>
+  (standaloneModel ??= BudgetLedger.open(new MemoryLedgerStore()).then((ledger) => new BudgetedModel(new GatewayModelClient(), new PriceTable(), ledger)));
+
+/** The stretch the request is clearly about, or null when it may need the whole timeline. */
+export function relevantWindow(input: Pick<VisionDirectorInput, 'instruction' | 'timeline' | 'range'>): { startSeconds: number; endSeconds: number } | null {
+  const clips = input.timeline?.tracks.flatMap((track) => track.clips) ?? [];
+  if (clips.length < WINDOW_FROM_CLIPS) return null;
+  const said = parseInstructionRange(input.instruction);
+  const selected = clips.find((clip) => clip.id === input.range?.selectedClipId);
+  let found = said;
+  if (!found && ABOUT_ONE_PLACE.test(input.instruction) && !ABOUT_EVERYTHING.test(input.instruction)) {
+    if (selected) found = { startSeconds: selected.startSeconds, endSeconds: clipEnd(selected) };
+    else if (input.range) found = { startSeconds: input.range.playheadSeconds, endSeconds: input.range.playheadSeconds };
+  }
+  return found && { startSeconds: Math.max(0, found.startSeconds - WINDOW_MARGIN_SECONDS), endSeconds: found.endSeconds + WINDOW_MARGIN_SECONDS };
+}
 
 export class AiSdkVisionDirector implements VisionDirectorProvider {
   readonly provider = 'vercel-ai-gateway';
 
-  constructor(readonly modelKey: string) {}
+  constructor(
+    readonly modelKey: string,
+    private readonly options: AiSdkDirectorOptions = {},
+  ) {}
 
-  async propose(input: VisionDirectorInput): Promise<{ rationaleSummary: string; actions: LocalEditAction[] }> {
-    if (!gatewayCredentialsConfigured()) throw new Error('AI_GATEWAY_API_KEY is not set in the app environment');
-    const context = {
-      instruction: input.instruction,
-      media: input.assets,
-      timeline: input.timeline ?? null,
-      playheadSeconds: input.range?.playheadSeconds ?? null,
-      selectedClipId: input.range?.selectedClipId ?? null,
-    };
-    const rejection = input.rejection ? `\nYour previous answer was rejected: ${input.rejection}\nReturn a corrected answer.` : '';
-    try {
-      const result = await generateText({
+  private images(frames: readonly DirectorFrame[], short: (id: string) => string): ImagePart[] {
+    const prepared = frames.map((frame) => ({ ...frame, small: this.options.prepareFrame?.(frame.bytes) ?? null }));
+    return selectFrames(prepared, { max: MAX_FRAMES_SENT, hash: (frame) => frame.small?.hash ?? null }).map((frame) => {
+      const size = frame.small ?? jpegSize(frame.bytes) ?? { width: 1_280, height: 1_280 };
+      return {
+        bytes: frame.small?.bytes ?? frame.bytes,
+        width: size.width,
+        height: size.height,
+        caption: `Frame of ${short(frame.assetId)} at source time ${frame.timeSeconds.toFixed(2)} s:`,
+      };
+    });
+  }
+
+  /** What would be sent. Public so the cost can be measured without sending anything. */
+  request(input: VisionDirectorInput) {
+    const timeline = input.timeline ?? null;
+    // A rejected answer may have been wrong because something was left out, so the second try sees everything.
+    const window = input.rejection ? null : relevantWindow(input);
+    const { text, aliases } = compactTimeline({
+      frameRate: timeline?.frameRate ?? 30,
+      tracks: timeline?.tracks ?? [],
+      assets: input.assets,
+      window,
+      includeSpeech: ABOUT_SOUND.test(input.instruction),
+    });
+    const lines = [text];
+    if (input.range) lines.push(`Playhead ${input.range.playheadSeconds}`);
+    if (input.range?.selectedClipId) lines.push(`Selected clip ${aliases.short(input.range.selectedClipId)}`);
+    lines.push(`Request from the user: ${JSON.stringify(input.instruction)}`);
+    if (input.rejection) lines.push(`Your previous answer was rejected: ${aliases.shorten(input.rejection)}`, 'Return a corrected answer.');
+    return {
+      aliases,
+      request: {
         model: this.modelKey,
-        output: Output.object({ schema: VisionProposalSchema }),
-        instructions: input.timeline ? TIMELINE_INSTRUCTIONS : MEDIA_INSTRUCTIONS,
-        abortSignal: input.signal,
-        timeout: MODEL_TIMEOUT_MS,
-        maxRetries: 1,
-        messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: `${JSON.stringify(context)}${rejection}` },
-              ...input.frames.flatMap((frame) => [
-                { type: 'text' as const, text: `Frame of media ${frame.assetId} at source time ${frame.timeSeconds.toFixed(2)} s:` },
-                { type: 'image' as const, image: frame.bytes, mediaType: 'image/jpeg' as const },
-              ]),
-            ],
-          },
-        ],
-      });
-      return { rationaleSummary: result.output.rationaleSummary, actions: result.output.actions.map(toLocalEditAction) };
+        system: `${timeline ? TIMELINE_INSTRUCTIONS : MEDIA_INSTRUCTIONS}\n${COMPACT_LEGEND}`,
+        messages: [{ role: 'user' as const, text: lines.join('\n'), images: this.images(input.frames, (id) => aliases.short(id)) }],
+        output: { schema: VisionProposalSchema, jsonSchema: PROPOSAL_JSON_SCHEMA },
+        maxOutputTokens: MAX_OUTPUT_TOKENS,
+        timeoutMs: MODEL_TIMEOUT_MS,
+        signal: input.signal,
+      },
+    };
+  }
+
+  async propose(input: VisionDirectorInput): Promise<DirectorAnswer> {
+    const model = this.options.model ?? (await defaultModel());
+    if (!model.client.configured()) throw new Error('AI_GATEWAY_API_KEY is not set in the app environment');
+    const { aliases, request } = this.request(input);
+    try {
+      const reply = await model.call(request, { userId: 'local', taskId: `edit-${randomUUID()}`, ...this.options.spend, purpose: 'edit proposal' });
+      const answer = reply.object as z.infer<typeof VisionProposalSchema>;
+      return {
+        rationaleSummary: answer.rationaleSummary,
+        actions: answer.actions.map((action) => aliases.expand(toLocalEditAction(action))),
+        usageNote: `${this.modelKey}: ${reply.usage.inputTokens} tokens in, ${reply.usage.outputTokens} out, ${formatUsd(reply.costNano)}`,
+      };
     } catch (error) {
-      if (NoObjectGeneratedError.isInstance(error) || NoOutputGeneratedError.isInstance(error)) {
-        throw new InvalidProposalError('the answer did not match the required format');
-      }
+      if (error instanceof ModelCallError && error.details.invalidOutput) throw new InvalidProposalError(error.message);
       throw error;
     }
   }
+}
+
+/** Long requests and lists of several edits fail more often on a small model, so they get no second cheap try. */
+export function looksHard(instruction: string): boolean {
+  return instruction.length > 240 || instruction.split(/[,;\n]|\bthen\b|\band\b/i).filter((part) => part.trim().length > 3).length >= 5;
 }
 
 /** Checks a cut built from media only: known ids and ranges inside each source. */
@@ -290,24 +406,89 @@ export async function runDirector(
       keepRanges: (asset.index?.keepRanges ?? []).slice(0, 100),
     }));
     const request: VisionDirectorInput = { instruction: input.instruction, assets, frames, timeline: map.timeline, range, signal: options.signal };
-    const attempt = async (rejection?: string) => {
-      throwIfCancelled();
-      const answer = await options.provider!.propose({ ...request, rejection });
-      throwIfCancelled();
-      if (answer.actions.length === 0) return { ...answer, declined: true };
-      if (!map.timeline) {
-        validateMediaActions(answer.actions, map.assets);
-        return { ...answer, declined: false };
+    type Candidate = { provider: string; modelKey: string; answer: DirectorAnswer | null; rules: LocalEditProposal | null; actions: LocalEditAction[]; invalid: string | null };
+    const check = (candidate: Candidate): string | null => {
+      if (candidate.rules) return null;
+      if (candidate.invalid !== null) return candidate.invalid;
+      const answer = candidate.answer!;
+      if (answer.actions.length === 0) return null;
+      try {
+        if (!map.timeline) {
+          validateMediaActions(answer.actions, map.assets);
+          return null;
+        }
+        const actions = resolveTimelineActions(answer.actions, map.timeline, map.assets, range?.selectedClipId);
+        validateTimelineActions(actions, map.timeline, map.assets);
+        candidate.actions = actions;
+        return null;
+      } catch (error) {
+        if (error instanceof InvalidProposalError || error instanceof EditRequestError) return error.message;
+        throw error;
       }
-      const actions = resolveTimelineActions(answer.actions, map.timeline, map.assets, range?.selectedClipId);
-      validateTimelineActions(actions, map.timeline, map.assets);
-      return { ...answer, actions, declined: false };
     };
-    const proposed = await attempt().catch((error: unknown) => {
-      if (!(error instanceof InvalidProposalError || error instanceof EditRequestError)) throw error;
-      trace.push({ tool: 'repair_request', detail: redactPrivatePaths(error.message) });
-      return attempt(error.message.slice(0, 500));
+    const ask = async (provider: VisionDirectorProvider, rejection: string | null): Promise<Candidate> => {
+      throwIfCancelled();
+      const from = { provider: provider.provider, modelKey: provider.modelKey, rules: null };
+      try {
+        const answer = await provider.propose(rejection === null ? request : { ...request, rejection });
+        throwIfCancelled();
+        if (answer.usageNote) trace.push({ tool: 'model_call', detail: answer.usageNote });
+        return { ...from, answer, actions: answer.actions, invalid: null };
+      } catch (error) {
+        if (!(error instanceof InvalidProposalError || error instanceof EditRequestError)) throw error;
+        return { ...from, answer: null, actions: [], invalid: error.message };
+      }
+    };
+    const { provider, standIn, escalateTo, cache } = options;
+    const cacheKey = contentHash([input.instruction, map.timeline ?? null, assets, range, provider.modelKey, escalateTo?.modelKey]);
+    const model = (item: VisionDirectorProvider): AnswerSource => ({ kind: 'model', label: item.modelKey });
+    const rungs: Rung<Candidate>[] = [];
+    if (options.rulesFirst && map.timeline) {
+      rungs.push({
+        source: { kind: 'rules', label: 'Built-in rules' },
+        run: async () => {
+          try {
+            const rules = await runMockDirector(input);
+            return { provider: rules.provider, modelKey: rules.modelKey, answer: null, rules, actions: rules.actions, invalid: null };
+          } catch (error) {
+            if (error instanceof EditRequestError) return null;
+            throw error;
+          }
+        },
+      });
+    }
+    if (cache) {
+      rungs.push({
+        source: { kind: 'cache', label: 'Earlier answer' },
+        run: async () => {
+          const hit = cache.get(cacheKey);
+          return hit ? { provider: hit.provider, modelKey: hit.modelKey, answer: hit, rules: null, actions: hit.actions, invalid: null } : null;
+        },
+      });
+    }
+    rungs.push({ source: model(provider), repairs: escalateTo && looksHard(input.instruction) ? 0 : 1, run: (rejection) => ask(provider, rejection) });
+    if (standIn) {
+      rungs.push({ source: model(standIn), run: async (rejection, trail) => (trail.at(-1)?.outcome === 'failed' ? ask(standIn, rejection) : null) });
+    }
+    if (escalateTo) {
+      rungs.push({ source: model(escalateTo), run: async (rejection) => (rejection === null ? null : ask(escalateTo, rejection)) });
+    }
+    const climbed = await climb({
+      rungs,
+      signal: options.signal,
+      validate: (candidate) => {
+        const reason = check(candidate);
+        if (reason === null) return { ok: true };
+        trace.push({ tool: 'repair_request', detail: redactPrivatePaths(reason) });
+        return { ok: false, reason };
+      },
     });
+    const { value } = climbed;
+    if (value.rules) return value.rules;
+    if (climbed.source.kind === 'cache') trace.push({ tool: 'reuse_answer', detail: `The same request was answered before by ${value.modelKey}; nothing was sent` });
+    else if (value.modelKey !== provider.modelKey) trace.push({ tool: 'switch_model', detail: `${provider.modelKey} did not give a usable answer, so ${value.modelKey} did` });
+    if (climbed.source.kind === 'model') cache?.set(cacheKey, { ...value.answer!, provider: value.provider, modelKey: value.modelKey });
+    const proposed = { rationaleSummary: value.answer!.rationaleSummary, actions: value.actions, declined: value.answer!.actions.length === 0 };
     const rationaleSummary = redactPrivatePaths(proposed.rationaleSummary.trim());
     // The model understood and said no. Its reason is the answer; running rules on the same request would only hide it.
     if (proposed.declined) throw new ModelDeclinedError(rationaleSummary || 'The model could not turn that request into an edit.');
@@ -315,8 +496,8 @@ export async function runDirector(
     return {
       id: randomUUID(),
       isMock: false,
-      provider: options.provider.provider,
-      modelKey: options.provider.modelKey,
+      provider: value.provider,
+      modelKey: value.modelKey,
       directorMode: 'vision',
       fallbackReason: null,
       inspectCalls: budget.inspectCalls,

@@ -4,6 +4,7 @@ import { BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent, app, dialog,
 import { type DesktopConfig, IPC } from '../shared/bridge';
 import { parseAddClipInput, parseConfirmFlag, parseLocalAddClipResult, parseLocalAssetId, parseLocalCheckpointResult, parseLocalEditInput, parseLocalHistoryView, parseLocalProjectContentView } from '../shared/local-content-view';
 import { parseLocalProjectId, parseLocalProjectList, parseLocalProjectName, parseLocalProjectView } from '../shared/local-project-view';
+import { type AgentSetup, createAgentService, prepareFrame, registerAgentIpc } from './agent/setup';
 import { contentSecurityPolicy, loadMainConfig } from './config';
 import { installCrashLogging, recordCrash } from './crash-log';
 import { assertAllowedDownloadUrl, saveRemoteFile } from './downloads';
@@ -43,6 +44,7 @@ const sessionStore = new SessionStore(join(app.getPath('userData'), 'session.bin
 let localMedia: LocalMediaStore | null = null;
 let localProjects: LocalProjectStore | null = null;
 let localContent: LocalProjectContentStore | null = null;
+let agents: AgentSetup | null = null;
 
 const isRendererUrl = (url: string): boolean => hasOrigin(url, rendererOrigin);
 
@@ -572,7 +574,10 @@ app.on('window-all-closed', () => {
 });
 
 /** FFmpeg children outlive Electron on Windows, so running work has to be stopped before the process goes. */
-app.on('before-quit', () => localMedia?.shutdown());
+app.on('before-quit', () => {
+  agents?.service.shutdown();
+  localMedia?.shutdown();
+});
 
 async function start(): Promise<void> {
   hardenSessions(session.defaultSession, { rendererOrigin, rendererDevUrl: config.rendererDevUrl, csp });
@@ -588,9 +593,12 @@ async function start(): Promise<void> {
   await localProjects.init();
   localContent = new LocalProjectContentStore(localProjects, join(userData, 'Projects'));
   localMedia.setProjectContext({ content: (id) => localContent!.open(id), name: async (id) => (await localProjects!.get(id)).name });
+  agents = await createAgentService({ userData, media: localMedia, content: localContent, window: () => mainWindow });
+  localMedia.setDirectorOptions({ model: agents.directorModel, prepareFrame });
   serveLocalMedia();
   await sessionStore.init();
   registerIpc();
+  registerAgentIpc(agents.service, assertTrustedSender);
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

@@ -1,3 +1,5 @@
+import { DEFAULT_MODELS } from '@acp/agent-runtime';
+
 export interface MainConfig {
   apiBaseUrl: string;
   /** Origins presigned download URLs may point at (object storage). Anything else is refused. */
@@ -7,6 +9,8 @@ export interface MainConfig {
   director: {
     mode: 'mock' | 'vision';
     modelKey: string;
+    /** Asked only after the cheaper model failed the checks. */
+    strongModelKey: string;
     fallbackToMock: boolean;
   };
 }
@@ -32,7 +36,8 @@ export function loadMainConfig(env: NodeJS.ProcessEnv = process.env): MainConfig
   const requestedMode: 'mock' | 'vision' = env.ACP_LOCAL_DIRECTOR_MODE === 'vision' ? 'vision' : 'mock';
   const director: MainConfig['director'] = {
     mode: env.CI === 'true' ? 'mock' : requestedMode,
-    modelKey: env.ACP_LOCAL_DIRECTOR_MODEL ?? 'anthropic/claude-opus-5.5',
+    modelKey: env.ACP_LOCAL_DIRECTOR_MODEL ?? DEFAULT_MODELS.small,
+    strongModelKey: env.ACP_LOCAL_DIRECTOR_STRONG_MODEL ?? DEFAULT_MODELS.strong,
     fallbackToMock: env.ACP_LOCAL_DIRECTOR_FALLBACK !== 'false',
   };
   return { apiBaseUrl, storageOrigins, rendererDevUrl, director };
