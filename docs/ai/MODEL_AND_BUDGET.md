@@ -8,7 +8,7 @@ Read on 2026-12-25. Prices change, so check them again before buying anything. N
 - Use `openai/gpt-6.1-terra` only after the small model has given answers that the app rejected.
 - Buy one-off credit with automatic top-up switched off. The app stops at $15 in total and $0.50 a day by default.
 - $15 pays for about 7,500 assistant requests, or 1,350 ordinary agent tasks, or about 28 user-months of typical use. These are estimates. The arithmetic is below.
-- Do not ship our key inside the desktop app. Anyone can take it out. Until there is a small server that holds the key, only we or people with their own key can use the AI features.
+- Do not ship our key inside the desktop app. Anyone can take it out. The small server that holds the key is written but not deployed: see [`docs/ops/AI_SERVER.md`](../ops/AI_SERVER.md). Until it runs, only we or people with their own key can use the AI features.
 
 ## Naira and dollars
 

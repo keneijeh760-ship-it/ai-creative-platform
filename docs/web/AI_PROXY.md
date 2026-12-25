@@ -1,6 +1,6 @@
 # Where AI connects to the web editor
 
-Status: not built. The web editor has only the built-in rules, and it says so in the assistant panel.
+Status: the server is built and tested on one computer, and not deployed. See [`docs/ops/AI_SERVER.md`](../ops/AI_SERVER.md). The desktop app can use it. The web editor is not connected: it has only the built-in rules, and it says so in the assistant panel.
 
 ## The rule
 
@@ -34,6 +34,8 @@ export interface EditPlanner {
 No video, picture or sound needs to leave the browser for this. If a later feature needs frames or speech, ask first and say exactly what will be sent.
 
 ## What the server must do
+
+All of this is in `apps/ai-server`. A person is known by a licence key, so the web editor also needs a place to enter one. `ServerModelClient` in `packages/agent-runtime` sends the requests.
 
 - Hold the key, pick the model and cap the tokens for each request. The router in `packages/agent-runtime` belongs there.
 - Know who is asking, and enforce a daily limit per person and a hard monthly limit for the whole service. An open endpoint can empty a small budget overnight.
