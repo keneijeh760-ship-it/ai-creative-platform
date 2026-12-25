@@ -1,0 +1,195 @@
+import type { ClipEffects, RationalTime, TimelineEditAction } from '@acp/contracts';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useMemo, useState } from 'react';
+import { describeError } from '../errors';
+import type { LocalMediaAsset, LocalProjectContentView } from '../platform';
+import { queryKeys } from '../queryKeys';
+import { useSession } from '../session';
+import { clearArtwork } from './mediaArtwork';
+
+export interface RelinkPrompt {
+  assetId: string;
+  fileName: string;
+  reason: string;
+}
+
+export interface AddClipInput {
+  asset: Pick<LocalMediaAsset, 'id' | 'kind'>;
+  trackId?: string;
+  start?: RationalTime;
+  inPoint?: RationalTime;
+  outPoint?: RationalTime;
+  duration?: RationalTime;
+}
+
+export type LocalEditorCommands = ReturnType<typeof useLocalEditor>['commands'];
+
+/**
+ * Data and edits for one local project. Every edit returns the new content, which goes straight into the cache:
+ * the timeline updates in one step and imported media is not probed again after each edit.
+ */
+export function useLocalEditor(projectId: string) {
+  const { platform } = useSession();
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(0);
+  const [importing, setImporting] = useState(false);
+  const [relinkPrompt, setRelinkPrompt] = useState<RelinkPrompt | null>(null);
+
+  const project = useQuery({
+    queryKey: queryKeys.localProject(projectId),
+    queryFn: () => platform.getLocalProject!(projectId),
+  });
+  const content = useQuery({
+    queryKey: queryKeys.localProjectContent(projectId),
+    queryFn: () => platform.getLocalProjectContent!(projectId),
+  });
+  const media = useQuery({
+    queryKey: queryKeys.localProjectMedia(projectId),
+    queryFn: () => platform.listLocalMedia!(projectId),
+  });
+  const history = useQuery({
+    queryKey: queryKeys.localProjectHistory(projectId),
+    queryFn: () => platform.getLocalProjectHistory!(projectId),
+  });
+
+  const refresh = useCallback(async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.localProjectContent(projectId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.localProjectMedia(projectId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.localProjectHistory(projectId) }),
+    ]);
+  }, [projectId, queryClient]);
+
+  const attempt = useCallback(async <T>(work: () => Promise<T>): Promise<T | null> => {
+    setPending((count) => count + 1);
+    try {
+      const result = await work();
+      setError(null);
+      return result;
+    } catch (err) {
+      setError(describeError(err));
+      return null;
+    } finally {
+      setPending((count) => count - 1);
+    }
+  }, []);
+
+  const edit = useCallback(
+    (work: () => Promise<LocalProjectContentView>) =>
+      attempt(async () => {
+        const next = await work();
+        queryClient.setQueryData(queryKeys.localProjectContent(projectId), next);
+        await queryClient.invalidateQueries({ queryKey: queryKeys.localProjectHistory(projectId) });
+        return next;
+      }),
+    [attempt, projectId, queryClient],
+  );
+
+  const commands = useMemo(() => {
+    const revision = () =>
+      queryClient.getQueryData<LocalProjectContentView>(queryKeys.localProjectContent(projectId))?.revision ??
+      0;
+    return {
+      addClip: async ({ asset, ...input }: AddClipInput): Promise<string | null> => {
+        let clipId: string | null = null;
+        await edit(async () => {
+          const result = await platform.addLocalClip!(projectId, {
+            assetId: asset.id,
+            trackKind: asset.kind === 'AUDIO' ? 'AUDIO' : 'VIDEO',
+            ...input,
+          });
+          clipId = result.clipId;
+          return result.content;
+        });
+        return clipId;
+      },
+      moveClip: (clipId: string, start: RationalTime, trackId?: string) =>
+        edit(() => platform.moveLocalClip!(projectId, { clipId, start, ...(trackId ? { trackId } : {}) })),
+      trimClip: (payload: {
+        clipId: string;
+        start?: RationalTime;
+        duration?: RationalTime;
+        inPoint?: RationalTime;
+      }) => edit(() => platform.trimLocalClip!(projectId, payload)),
+      splitClip: (clipId: string, at: RationalTime) =>
+        edit(() => platform.splitLocalClip!(projectId, { clipId, at })),
+      removeClip: (clipId: string) => edit(() => platform.removeLocalClip!(projectId, { clipId })),
+      /** Several changes as one undo step. */
+      batch: (actions: TimelineEditAction[]) =>
+        edit(() => platform.applyLocalEditBatch!(projectId, { baseRevision: revision(), actions })),
+      setEffects: (clipId: string, effects: ClipEffects | null) =>
+        edit(() => platform.setLocalClipEffects!(projectId, { clipId, effects })),
+      setTrackState: (trackId: string, state: { muted?: boolean; locked?: boolean }) =>
+        edit(() => platform.setLocalTrackState!(projectId, { trackId, ...state })),
+      addTrack: (kind: 'VIDEO' | 'AUDIO') => edit(() => platform.addLocalTrack!(projectId, { kind })),
+      renameTrack: (trackId: string, name: string) =>
+        edit(() => platform.renameLocalTrack!(projectId, { trackId, name })),
+      reorderTracks: (trackIds: string[]) =>
+        edit(() => platform.reorderLocalTracks!(projectId, { trackIds })),
+      removeTrack: (trackId: string, relocateToTrackId?: string) =>
+        edit(() =>
+          platform.removeLocalTrack!(projectId, {
+            trackId,
+            ...(relocateToTrackId ? { relocateToTrackId } : {}),
+          }),
+        ),
+      link: (clipIds: string[]) => edit(() => platform.linkLocalClips!(projectId, { clipIds })),
+      unlink: (clipIds: string[]) => edit(() => platform.unlinkLocalClips!(projectId, { clipIds })),
+      undo: () => edit(() => platform.undoLocalEdit!(projectId)),
+      redo: () => edit(() => platform.redoLocalEdit!(projectId)),
+      checkpoint: () => attempt(() => platform.checkpointLocalProject!(projectId)),
+      importMedia: async () => {
+        setImporting(true);
+        try {
+          await attempt(async () => {
+            await platform.importLocalProjectMedia!(projectId);
+            await refresh();
+          });
+        } finally {
+          setImporting(false);
+        }
+      },
+      rename: (name: string) =>
+        attempt(async () => {
+          const manifest = await platform.renameLocalProject!(projectId, name);
+          queryClient.setQueryData(queryKeys.localProject(projectId), manifest);
+          await queryClient.invalidateQueries({ queryKey: queryKeys.localProjects });
+          return manifest;
+        }),
+      relink: (assetId: string) =>
+        attempt(async () => {
+          const result = await platform.relinkLocalProjectMedia!(projectId, assetId);
+          if (result.status === 'needs_confirmation')
+            setRelinkPrompt({ assetId, fileName: result.fileName, reason: result.reason });
+          if (result.status === 'relinked') {
+            clearArtwork(queryClient, assetId);
+            await refresh();
+          }
+        }),
+      confirmRelink: (assetId: string, confirmed: boolean) => {
+        setRelinkPrompt(null);
+        return attempt(async () => {
+          await platform.confirmLocalProjectRelink!(projectId, assetId, confirmed);
+          if (!confirmed) return;
+          clearArtwork(queryClient, assetId);
+          await refresh();
+        });
+      },
+    };
+  }, [attempt, edit, platform, projectId, queryClient, refresh]);
+
+  return {
+    project,
+    content,
+    media,
+    history,
+    refresh,
+    commands,
+    error,
+    clearError: useCallback(() => setError(null), []),
+    saving: pending > 0,
+    importing,
+    relinkPrompt,
+  };
+}
