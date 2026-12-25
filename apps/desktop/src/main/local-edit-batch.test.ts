@@ -143,6 +143,30 @@ describe('clip effects and track state', () => {
     assert.deepEqual(clipOf(await store.undo(PROJECT), clipId).effects, EFFECTS);
   });
 
+  it('keeps captions on their words when the start of a clip is trimmed, and undo brings all of them back', async () => {
+    const { store, linkedPair } = await setup();
+    const texts = (content: LocalProjectContent, id: string) =>
+      clipOf(content, id).effects?.captions?.cues.map((cue) => [cue.startSeconds, cue.endSeconds, cue.text]);
+    const alone = await store.addClip(PROJECT, { assetId: VIDEO, start: r(10), inPoint: r(2), duration: r(8) });
+    const { videoId, audioId } = await linkedPair({ start: r(0), inPoint: r(0), duration: r(8) });
+    for (const clipId of [alone.clipId, videoId]) await store.setClipEffects(PROJECT, { clipId, effects: EFFECTS });
+
+    const later = await store.trimClip(PROJECT, { clipId: alone.clipId, start: r(14), inPoint: r(6), duration: r(4) });
+    assert.deepEqual(texts(later, alone.clipId), [[0, 1, 'two'], [2, 3, 'three']]);
+    assert.deepEqual(clipOf(await store.undo(PROJECT), alone.clipId).effects, EFFECTS);
+    assert.deepEqual(texts(await store.redo(PROJECT), alone.clipId), [[0, 1, 'two'], [2, 3, 'three']]);
+    const earlier = await store.trimClip(PROJECT, { clipId: alone.clipId, start: r(13), inPoint: r(5), duration: r(5) });
+    assert.deepEqual(texts(earlier, alone.clipId), [[1, 2, 'two'], [3, 4, 'three']]);
+
+    // The picture follows when its linked sound is trimmed.
+    const linked = await store.trimClip(PROJECT, { clipId: audioId, start: r(4), inPoint: r(4), duration: r(4) });
+    assert.deepEqual(texts(linked, videoId), [[0, 1, 'two'], [2, 3, 'three']]);
+    assert.deepEqual(clipOf(await store.undo(PROJECT), videoId).effects, EFFECTS);
+
+    const tail = await store.trimClip(PROJECT, { clipId: videoId, duration: r(4) });
+    assert.deepEqual(clipOf(tail, videoId).effects, EFFECTS);
+  });
+
   it('rejects invalid effects on edit, treats them as corrupt on load, and opens projects without any', async () => {
     const { dir, store, add } = await setup();
     const clipId = await add();

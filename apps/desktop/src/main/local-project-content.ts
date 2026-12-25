@@ -44,6 +44,7 @@ import {
   restoreInverse,
   withCaptions,
   restoreTimeline,
+  shiftCaptions,
   splitEffects,
   syncLinkedClipIds,
 } from './local-timeline-ops';
@@ -1608,7 +1609,10 @@ export function applyTrimClip(
   if (compareRational(inPoint, ZERO) < 0) throw new LocalProjectError('Invalid clip in point', 'INVALID_INPUT');
   if (outPoint && compareRational(outPoint, inPoint) <= 0) throw new LocalProjectError('Clip duration must be greater than zero', 'INVALID_INPUT');
   assertSourceBounds(current, found.clip.assetId, inPoint, duration, outPoint);
-  const trimmed: ClipView = { ...found.clip, start, duration, inPoint, outPoint };
+  const effects = shiftCaptions(found.clip.effects, subtractRational(inPoint, found.clip.inPoint));
+  const trimmed: ClipView = { ...found.clip, start, duration, inPoint, outPoint, effects };
+  // Captions cut off with the start of a clip cannot be worked out again from its times, so undo needs the whole clip.
+  if (effects !== found.clip.effects) return { content: replaceClip(current, trimmed), inverse: restoreInverse(current) };
   return {
     content: replaceClip(current, trimmed),
     inverse: {
