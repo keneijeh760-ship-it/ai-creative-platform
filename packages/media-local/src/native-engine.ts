@@ -1,7 +1,4 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-
-const execFileAsync = promisify(execFile);
+import { runFfmpeg } from './ffmpeg';
 
 export type NativePlatform = 'desktop' | 'ios' | 'android';
 
@@ -37,10 +34,7 @@ let cachedEncoders: string[] | null = null;
 async function listHardwareEncoders(): Promise<string[]> {
   if (cachedEncoders) return cachedEncoders;
   try {
-    const { stdout, stderr } = await execFileAsync('ffmpeg', ['-hide_banner', '-encoders'], {
-      maxBuffer: 2 * 1024 * 1024,
-      windowsHide: true,
-    });
+    const { stdout, stderr } = await runFfmpeg(['-encoders']);
     const text = `${stdout}\n${stderr}`;
     const candidates = ['h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_videotoolbox', 'hevc_nvenc', 'hevc_videotoolbox'];
     cachedEncoders = candidates.filter((name) => text.includes(name));
