@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitWordsToSound, parseWhisperWords, toCaptions, toLines } from './transcribe';
+import { fitWordsToSound, parseWhisperWords, speechStatus, toCaptions, toClipCaptions, toLines } from './transcribe';
 
 const word = (text: string, startSeconds: number, endSeconds: number) => ({ text, startSeconds, endSeconds });
 
@@ -30,5 +30,20 @@ describe('what is said', () => {
     expect(cues[0]!.startSeconds).toBeCloseTo(0.1);
     expect(cues[0]!.endSeconds).toBeCloseTo(cues[1]!.startSeconds);
     expect(cues[1]!.endSeconds).toBeLessThanOrEqual(2.5);
+  });
+
+  it('gives a long clip longer captions, so that one clip can hold them', () => {
+    const talk = (count: number) => Array.from({ length: count }, (_, i) => word('word', i * 0.4, i * 0.4 + 0.3));
+    const cues = (count: number) => toClipCaptions(talk(count), { inPointSeconds: 0, durationSeconds: count });
+    expect(cues(400)).toHaveLength(100);
+    expect(cues(3000).length).toBeLessThanOrEqual(500);
+    expect(cues(3000).map((cue) => cue.text).join(' ').split(' ')).toHaveLength(3000);
+    expect(() => cues(20_000)).toThrow(/Split it/);
+  });
+
+  it('says that speech recognition is not ready while the program or the model is missing', async () => {
+    expect(await speechStatus({ PATH: '' })).toEqual({ ready: false });
+    expect(await speechStatus({ PATH: '', WHISPER_MODEL: import.meta.filename })).toEqual({ ready: false });
+    expect(await speechStatus({ PATH: '', WHISPER_MODEL: import.meta.filename, WHISPER_PATH: import.meta.filename })).toEqual({ ready: true });
   });
 });

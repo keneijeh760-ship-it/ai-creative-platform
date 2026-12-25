@@ -104,7 +104,7 @@ function samePath(a: string, b: string): boolean {
 }
 
 /** A project name as a file name every desktop file system accepts. */
-export function exportFileName(name: string): string {
+export function exportFileName(name: string, extension = 'mp4'): string {
   const cleaned = [...name]
     .map((char) => (char < ' ' || '<>:"/\\|?*'.includes(char) ? ' ' : char))
     .join('')
@@ -112,10 +112,10 @@ export function exportFileName(name: string): string {
     .trim()
     .slice(0, 100)
     .replace(/[. ]+$/, '');
-  return `${!cleaned || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(cleaned) ? 'composition' : cleaned}.mp4`;
+  return `${!cleaned || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(cleaned) ? 'composition' : cleaned}.${extension}`;
 }
 
-async function writeAtomic(path: string, data: string): Promise<void> {
+export async function writeAtomic(path: string, data: string): Promise<void> {
   const partial = `${path}.${randomUUID()}.tmp`;
   try {
     await fs.writeFile(partial, data, 'utf8');
@@ -198,6 +198,14 @@ interface RenderJob {
   controller: AbortController;
 }
 
+interface TranscriptRun {
+  words: Promise<TranscriptWord[]>;
+  controller: AbortController;
+  listeners: Set<(fraction: number) => void>;
+  /** How many callers want the words. Listening stops when the last of them gives up. */
+  waiting: number;
+}
+
 export class LocalMediaStore {
   private projectContext: LocalMediaProjectContext | null = null;
   private directorOptions: AiSdkDirectorOptions = {};
@@ -213,7 +221,7 @@ export class LocalMediaStore {
   private readonly pendingRelinks = new Map<string, string>(); // `${projectId}:${assetId}` → absolute path
   private readonly editRuns = new Map<string, AbortController>();
   private readonly indexing = new Map<string, { run: Promise<MediaIndex>; controller: AbortController }>();
-  private readonly transcripts = new Map<string, Promise<TranscriptWord[]>>();
+  private readonly transcripts = new Map<string, TranscriptRun>();
   private transcriptQueue: Promise<unknown> = Promise.resolve();
   private readonly waveforms = new Map<string, Promise<WaveformPeaks | null>>();
   private readonly waveformQueue: Array<() => void> = [];
@@ -610,23 +618,56 @@ export class LocalMediaStore {
   }
 
   /** What is said in a file, written down on this computer and kept per file content. */
-  async getTranscript(projectId: string, assetId: string): Promise<TranscriptWord[]> {
+  async getTranscript(
+    projectId: string,
+    assetId: string,
+    { signal, onProgress }: { signal?: AbortSignal; onProgress?: (fraction: number) => void } = {},
+  ): Promise<TranscriptWord[]> {
     const asset = await this.binding(projectId, assetId);
     if (asset.kind === 'IMAGE' || asset.hasAudio === false) return [];
     await this.refreshBinding(asset);
     if (asset.bindingStatus !== 'available') throw new Error(`Media is offline: ${asset.fileName}`);
     const key = asset.sha256;
-    let pending = this.transcripts.get(key);
-    if (!pending) {
-      // One at a time: speech recognition already uses several processor cores.
-      pending = this.transcriptQueue.then(() => this.readOrTranscribe(key, asset.absolutePath)).finally(() => this.transcripts.delete(key));
-      this.transcriptQueue = pending.catch(() => undefined);
-      this.transcripts.set(key, pending);
+    signal?.throwIfAborted();
+    const run = this.transcripts.get(key) ?? this.startTranscript(key, asset.absolutePath);
+    run.waiting += 1;
+    if (onProgress) run.listeners.add(onProgress);
+    let stop: (() => void) | undefined;
+    try {
+      if (!signal) return await run.words;
+      const stopped = new Promise<never>((_, reject) => {
+        stop = () => reject(new Error('Cancelled'));
+        signal.addEventListener('abort', stop, { once: true });
+      });
+      return await Promise.race([run.words, stopped]);
+    } finally {
+      if (stop) signal?.removeEventListener('abort', stop);
+      if (onProgress) run.listeners.delete(onProgress);
+      run.waiting -= 1;
+      // Someone else, such as an agent, may still need the same words.
+      if (signal?.aborted && run.waiting === 0) {
+        run.controller.abort();
+        if (this.transcripts.get(key) === run) this.transcripts.delete(key);
+      }
     }
-    return pending;
   }
 
-  private async readOrTranscribe(sha256: string, absolutePath: string): Promise<TranscriptWord[]> {
+  private startTranscript(key: string, absolutePath: string): TranscriptRun {
+    const controller = new AbortController();
+    const listeners: TranscriptRun['listeners'] = new Set();
+    // One at a time: speech recognition already uses several processor cores.
+    const words = this.transcriptQueue
+      .then(() => this.readOrTranscribe(key, absolutePath, controller, (fraction) => listeners.forEach((listener) => listener(fraction))))
+      .finally(() => {
+        if (this.transcripts.get(key) === run) this.transcripts.delete(key);
+      });
+    const run: TranscriptRun = { words, controller, listeners, waiting: 0 };
+    this.transcriptQueue = words.catch(() => undefined);
+    this.transcripts.set(key, run);
+    return run;
+  }
+
+  private async readOrTranscribe(sha256: string, absolutePath: string, controller: AbortController, onProgress: (fraction: number) => void): Promise<TranscriptWord[]> {
     const dir = join(this.cacheDir, 'transcripts');
     const file = join(dir, `${sha256}.json`);
     try {
@@ -635,9 +676,11 @@ export class LocalMediaStore {
     } catch {
       // Not cached yet, or damaged: listen again.
     }
-    const controller = this.startWork();
+    if (this.closed) controller.abort();
+    if (controller.signal.aborted) throw new Error('Cancelled');
+    this.work.add(controller);
     try {
-      const words = await transcribe(absolutePath, dir, { signal: controller.signal });
+      const words = await transcribe(absolutePath, dir, { signal: controller.signal, onProgress });
       const fitted = fitWordsToSound(words, await detectSilence(absolutePath, -35, 0.25, { signal: controller.signal }));
       await writeAtomic(file, JSON.stringify(fitted));
       return fitted;

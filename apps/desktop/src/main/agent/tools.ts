@@ -27,7 +27,7 @@ import {
   resolveTimelineActions,
   TimelineProposalActions,
   type TimelineSummary,
-  toCaptions,
+  toClipCaptions,
   toLines,
   toLocalEditAction,
   trackEnd,
@@ -340,7 +340,7 @@ export function createTools(deps: ToolDeps): AgentTool[] {
         const clips: { clipId: string; captions: ClipCaptions }[] = [];
         for (const clip of timeline.tracks.filter((track) => track.kind === 'VIDEO').flatMap((track) => track.clips)) {
           if (kinds.get(clip.assetId) !== 'VIDEO') continue;
-          const cues = toCaptions((await spoken(clip.assetId)).words, clip);
+          const cues = toClipCaptions((await spoken(clip.assetId)).words, clip);
           if (cues.length > 0) clips.push({ clipId: clip.id, captions: { preset: input.style, cues } });
         }
         if (clips.length === 0) throw new ToolRefusal('Nothing is said in the clips on the timeline, so there is nothing to caption.');
