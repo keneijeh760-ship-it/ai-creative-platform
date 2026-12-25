@@ -8,11 +8,11 @@ import {
   type CompositionView,
   type RationalTime,
   type TrackView,
-  addRational,
   compareRational,
   rationalToSeconds,
 } from '@acp/contracts';
 import type { Tx } from '../prisma/prisma.service';
+import { addRational } from './rational';
 
 type TrackWithClips = Track & { clips: Clip[] };
 type CompositionWithTracks = Composition & { tracks: TrackWithClips[] };
