@@ -11,21 +11,12 @@ import {
 import { AppError } from '../../common/app-error';
 import { ModelRegistryService } from '../../models/model-registry.service';
 import { CompositionService } from '../../projects/composition.service';
+import { subtractRational } from '../../projects/rational';
 import { type AppliedCommand, type CommandContext, type CommandDefinition, LOW_RISK } from '../command.types';
 import { AddClipCommand, MoveClipCommand, RemoveClipCommand, ReorderClipsCommand, SplitClipCommand, TrimClipCommand } from './timeline.commands';
 
 export const EDIT_AGENT = 'edit-agent';
 export const PROPOSE_TIMELINE_EDITS_TASK = 'propose-timeline-edits';
-
-function subtractRational(
-  end: { numerator: number; denominator: number },
-  start: { numerator: number; denominator: number },
-) {
-  return {
-    numerator: end.numerator * start.denominator - start.numerator * end.denominator,
-    denominator: end.denominator * start.denominator,
-  };
-}
 
 function flattenInverse(inverse: Record<string, unknown>): Record<string, unknown>[] {
   const commands = inverse.commands;
