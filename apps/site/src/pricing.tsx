@@ -56,7 +56,7 @@ export const pricing: Page = {
         <section className="mist" aria-labelledby="before-title">
           <div className="wrap band">
             <h2 id="before-title">{open ? 'Before you pay' : 'What we have settled so far'}</h2>
-            <div className="columns">
+            <div className="columns is-pairs">
               <section>
                 <h3>If you stop paying</h3>
                 <p>AI switches off. Editing, export and every project you made keep working, because they never depended on the plan.</p>

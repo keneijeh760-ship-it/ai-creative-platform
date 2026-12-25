@@ -718,6 +718,9 @@ mark {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
   gap: 48px 72px;
 }
+.columns.is-pairs {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+}
 .columns ul {
   padding-left: 1.1em;
 }
@@ -725,6 +728,7 @@ mark {
   margin-top: 8px;
 }
 .columns p + p,
+.columns p + ul,
 .columns ul + p,
 .columns dl + p {
   margin-top: 1em;
@@ -922,8 +926,12 @@ th[scope='row'] {
     gap: 4px;
   }
   .top nav a {
-    font-size: 0.86rem;
+    font-size: 0.94rem;
     white-space: nowrap;
+  }
+  /* Five names do not fit. Support is also at the foot of every page. */
+  .top nav a:last-child {
+    display: none;
   }
   .page-head h1 {
     max-width: none;

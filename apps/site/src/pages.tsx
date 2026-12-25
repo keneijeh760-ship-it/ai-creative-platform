@@ -147,7 +147,7 @@ const features: Page = {
       </section>
       <div className="wrap band columns">
         <section>
-          <h2>Not here yet</h2>
+          <h2>What it cannot do yet</h2>
           <List items={limits(site)} />
         </section>
         <section>
@@ -300,7 +300,11 @@ function Document({ path, page, editor, kind, site }: { path: string; page: Page
         <a className="skip" href="#content">
           Skip to the content
         </a>
-        {kind === 'drafts' ? <p className="draft-bar">Review copy with unapproved legal pages. Do not publish it.</p> : null}
+        {kind === 'drafts' ? (
+          <aside className="draft-bar" aria-label="Review copy">
+            Review copy with unapproved legal pages. Do not publish it.
+          </aside>
+        ) : null}
         <header className="top">
           <div className="wrap">
             <a className="brand" href="/" aria-label={`${site.name}, home`} aria-current={path === '' ? 'page' : undefined}>

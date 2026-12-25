@@ -1,3 +1,4 @@
+import { checkoutOpen } from './config';
 import { List, Open, type Page, PageHead } from './parts';
 
 export const download: Page = {
@@ -60,7 +61,7 @@ export const download: Page = {
               <pre tabIndex={0} aria-label="PowerShell command">
                 <code>Get-FileHash &quot;.\{file}&quot;</code>
               </pre>
-              <p>The result must match this SHA-256 checksum:</p>
+              <p>The result must match this checksum:</p>
               <p className="hash">
                 <code>{release.sha256}</code>
               </p>
@@ -95,7 +96,7 @@ export const download: Page = {
                   {[
                     ['Can you use it today', 'Yes', release ? 'Yes, as a beta' : 'Not yet'],
                     ['Your media', 'Copied into the browser. Very large files can stay in place in Edge and Chrome.', 'Stays where it is on your disk'],
-                    ['Agents', 'No', 'With the paid plan, when it opens'],
+                    ['Agents', 'No', checkoutOpen(site) ? 'With the paid plan' : 'With the paid plan, when it opens'],
                     ['Animated GIF', 'No', 'Yes'],
                     ['Projects survive clearing browser data', 'No', 'Yes'],
                     ...(site.newFeatures ? [] : [['Export', 'MP4, 1920 by 1080, 30 frames per second', 'MP4, 1920 by 1080, 30 frames per second']]),
