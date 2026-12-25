@@ -70,10 +70,14 @@ export async function pickFiles(multiple: boolean): Promise<PickedFile[]> {
 }
 
 /** False when the person closed the dialog. Browsers without a save dialog put the file in Downloads. */
-export async function saveFile(file: File, name: string): Promise<boolean> {
+export async function saveFile(
+  file: File,
+  name: string,
+  type: { description: string; accept: Record<string, string[]> } = { description: 'MP4 video', accept: { 'video/mp4': ['.mp4'] } },
+): Promise<boolean> {
   if (pickers.showSaveFilePicker) {
     try {
-      const handle = await pickers.showSaveFilePicker({ suggestedName: name, types: [{ description: 'MP4 video', accept: { 'video/mp4': ['.mp4'] } }] });
+      const handle = await pickers.showSaveFilePicker({ suggestedName: name, types: [type] });
       const writable = await handle.createWritable();
       await file.stream().pipeTo(writable);
       return true;
@@ -93,7 +97,7 @@ export async function saveFile(file: File, name: string): Promise<boolean> {
 }
 
 /** Same rules as the desktop export name. */
-export function exportName(projectName: string): string {
+export function exportName(projectName: string, extension = 'mp4'): string {
   const cleaned = [...projectName]
     .map((char) => (char < ' ' || '<>:"/\\|?*'.includes(char) ? ' ' : char))
     .join('')
@@ -101,5 +105,5 @@ export function exportName(projectName: string): string {
     .trim()
     .slice(0, 100)
     .replace(/[. ]+$/, '');
-  return `${cleaned || 'composition'}.mp4`;
+  return `${cleaned || 'composition'}.${extension}`;
 }

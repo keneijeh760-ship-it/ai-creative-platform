@@ -5,6 +5,7 @@ export const queryKeys = {
   billing: ['billing'] as const,
   models: ['models'] as const,
   organizations: ['organizations'] as const,
+  speechStatus: ['speech-status'] as const,
   localProjects: ['local-projects'] as const,
   localProject: (id: string) => ['local-project', id] as const,
   localProjectContent: (id: string) => ['local-project-content', id] as const,

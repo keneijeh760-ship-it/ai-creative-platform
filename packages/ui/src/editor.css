@@ -957,6 +957,84 @@ kbd {
 .ed-time-input:disabled {
   color: #66666c;
 }
+.ed-captions:focus {
+  outline: none;
+}
+.cp-scope {
+  flex-flow: row wrap;
+  gap: 4px 16px;
+}
+.cp-actions {
+  display: flex;
+  margin-top: 4px;
+}
+.cp-file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cp-list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.cp-item {
+  padding: 6px 8px 8px;
+  border-top: 1px solid var(--line);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 124px;
+}
+.cp-item.is-current {
+  background: var(--s3);
+}
+.cp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.cp-head > span {
+  display: flex;
+}
+.cp-jump {
+  min-width: 28px;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.cp-jump:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.cp-text {
+  display: block;
+  width: 100%;
+  margin: 2px 0 4px;
+  padding: 5px 6px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: var(--s0);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.4;
+  resize: none;
+  user-select: text;
+}
+.cp-times {
+  flex-flow: row wrap;
+  justify-content: space-between;
+  gap: 0 8px;
+}
+.cp-times .ed-row {
+  gap: 6px;
+}
+.cp-times .ed-time-input {
+  width: 78px;
+}
 .ed-times {
   gap: 4px;
 }

@@ -6,6 +6,8 @@ import { useAgents } from '../agent/useAgents';
 import { Button, Modal, Notice, Spinner } from '../components/primitives';
 import { AssistantPanel } from '../editor/AssistantPanel';
 import { assistantThreads } from '../editor/assistantThread';
+import { captionTarget } from '../editor/captions';
+import { CaptionsPanel } from '../editor/CaptionsPanel';
 import {
   clipEnd,
   clipStart,
@@ -27,11 +29,13 @@ import type { SourceRange } from '../editor/SourceMonitor';
 import { Timeline, type TimelineHandle, type TimelineTool } from '../editor/Timeline';
 import { TopBar } from '../editor/TopBar';
 import { useAssistant } from '../editor/useAssistant';
+import { useCaptions } from '../editor/useCaptions';
 import { useExport } from '../editor/useExport';
 import { useLocalEditor } from '../editor/useLocalEditor';
 import { useTimelineActions } from '../editor/useTimelineActions';
 import { Viewer, type ViewerMode } from '../editor/Viewer';
 import { describeError } from '../errors';
+import { useSession } from '../session';
 
 const STILL_FALLBACK_SECONDS = 3;
 const NO_ASSETS: LocalMediaAsset[] = [];
@@ -52,6 +56,10 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
   const dragAsset = useRef<LocalMediaAsset | null>(null);
   const { layout, resize, toggle, reset } = usePanelLayout();
   const exporter = useExport(projectId);
+  const { platform } = useSession();
+  const captionTools = useCaptions(projectId, commands, refresh);
+  const [captionsOpen, setCaptionsOpen] = useState(false);
+  const captionsShown = captionsOpen && layout.inspector;
   const agents = useAgents();
   const [agentsOpen, setAgentsOpen] = useState(false);
   const agentChanges = agents.overview?.changes[projectId] ?? 0;
@@ -94,6 +102,24 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
     () => (composition?.tracks ?? []).flatMap((track) => track.clips.map((clip) => ({ clip, track }))),
     [composition],
   );
+  // The captions panel takes the place of the inspector, next to the picture it is about.
+  const offersCaptions =
+    platform.captions !== undefined &&
+    (platform.captions.speech !== undefined || captionsOpen || items.some((item) => item.clip.effects?.captions));
+  const toggleCaptions = useCallback(() => {
+    setCaptionsOpen(!captionsShown);
+    if (!layout.inspector) toggle('inspector');
+  }, [captionsShown, layout.inspector, toggle]);
+  const togglePanel = useCallback(
+    (panel: 'media' | 'inspector' | 'assistant') =>
+      panel === 'inspector' && captionsShown ? setCaptionsOpen(false) : toggle(panel),
+    [captionsShown, toggle],
+  );
+  const captionsButton = useMemo(
+    () => (offersCaptions ? { open: captionsShown, onToggle: toggleCaptions } : undefined),
+    [captionsShown, offersCaptions, toggleCaptions],
+  );
+  const topBarLayout = useMemo(() => ({ ...layout, inspector: layout.inspector && !captionsShown }), [captionsShown, layout]);
   // Undo, the assistant and splits can remove clips that were selected.
   const selectedIds = useMemo(() => {
     const present = new Set(items.map((item) => item.clip.id));
@@ -299,7 +325,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
         canRedo={canRedo}
         canExport={items.length > 0}
         exportState={exporter.state}
-        layout={layout}
+        layout={topBarLayout}
         onClose={onClose}
         onRename={rename}
         onUndo={undo}
@@ -307,7 +333,8 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
         onCheckpoint={checkpoint}
         onShortcuts={openShortcuts}
         onResetLayout={reset}
-        onToggle={toggle}
+        onToggle={togglePanel}
+        captions={captionsButton}
         onExport={openExport}
         agents={agentsButton}
       />
@@ -356,23 +383,39 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
                 edge="start"
                 onResize={resize}
               />
-              <Inspector
-                composition={composition}
-                project={project.data}
-                assets={assets}
-                clip={primary?.clip ?? null}
-                track={primary?.track ?? null}
-                selectedCount={selectedIds.length}
-                linkedCount={
-                  primary
-                    ? (groups.find((group) => group.clipIds.includes(primary.clip.id))?.clipIds.length ?? 1)
-                    : 1
-                }
-                mediaAsset={mode === 'source' ? mediaAsset : null}
-                live={live}
-                commands={commands}
-                onRelink={relink}
-              />
+              {captionsShown ? (
+                <CaptionsPanel
+                  projectId={projectId}
+                  composition={composition}
+                  targetClipId={captionTarget(primary, composition, groups, assets)}
+                  hasVideo={items.some(
+                    ({ clip, track }) =>
+                      track.kind === 'VIDEO' && assets.some((asset) => asset.id === clip.assetId && asset.kind === 'VIDEO'),
+                  )}
+                  clock={clock}
+                  tools={captionTools}
+                  onJump={showProgram}
+                  onClose={toggleCaptions}
+                />
+              ) : (
+                <Inspector
+                  composition={composition}
+                  project={project.data}
+                  assets={assets}
+                  clip={primary?.clip ?? null}
+                  track={primary?.track ?? null}
+                  selectedCount={selectedIds.length}
+                  linkedCount={
+                    primary
+                      ? (groups.find((group) => group.clipIds.includes(primary.clip.id))?.clipIds.length ?? 1)
+                      : 1
+                  }
+                  mediaAsset={mode === 'source' ? mediaAsset : null}
+                  live={live}
+                  commands={commands}
+                  onRelink={relink}
+                />
+              )}
             </>
           ) : null}
         </div>

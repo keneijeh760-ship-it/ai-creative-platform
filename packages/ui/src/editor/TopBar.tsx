@@ -24,6 +24,7 @@ export const TopBar = memo(function TopBar({
   onResetLayout,
   onToggle,
   onExport,
+  captions,
   agents,
 }: {
   name: string;
@@ -42,6 +43,7 @@ export const TopBar = memo(function TopBar({
   onResetLayout: () => void;
   onToggle: (panel: 'media' | 'inspector' | 'assistant') => void;
   onExport: () => void;
+  captions?: { open: boolean; onToggle: () => void } | undefined;
   /** Absent on hosts that cannot run agents. */
   agents?: { open: boolean; questions: number; working: number; onToggle: () => void } | undefined;
 }) {
@@ -100,6 +102,9 @@ export const TopBar = memo(function TopBar({
             pressed={layout.inspector}
             onClick={() => onToggle('inspector')}
           />
+          {captions ? (
+            <IconButton icon="captions" label="Captions" pressed={captions.open} onClick={captions.onToggle} />
+          ) : null}
           <IconButton
             icon="assistant"
             label="Assistant panel"

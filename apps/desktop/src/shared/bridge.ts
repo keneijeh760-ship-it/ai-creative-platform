@@ -1,5 +1,5 @@
 import type { ClipEffects, CompositionView, MediaIndex, TimelineEditAction } from '@acp/contracts';
-import type { AgentApi } from '@acp/ui';
+import type { AgentApi, CaptionApi, CaptionSpeechApi } from '@acp/ui';
 
 /** Shape of `window.acp`, the only API the renderer gets from the preload script. */
 
@@ -196,6 +196,7 @@ export interface DesktopBridge {
   getLocalDirectorStatus(): Promise<LocalDirectorStatus>;
   /** Agents run in the main process. This only shows them and answers their questions. */
   agents: AgentApi;
+  captions: CaptionApi & { speech: CaptionSpeechApi };
   /** Aborts the in-flight director run for this project; that run rejects with "Edit request cancelled". */
   cancelLocalEditAgent(projectId: string): Promise<void>;
   /** Null when the source has no audio stream. */
