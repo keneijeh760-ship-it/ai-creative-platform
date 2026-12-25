@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { RiskLevel } from './enums';
+import type { RiskLevel } from './enums';
 
 export const AIModelOperationSchema = z.enum([
   'TEXT_TO_IMAGE',
