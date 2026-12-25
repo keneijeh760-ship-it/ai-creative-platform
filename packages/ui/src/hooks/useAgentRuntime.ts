@@ -1,6 +1,6 @@
-import type { TimelineEditAction } from '@acp/contracts';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { describeError } from '../errors';
 import type { LocalEditProposalView } from '../platform';
-import { useCallback, useRef, useState } from 'react';
 import { useSession } from '../session';
 
 export type EditRange = {
@@ -11,15 +11,13 @@ export type EditRange = {
 } | null;
 
 export interface AgentRuntimeState {
+  /** `proposing` means a proposal is waiting for approval; `executing` means it is being applied. */
   status:
     | 'idle'
     | 'preparing'
     | 'waiting-for-model'
-    | 'receiving-response'
     | 'proposing'
-    | 'awaiting-approval'
     | 'executing'
-    | 'validating'
     | 'completed'
     | 'failed'
     | 'cancelled';
@@ -33,7 +31,6 @@ export interface AgentRuntimeActions {
   approve: () => Promise<void>;
   deny: () => Promise<void>;
   cancel: () => Promise<void>;
-  executeAction: (action: TimelineEditAction) => Promise<void>;
 }
 
 export interface UseAgentRuntimeOptions {
@@ -41,205 +38,121 @@ export interface UseAgentRuntimeOptions {
   refresh: () => Promise<void>;
 }
 
-const WORKING_STATUSES: AgentRuntimeState['status'][] = [
+export const WORKING_STATUSES: AgentRuntimeState['status'][] = [
   'preparing',
   'waiting-for-model',
-  'receiving-response',
   'executing',
-  'validating',
 ];
+
+const IDLE: AgentRuntimeState = { status: 'idle', proposal: null, error: null, isMock: false };
 
 export function useAgentRuntime({ projectId, refresh }: UseAgentRuntimeOptions) {
   const { platform } = useSession();
+  const [state, setState] = useState<AgentRuntimeState>(IDLE);
 
-  const [state, setState] = useState<AgentRuntimeState>({
-    status: 'idle',
-    proposal: null,
-    error: null,
-    isMock: false,
-  });
+  // Each request gets a number. A result is used only while its number is current, so late answers are dropped.
+  const run = useRef(0);
+  const requesting = useRef(false);
+  const applying = useRef(false);
+  const pending = useRef<{ proposal: LocalEditProposalView; baseRevision: number } | null>(null);
+  const latestRefresh = useRef(refresh);
+  latestRefresh.current = refresh;
 
-  const abortControllerRef = useRef<AbortController | null>(null);
-  const activeProposalIdRef = useRef<string | null>(null);
-  const contentRevisionRef = useRef<number | null>(null);
+  const stopRequest = useCallback(() => {
+    run.current += 1;
+    pending.current = null;
+    if (!requesting.current) return;
+    requesting.current = false;
+    platform.cancelLocalEditAgent?.(projectId).catch(() => undefined);
+  }, [platform, projectId]);
 
-  const set = useCallback((partial: Partial<AgentRuntimeState>) => {
-    setState((prev) => ({ ...prev, ...partial }));
-  }, []);
-
-  const abortInFlight = useCallback(() => {
-    const controller = abortControllerRef.current;
-    if (controller) controller.abort();
-    abortControllerRef.current = null;
-    activeProposalIdRef.current = null;
-    contentRevisionRef.current = null;
-  }, []);
-
-  const cancel = useCallback(async () => {
-    abortInFlight();
-    set({ status: 'cancelled', proposal: null, error: null, isMock: false });
-  }, [set, abortInFlight]);
+  // Leaving the project, or the editor, ends its request.
+  useEffect(
+    () => () => {
+      stopRequest();
+      applying.current = false;
+      setState(IDLE);
+    },
+    [stopRequest],
+  );
 
   const propose = useCallback(
     async (instruction: string, range?: EditRange) => {
-      if (!platform.runLocalEditAgent) {
-        set({ status: 'failed', error: 'Local edit agent is not available in this environment.' });
+      if (applying.current) return;
+      if (!platform.runLocalEditAgent || !platform.getLocalProjectContent) {
+        setState({
+          ...IDLE,
+          status: 'failed',
+          error: 'Local edit agent is not available in this environment.',
+        });
         return;
       }
-
-      // Abort any proposal already in flight before starting a new one.
-      abortInFlight();
-      const controller = new AbortController();
-      abortControllerRef.current = controller;
-
-      set({ status: 'preparing', error: null });
-
+      stopRequest();
+      const id = run.current;
+      requesting.current = true;
+      setState({ ...IDLE, status: 'preparing' });
       try {
-        set({ status: 'waiting-for-model' });
-
-        // Snapshot the project revision so we can reject stale proposals later.
-        if (platform.getLocalProjectContent) {
-          const content = await platform.getLocalProjectContent(projectId);
-          if (controller.signal.aborted) {
-            set({ status: 'cancelled' });
-            return;
-          }
-          contentRevisionRef.current = content.revision;
-        }
-
-        set({ status: 'receiving-response' });
-
+        // Taken before planning starts: any edit made from here on makes the proposal stale.
+        const { revision } = await platform.getLocalProjectContent(projectId);
+        if (run.current !== id) return;
+        setState({ ...IDLE, status: 'waiting-for-model' });
         const proposal = await platform.runLocalEditAgent(projectId, instruction, range);
-
-        if (controller.signal.aborted) {
-          set({ status: 'cancelled' });
-          return;
-        }
-
-        activeProposalIdRef.current = proposal.id;
-        set({ status: 'proposing', proposal, isMock: proposal.isMock, error: null });
+        if (run.current !== id) return;
+        requesting.current = false;
+        pending.current = { proposal, baseRevision: revision };
+        setState({ status: 'proposing', proposal, isMock: proposal.isMock, error: null });
       } catch (err) {
-        if (controller.signal.aborted) {
-          set({ status: 'cancelled' });
-          return;
-        }
-        activeProposalIdRef.current = null;
-        contentRevisionRef.current = null;
-        set({
-          status: 'failed',
-          error: err instanceof Error ? err.message : 'Failed to generate edit proposal.',
-        });
+        if (run.current !== id) return;
+        requesting.current = false;
+        setState({ ...IDLE, status: 'failed', error: describeError(err) });
       }
     },
-    [platform, projectId, set, abortInFlight],
-  );
-
-  const executeAction = useCallback(
-    async (action: TimelineEditAction) => {
-      switch (action.type) {
-        case 'AddClip': {
-          if (!platform.addLocalClip) throw new Error('addLocalClip is not available');
-          await platform.addLocalClip(projectId, {
-            assetId: action.assetId,
-            trackKind: action.trackKind,
-            start: action.start ?? { numerator: 0, denominator: 1 },
-          });
-          break;
-        }
-        case 'InsertClipSegment': {
-          if (!platform.addLocalClip) throw new Error('addLocalClip is not available');
-          await platform.addLocalClip(projectId, {
-            assetId: action.assetId,
-            trackKind: action.trackKind,
-            start: action.start,
-          });
-          break;
-        }
-        case 'TrimClip': {
-          if (!platform.trimLocalClip) throw new Error('trimLocalClip is not available');
-          await platform.trimLocalClip(projectId, {
-            clipId: action.clipId,
-            duration: action.duration,
-            inPoint: action.inPoint,
-            outPoint: action.outPoint,
-          });
-          break;
-        }
-        case 'MoveClip': {
-          if (!platform.moveLocalClip) throw new Error('moveLocalClip is not available');
-          await platform.moveLocalClip(projectId, { clipId: action.clipId, start: action.start });
-          break;
-        }
-        case 'SplitClip': {
-          if (!platform.splitLocalClip) throw new Error('splitLocalClip is not available');
-          await platform.splitLocalClip(projectId, { clipId: action.clipId, at: action.at });
-          break;
-        }
-        case 'RemoveClip': {
-          if (!platform.removeLocalClip) throw new Error('removeLocalClip is not available');
-          await platform.removeLocalClip(projectId, { clipId: action.clipId });
-          break;
-        }
-        case 'ReorderClips':
-          // Not directly supported by the local platform; skip individual reorder proposals.
-          break;
-        default: {
-          throw new Error(`Unsupported edit action: ${String((action as { type: string }).type)}`);
-        }
-      }
-    },
-    [platform, projectId],
+    [platform, projectId, stopRequest],
   );
 
   const approve = useCallback(async () => {
-    const proposal = state.proposal;
-    if (!proposal) return;
-
-    // Reject stale proposals: if the project changed while approval was pending, refuse to apply.
-    if (platform.getLocalProjectContent && contentRevisionRef.current != null) {
-      const current = await platform.getLocalProjectContent(projectId);
-      if (current.revision !== contentRevisionRef.current) {
-        set({
-          status: 'failed',
-          proposal: null,
-          isMock: false,
-          error: 'Project changed while the proposal was pending. Request a new proposal.',
-        });
-        activeProposalIdRef.current = null;
-        contentRevisionRef.current = null;
-        return;
-      }
+    const current = pending.current;
+    if (!current || applying.current) return;
+    const id = run.current;
+    pending.current = null;
+    if (!platform.applyLocalEditBatch) {
+      setState({ ...IDLE, status: 'failed', error: 'Applying edits is not available in this environment.' });
+      return;
     }
-
-    set({ status: 'awaiting-approval' });
-    set({ status: 'executing' });
-
+    applying.current = true;
+    setState((before) => ({ ...before, status: 'executing' }));
+    let error: string | null = null;
     try {
-      for (const action of proposal.actions) {
-        await executeAction(action);
-        await refresh();
-      }
-
-      set({ status: 'validating' });
-      if (platform.getLocalProjectContent) {
-        await platform.getLocalProjectContent(projectId);
-      }
-      set({ status: 'completed', proposal: null, isMock: false });
-      activeProposalIdRef.current = null;
-      contentRevisionRef.current = null;
+      await platform.applyLocalEditBatch(projectId, {
+        baseRevision: current.baseRevision,
+        actions: current.proposal.actions,
+      });
     } catch (err) {
-      set({ status: 'failed', error: err instanceof Error ? err.message : 'Failed to apply edit proposal.' });
+      error = describeError(err);
     }
-  }, [state.proposal, platform, projectId, refresh, executeAction, set, contentRevisionRef]);
+    // The outcome is already decided on disk, so a failed reload must not be reported as a failed edit.
+    await latestRefresh.current().catch(() => undefined);
+    if (run.current !== id) return;
+    applying.current = false;
+    setState(error ? { ...IDLE, status: 'failed', error } : { ...IDLE, status: 'completed' });
+  }, [platform, projectId]);
 
-  const deny = useCallback(async () => {
-    cancel();
-    set({ status: 'idle', proposal: null, error: null, isMock: false });
-  }, [set, cancel]);
+  const stopWith = useCallback(
+    (status: 'cancelled' | 'idle') => {
+      // An edit that is being saved can no longer be stopped; undo takes it back.
+      if (applying.current) return;
+      const active = requesting.current || pending.current !== null;
+      stopRequest();
+      if (active || status === 'idle') setState({ ...IDLE, status });
+    },
+    [stopRequest],
+  );
+  const cancel = useCallback(async () => stopWith('cancelled'), [stopWith]);
+  const deny = useCallback(async () => stopWith('idle'), [stopWith]);
 
-  const actions: AgentRuntimeActions = { propose, approve, deny, cancel, executeAction };
-
+  const actions = useMemo<AgentRuntimeActions>(
+    () => ({ propose, approve, deny, cancel }),
+    [propose, approve, deny, cancel],
+  );
   return { state, actions };
 }
-
-export { WORKING_STATUSES };
