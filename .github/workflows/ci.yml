@@ -37,7 +37,17 @@ jobs:
       - run: pnpm --filter @acp/api exec prisma generate
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm test
+      # The media, desktop and eval tests cut and export real files.
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+          ffmpeg -version | head -1
+      # Desktop unit tests import the electron package but never start it. The override path
+      # stops the package from looking for the binary this job does not download.
+      - run: pnpm test --continue
+        env:
+          ELECTRON_OVERRIDE_DIST_PATH: /nonexistent-electron
       - run: pnpm db:deploy
       # The workflow integration tests run the real workflows against a Temporal dev server.
       - name: Start Temporal dev server
