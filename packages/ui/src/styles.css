@@ -511,6 +511,22 @@ h3 {
   justify-content: flex-end;
   gap: 8px;
 }
+.about-section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.about-section p,
+.about-section h3 {
+  margin: 0;
+}
+.about-check,
+.about-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .reasons {
   margin: 0;
   padding-left: 18px;

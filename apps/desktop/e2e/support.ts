@@ -84,7 +84,7 @@ export const allClips = (content: LocalProjectContentView): LocalClip[] =>
   content.composition.tracks.flatMap((track) => track.clips);
 
 /** Calls one bridge method and returns either its value or the error message the renderer would see. */
-export async function callBridge<K extends Exclude<keyof DesktopBridge, 'config' | 'agents'>>(
+export async function callBridge<K extends Exclude<keyof DesktopBridge, 'config' | 'agents' | 'speech' | 'appInfo'>>(
   page: Page,
   method: K,
   ...args: Parameters<DesktopBridge[K]>
@@ -103,7 +103,7 @@ export async function callBridge<K extends Exclude<keyof DesktopBridge, 'config'
 }
 
 /** Like callBridge, but fails the test when the call is rejected. */
-export async function bridge<K extends Exclude<keyof DesktopBridge, 'config' | 'agents'>>(
+export async function bridge<K extends Exclude<keyof DesktopBridge, 'config' | 'agents' | 'speech' | 'appInfo'>>(
   page: Page,
   method: K,
   ...args: Parameters<DesktopBridge[K]>

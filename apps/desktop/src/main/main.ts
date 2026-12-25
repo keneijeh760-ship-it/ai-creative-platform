@@ -15,13 +15,15 @@ import { LocalProjectStore } from './local-projects';
 import { decodeUrlPath, localMediaError, parseFrameRequest, resolveInside, serveMediaFile } from './media-protocol';
 import { hardenSessions, hasOrigin } from './session-permissions';
 import { SessionStore } from './session-store';
+import { createSpeechSetup, registerSetupIpc, useBundledFfmpeg } from './setup/setup';
+import type { SpeechSetup } from './setup/speech-setup';
 
 const APP_SCHEME = 'app';
 const LOCAL_MEDIA_SCHEME = 'acplocal';
 const APP_ORIGIN = `${APP_SCHEME}://acp`;
 const RENDERER_DIR = join(__dirname, '..', 'renderer');
 
-const config = loadMainConfig();
+const config = loadMainConfig(process.env, app.isPackaged);
 const csp = contentSecurityPolicy(config);
 const rendererOrigin = config.rendererDevUrl ?? APP_ORIGIN;
 
@@ -38,6 +40,7 @@ const isPrimaryInstance = app.requestSingleInstanceLock();
 if (!isPrimaryInstance) app.quit();
 
 installCrashLogging();
+useBundledFfmpeg();
 
 let mainWindow: BrowserWindow | null = null;
 const sessionStore = new SessionStore(join(app.getPath('userData'), 'session.bin'));
@@ -45,6 +48,7 @@ let localMedia: LocalMediaStore | null = null;
 let localProjects: LocalProjectStore | null = null;
 let localContent: LocalProjectContentStore | null = null;
 let agents: AgentSetup | null = null;
+let speech: SpeechSetup | null = null;
 
 const isRendererUrl = (url: string): boolean => hasOrigin(url, rendererOrigin);
 
@@ -576,6 +580,7 @@ app.on('window-all-closed', () => {
 /** FFmpeg children outlive Electron on Windows, so running work has to be stopped before the process goes. */
 app.on('before-quit', () => {
   agents?.service.shutdown();
+  void speech?.cancel();
   localMedia?.shutdown();
 });
 
@@ -595,10 +600,12 @@ async function start(): Promise<void> {
   localMedia.setProjectContext({ content: (id) => localContent!.open(id), name: async (id) => (await localProjects!.get(id)).name });
   agents = await createAgentService({ userData, media: localMedia, content: localContent, window: () => mainWindow });
   localMedia.setDirectorOptions({ model: agents.directorModel, prepareFrame });
+  speech = createSpeechSetup(userData, () => mainWindow);
   serveLocalMedia();
   await sessionStore.init();
   registerIpc();
   registerAgentIpc(agents.service, assertTrustedSender);
+  registerSetupIpc(speech, assertTrustedSender);
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

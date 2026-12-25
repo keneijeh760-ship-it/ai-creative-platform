@@ -1,5 +1,6 @@
 import type { ClipEffects, CompositionView, MediaIndex, TimelineEditAction } from '@acp/contracts';
 import type { AgentApi } from './agent/types';
+import type { AppInfoApi, SpeechSetupApi } from './setup/types';
 
 /**
  * Everything the shared UI needs from its host. The Electron app implements this over its preload bridge;
@@ -153,6 +154,10 @@ export interface PlatformAdapter {
   readonly persistsSession: boolean;
   /** Only hosts that can run agents next to the user's files have this. */
   readonly agents?: AgentApi;
+  /** Only hosts that can download and run the speech program have this. */
+  readonly speech?: SpeechSetupApi;
+  /** Crash reports and licences of an installed app. */
+  readonly appInfo?: AppInfoApi;
   saveFile(url: string, suggestedName: string): Promise<{ saved: boolean; path: string | null }>;
   importLocalMedia?(projectId: string): Promise<LocalMediaAsset[]>;
   listLocalMedia?(projectId: string): Promise<LocalMediaAsset[]>;

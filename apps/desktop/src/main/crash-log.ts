@@ -1,53 +1,34 @@
+import type { CrashReportStatus } from '@acp/ui';
 import { app } from 'electron';
-import { appendFileSync, mkdirSync, statSync, renameSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { homedir, release } from 'node:os';
+import { CrashLog } from './crash-store';
 
-const MAX_LOG_BYTES = 2_000_000;
+let log: CrashLog | null = null;
 
-export function redact(text: string, home = homedir()): string {
-  // The home folder goes first: account names may contain spaces, which the general path pattern stops at.
-  return [home, home.replace(/\\/g, '/')]
-    .filter((path) => path.length > 3)
-    .reduce((result, path) => result.split(path).join('[HOME]'), text)
-    .replace(/[A-Za-z]:[\\/][^\s"']+/g, '[REDACTED_PATH]')
-    .replace(/\/(?:Users|home)\/[^\s"']+/g, '[REDACTED_PATH]')
-    .replace(/(API_KEY|TOKEN|PASSWORD|SECRET|DATABASE_URL)=([^\s]+)/gi, '$1=[REDACTED]');
-}
-
-/** Synchronous on purpose: the process may be about to exit. */
-function appendCrash(kind: string, message: string, stack?: string): void {
-  try {
-    const dir = join(app.getPath('userData'), 'diagnostics');
-    const file = join(dir, 'crashes.jsonl');
-    mkdirSync(dir, { recursive: true });
-    if ((statSync(file, { throwIfNoEntry: false })?.size ?? 0) > MAX_LOG_BYTES)
-      renameSync(file, join(dir, 'crashes.previous.jsonl'));
-    const line = JSON.stringify({
-      at: new Date().toISOString(),
-      kind,
-      message: redact(message),
-      stack: stack ? redact(stack) : null,
-    });
-    appendFileSync(file, `${line}\n`, 'utf8');
-  } catch {
-    // Never let crash logging take down the process.
-  }
+/** Created on first use, because the data folder can still change while the app starts. */
+function crashLog(): CrashLog {
+  log ??= new CrashLog(app.getPath('userData'), homedir(), { app: app.getVersion(), windows: release(), electron: process.versions.electron ?? '' });
+  return log;
 }
 
 export function recordCrash(kind: string, reason: unknown): void {
-  if (reason instanceof Error) appendCrash(kind, reason.message, reason.stack);
-  else appendCrash(kind, String(reason));
+  if (reason instanceof Error) crashLog().append(kind, reason.message, reason.stack);
+  else crashLog().append(kind, String(reason));
 }
 
-/** Local crash/metrics sink with path + secret redaction (private-alpha). */
+export const crashReportStatus = (): CrashReportStatus => crashLog().status();
+export const setCrashReports = (enabled: boolean): CrashReportStatus => crashLog().setEnabled(enabled);
+export const deleteCrashReports = (): CrashReportStatus => crashLog().remove();
+export const crashReportFile = (): string => crashLog().file;
+
+/** Notes crashes in a local file, only after the user turned that on. Nothing is sent anywhere. */
 export function installCrashLogging(): void {
   process.on('uncaughtException', (error) => recordCrash('uncaughtException', error));
   process.on('unhandledRejection', (reason) => recordCrash('unhandledRejection', reason));
   app.on('render-process-gone', (_event, _webContents, details) => {
-    appendCrash('render-process-gone', details.reason, JSON.stringify(details));
+    crashLog().append('render-process-gone', details.reason, JSON.stringify(details));
   });
   app.on('child-process-gone', (_event, details) => {
-    appendCrash('child-process-gone', details.type, JSON.stringify(details));
+    crashLog().append('child-process-gone', details.type, JSON.stringify(details));
   });
 }

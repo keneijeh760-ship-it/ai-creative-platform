@@ -8,6 +8,7 @@ import { describeError } from '../errors';
 import { type LocalProjectManifest, type PlatformAdapter, storagePlace } from '../platform';
 import { queryKeys } from '../queryKeys';
 import { useSession } from '../session';
+import { AboutDialog } from '../setup/AboutDialog';
 import { Icon } from '../components/icons';
 import { Button, Field, Modal, Notice, Spinner, TextInput, formatDate } from '../components/primitives';
 
@@ -53,6 +54,7 @@ export function LocalProjectsScreen({
   const { platform } = useSession();
   const queryClient = useQueryClient();
   const [creating, setCreating] = useState(false);
+  const [about, setAbout] = useState(false);
   const [renaming, setRenaming] = useState<LocalProjectManifest | null>(null);
   const [deleting, setDeleting] = useState<LocalProjectManifest | null>(null);
   const projects = useQuery({
@@ -76,6 +78,11 @@ export function LocalProjectsScreen({
         {onSignIn ? (
           <Button variant="ghost" onClick={onSignIn}>
             Sign in
+          </Button>
+        ) : null}
+        {platform.appInfo ? (
+          <Button variant="ghost" onClick={() => setAbout(true)}>
+            About
           </Button>
         ) : null}
       </header>
@@ -123,6 +130,7 @@ export function LocalProjectsScreen({
             ))}
           </ul>
         ) : null}
+        {about && platform.appInfo ? <AboutDialog info={platform.appInfo} onClose={() => setAbout(false)} /> : null}
         {creating ? (
           <CreateLocalProjectDialog
             onClose={() => setCreating(false)}

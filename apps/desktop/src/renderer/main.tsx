@@ -18,6 +18,8 @@ const platform: PlatformAdapter = {
   appVersion: bridge.config.appVersion,
   persistsSession: bridge.config.persistsSession,
   agents: bridge.agents,
+  speech: bridge.speech ?? undefined,
+  appInfo: bridge.appInfo,
   getRefreshToken: () => bridge.getRefreshToken(),
   setRefreshToken: (token) => bridge.setRefreshToken(token),
   clearRefreshToken: () => bridge.clearRefreshToken(),
