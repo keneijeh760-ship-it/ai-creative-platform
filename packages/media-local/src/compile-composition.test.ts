@@ -1,0 +1,271 @@
+import { promises as fs } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  compileComposition,
+  planRenderSections,
+  type CompileCompositionInput,
+  type CompositionClipSnapshot,
+  type CompositionTrackSnapshot,
+} from './compile-composition';
+import { runBinary, runFfmpeg, runFfprobeJson } from './ffmpeg';
+
+let root = '';
+const paths: Record<string, string> = {};
+
+async function lavfi(name: string, args: string[]): Promise<void> {
+  paths[name.split('.')[0]!] = join(root, name);
+  await runFfmpeg(['-y', ...args, join(root, name)]);
+}
+
+function clip(
+  assetId: string,
+  startSeconds: number,
+  durationSeconds: number,
+  extra: Partial<CompositionClipSnapshot> = {},
+): CompositionClipSnapshot {
+  return {
+    id: `${assetId}-${startSeconds}`,
+    assetId,
+    sourceKind: 'VIDEO',
+    startSeconds,
+    durationSeconds,
+    inPointSeconds: 0,
+    ...extra,
+  };
+}
+
+async function render(
+  name: string,
+  tracks: CompositionTrackSnapshot[],
+  extra: Partial<CompileCompositionInput> = {},
+) {
+  const outFile = join(root, name, 'out.mp4');
+  const result = await compileComposition({
+    snapshot: { revision: 1, width: 160, height: 90, frameRate: 30, tracks },
+    paths,
+    outFile,
+    ...extra,
+  });
+  return { outFile, result };
+}
+
+async function peakDb(file: string, start = 0, duration = 100): Promise<number> {
+  const measure = ['-map', '0:a:0', '-af', 'volumedetect', '-f', 'null', '-'];
+  const { stderr } = await runFfmpeg(['-ss', String(start), '-t', String(duration), '-i', file, ...measure]);
+  return Number(/max_volume: (-?[\d.]+) dB/.exec(stderr)?.[1] ?? '-1000');
+}
+
+async function centrePixel(file: string, at: number): Promise<number[]> {
+  const args = [
+    '-v',
+    'error',
+    '-ss',
+    String(at),
+    '-i',
+    file,
+    '-frames:v',
+    '1',
+    '-vf',
+    'crop=2:2,scale=1:1',
+    '-f',
+    'rawvideo',
+    '-pix_fmt',
+    'rgb24',
+    '-',
+  ];
+  return [...(await runBinary('ffmpeg', args)).stdout];
+}
+
+async function frameCount(file: string): Promise<number> {
+  const entries = ['-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0'];
+  const { stdout } = await runBinary('ffprobe', [
+    '-v',
+    'error',
+    '-count_frames',
+    '-select_streams',
+    'v',
+    ...entries,
+    file,
+  ]);
+  return Number(/\d+/.exec(stdout.toString())?.[0]);
+}
+
+describe('compileComposition with real FFmpeg', { timeout: 60_000 }, () => {
+  beforeAll(async () => {
+    root = await fs.mkdtemp(join(tmpdir(), "acp compile's "));
+    const tone = (frequency: number) => [
+      '-f',
+      'lavfi',
+      '-i',
+      `sine=frequency=${frequency}:duration=2:sample_rate=48000,volume=4`,
+    ];
+    const colour = (name: string) => ['-f', 'lavfi', '-i', `color=c=${name}:s=160x90:r=30:d=2`];
+    const encode = ['-c:v', 'libx264', '-pix_fmt', 'yuv420p'];
+    await lavfi('red.mp4', [...colour('red'), ...tone(440), ...encode, '-c:a', 'aac', '-shortest']);
+    await lavfi('blue.mp4', [...colour('blue'), ...tone(660), ...encode, '-c:a', 'aac', '-shortest']);
+    await lavfi('mute.mp4', [...colour('green'), ...encode]);
+    await lavfi('odd.png', ['-f', 'lavfi', '-i', 'color=c=white:s=101x77', '-frames:v', '1']);
+    await lavfi('photo.jpg', ['-f', 'lavfi', '-i', 'color=c=white:s=77x101', '-frames:v', '1']);
+    await lavfi('clear.png', [
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=white@0.0:s=64x64,format=rgba',
+      '-frames:v',
+      '1',
+    ]);
+  }, 60_000);
+  afterAll(() => fs.rm(root, { recursive: true, force: true }));
+
+  it("exports a video clip's own sound at its original level, whatever else is in the mix", async () => {
+    const source = await peakDb(paths.red!);
+    const single = await render('sound', [{ kind: 'VIDEO', clips: [clip('red', 0, 2)] }]);
+    expect(Math.abs((await peakDb(single.outFile)) - source)).toBeLessThan(1);
+    const several = await render('sound-many', [
+      { kind: 'VIDEO', clips: [clip('red', 0, 1), clip('mute', 1, 1)] },
+      { kind: 'VIDEO', clips: [clip('mute', 0, 1), clip('blue', 1, 1)] },
+    ]);
+    expect(Math.abs((await peakDb(several.outFile, 0.2, 0.6)) - source)).toBeLessThan(1);
+  });
+
+  it('honours gain and duck, and does not double a linked pair', async () => {
+    const source = await peakDb(paths.red!);
+    const gain = await render('gain', [
+      { kind: 'VIDEO', clips: [clip('red', 0, 2, { audio: { gainDb: -12 } })] },
+    ]);
+    expect(Math.abs((await peakDb(gain.outFile)) - (source - 12))).toBeLessThan(1);
+    const linked = await render('linked', [
+      { kind: 'VIDEO', clips: [clip('red', 0, 2)] },
+      { kind: 'AUDIO', clips: [clip('red', 0, 2, { audio: { duckUnderBrollDb: -20 } })] },
+      { kind: 'VIDEO', role: 'BROLL', clips: [clip('mute', 1, 1)] },
+    ]);
+    expect(Math.abs((await peakDb(linked.outFile, 0.1, 0.7)) - source)).toBeLessThan(1);
+    expect(Math.abs((await peakDb(linked.outFile, 1.2, 0.6)) - (source - 20))).toBeLessThan(1.5);
+    const muted = await render('linked-muted', [
+      { kind: 'VIDEO', clips: [clip('red', 0, 2)] },
+      { kind: 'AUDIO', muted: true, clips: [clip('red', 0, 2)] },
+    ]);
+    expect(await peakDb(muted.outFile)).toBeLessThan(-80);
+  });
+
+  it('plays only the linked sound of a J-cut or L-cut, whatever its offset', async () => {
+    const source = await peakDb(paths.red!);
+    // Picture from 1 s to 2 s; its sound starts half a second earlier.
+    const cut = await render('j-cut', [
+      { kind: 'VIDEO', clips: [clip('red', 1, 1, { id: 'v', inPointSeconds: 0.5, linkedClipId: 'a' })] },
+      { kind: 'AUDIO', clips: [clip('red', 0.5, 1.5, { id: 'a', linkedClipId: 'v' })] },
+    ]);
+    expect(Math.abs((await peakDb(cut.outFile, 0.6, 0.3)) - source)).toBeLessThan(1);
+    expect(Math.abs((await peakDb(cut.outFile, 1.2, 0.6)) - source)).toBeLessThan(1);
+    // Out of sync and not overlapping: only the link says whose sound this is.
+    const slipped = await render('slipped', [
+      { kind: 'VIDEO', clips: [clip('red', 0, 1, { id: 'v', linkedClipId: 'a' })] },
+      { kind: 'AUDIO', clips: [clip('red', 1, 0.5, { id: 'a', linkedClipId: 'v' })] },
+    ]);
+    expect(await peakDb(slipped.outFile, 0.1, 0.7)).toBeLessThan(-60);
+    expect(Math.abs((await peakDb(slipped.outFile, 1.1, 0.3)) - source)).toBeLessThan(1);
+  });
+
+  it('hides and silences muted tracks but keeps an audio stream', async () => {
+    const { outFile } = await render('muted', [
+      { kind: 'VIDEO', clips: [clip('mute', 0, 1)] },
+      { kind: 'VIDEO', muted: true, clips: [clip('red', 0, 2)] },
+    ]);
+    const [red, green] = await centrePixel(outFile, 0.5);
+    expect(green).toBeGreaterThan(80);
+    expect(red).toBeLessThan(40);
+    const probe = (await runFfprobeJson(outFile)) as { streams: { codec_type: string }[] };
+    expect(probe.streams.map((stream) => stream.codec_type).sort()).toEqual(['audio', 'video']);
+    expect(await peakDb(outFile)).toBeLessThan(-80);
+    expect(await frameCount(outFile)).toBe(60);
+  });
+
+  it('stacks by sortIndex and is exact to the frame', async () => {
+    const { outFile, result } = await render('stack', [
+      { kind: 'VIDEO', sortIndex: 5, clips: [clip('blue', 0.5, 0.5)] },
+      { kind: 'VIDEO', sortIndex: 1, clips: [clip('red', 0, 1.5)] },
+    ]);
+    expect(result.durationSeconds).toBe(1.5);
+    expect(await frameCount(outFile)).toBe(45);
+    const isBlue = async (frame: number) => (await centrePixel(outFile, (frame - 0.5) / 30))[2]! > 128;
+    expect(await isBlue(14)).toBe(false);
+    expect(await isBlue(15)).toBe(true);
+    expect(await isBlue(29)).toBe(true);
+    expect(await isBlue(30)).toBe(false);
+  });
+
+  it('renders stills, odd sizes, transparency, captions, colour and zoom', async () => {
+    const odd = clip('odd', 0, 1, {
+      sourceKind: 'IMAGE',
+      transform: { scale: 1.33, x: 0.4, y: 0.6 },
+      color: { brightness: 0, contrast: 1.1, saturation: 0 },
+      captions: { preset: 'clean_lower', cues: [{ startSeconds: 0, endSeconds: 5, text: "It's: fine" }] },
+    });
+    const { outFile } = await render('stills', [
+      {
+        kind: 'VIDEO',
+        clips: [
+          odd,
+          clip('photo', 1, 1, { sourceKind: 'IMAGE' }),
+          clip('clear', 2, 1, { sourceKind: 'IMAGE' }),
+        ],
+      },
+    ]);
+    expect(await frameCount(outFile)).toBe(90);
+    expect((await centrePixel(outFile, 0.9))[0]).toBeGreaterThan(200);
+    expect((await centrePixel(outFile, 1.9))[0]).toBeGreaterThan(200);
+    expect((await centrePixel(outFile, 2.5))[0]).toBeLessThan(20);
+  });
+
+  it('renders long timelines in sections with the same length, picture and sound', async () => {
+    const clips = Array.from({ length: 40 }, (_, i) =>
+      clip(i % 2 ? 'blue' : 'red', i * 0.2, 0.2, { inPointSeconds: (i % 5) * 0.2 }),
+    );
+    const progress: number[] = [];
+    const { outFile, result } = await render('long', [{ kind: 'VIDEO', clips }], {
+      maxSourcesPerPass: 8,
+      onProgress: (value) => progress.push(value),
+    });
+    expect(result.durationSeconds).toBe(8);
+    expect(await frameCount(outFile)).toBe(240);
+    for (const i of [7, 8, 9, 39])
+      expect((await centrePixel(outFile, i * 0.2 + 0.08))[i % 2 ? 2 : 0]).toBeGreaterThan(128);
+    expect(Math.abs((await peakDb(outFile, 6, 2)) - (await peakDb(paths.red!)))).toBeLessThan(1.5);
+    expect(progress.at(-1)).toBe(100);
+    expect(progress.filter((value) => value > 0 && value < 100).length).toBeGreaterThan(2);
+    expect([...progress].sort((a, b) => a - b)).toEqual(progress);
+    expect(await fs.readdir(join(root, 'long'))).toEqual(['out.mp4']);
+  });
+
+  it('leaves nothing behind when cancelled or when a source is broken', async () => {
+    const controller = new AbortController();
+    const cancelled = render(
+      'cancelled',
+      [{ kind: 'VIDEO', clips: [clip('photo', 0, 3600, { sourceKind: 'IMAGE' })] }],
+      {
+        signal: controller.signal,
+        onProgress: (value) => value >= 1 && controller.abort(),
+      },
+    );
+    await expect(cancelled).rejects.toThrow(/cancelled/);
+    expect(await fs.readdir(join(root, 'cancelled'))).toEqual([]);
+    paths.broken = join(root, 'broken.mp4');
+    await fs.writeFile(paths.broken, 'not a video');
+    const broken = render('broken-out', [
+      { kind: 'VIDEO', clips: [clip('broken', 0, 1, { hasAudio: false, audioChannels: null })] },
+    ]);
+    await expect(broken).rejects.toThrow(/^(?!.*(not available|acp compile)).+/);
+    expect(await fs.readdir(join(root, 'broken-out'))).toEqual([]);
+  });
+
+  it('plans sections only at clip edges and never above the limit', () => {
+    const sources = Array.from({ length: 10 }, (_, i) => ({ startFrame: i * 10, endFrame: i * 10 + 10 }));
+    expect(planRenderSections(sources, 100, 4)).toEqual([
+      { startFrame: 0, endFrame: 40 },
+      { startFrame: 40, endFrame: 80 },
+      { startFrame: 80, endFrame: 100 },
+    ]);
+  });
+});
