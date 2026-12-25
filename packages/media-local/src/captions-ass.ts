@@ -10,11 +10,12 @@ export interface AssCaptionTrack {
 }
 
 function assTimestamp(seconds: number): string {
-  const clamped = Math.max(0, seconds);
-  const hours = Math.floor(clamped / 3600);
-  const minutes = Math.floor((clamped % 3600) / 60);
-  const secs = Math.floor(clamped % 60);
-  const centis = Math.round((clamped - Math.floor(clamped)) * 100);
+  // Work in whole centiseconds so 1.999 rounds to 2.00 instead of the invalid 1.100.
+  const total = Math.round(Math.max(0, seconds) * 100);
+  const hours = Math.floor(total / 360_000);
+  const minutes = Math.floor((total % 360_000) / 6_000);
+  const secs = Math.floor((total % 6_000) / 100);
+  const centis = total % 100;
   return `${hours}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(centis).padStart(2, '0')}`;
 }
 
