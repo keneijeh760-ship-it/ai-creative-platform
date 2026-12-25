@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { resolveEditRange, type EditRangeContext } from './edit-range';
+import { EditRequestError, MAX_TIMELINE_ACTIONS } from './timeline-actions';
+import { PLANNER_HELP, planTimelineEdit } from './timeline-planner';
 import type { LocalEditAction, LocalEditProposal, MediaIndex, ProjectMediaMap } from './types';
 
 export function getProjectMap(map: ProjectMediaMap): ProjectMediaMap {
@@ -27,8 +29,42 @@ export async function inspectClipFrames(
   return out;
 }
 
-/** Deterministic mock director: uses the media map + optional frame inspect. Labelled mock. */
+/**
+ * Rule-based director, always labelled isMock. With a timeline it plans edits of that timeline; without one it can only
+ * assemble a cut from the indexed media. Requests it does not recognise are rejected, never guessed.
+ */
 export async function runLocalEditAgentLoop(input: {
+  instruction: string;
+  map: ProjectMediaMap;
+  range?: EditRangeContext | null;
+}): Promise<LocalEditProposal> {
+  const { timeline } = input.map;
+  if (timeline) {
+    const plan = planTimelineEdit({ instruction: input.instruction, timeline, assets: input.map.assets, range: input.range });
+    return {
+      id: randomUUID(),
+      isMock: true,
+      provider: 'local-device',
+      modelKey: 'local-deterministic-mock',
+      directorMode: 'mock',
+      fallbackReason: null,
+      inspectCalls: 0,
+      inspectedFrames: 0,
+      egressBytes: 0,
+      instruction: input.instruction,
+      rationaleSummary: `${plan.summary} Planned with built-in rules, no AI model.`,
+      toolTrace: [
+        { tool: 'get_project_map', detail: `${input.map.assets.length} assets, ${input.map.compositionSummary}` },
+        { tool: 'propose_timeline_patch', detail: `${plan.actions.length} actions` },
+      ],
+      actions: plan.actions,
+      createdAt: new Date().toISOString(),
+    };
+  }
+  return assembleFromMedia(input);
+}
+
+async function assembleFromMedia(input: {
   instruction: string;
   map: ProjectMediaMap;
   range?: EditRangeContext | null;
@@ -45,6 +81,9 @@ export async function runLocalEditAgentLoop(input: {
 
   const videoAssets = map.assets.filter((a) => a.kind === 'VIDEO' && a.index);
   const talking = videoAssets[0];
+  if (!/silence|pause|tighten|drop|clean|b-?roll|cutaway|middle|order|first|trim|shorten|keep/i.test(input.instruction)) {
+    throw new EditRequestError(`I did not understand that request. ${PLANNER_HELP}`);
+  }
   const broll = videoAssets[1] ?? videoAssets[0];
 
   if (talking?.index?.frames.length) {
@@ -68,7 +107,7 @@ export async function runLocalEditAgentLoop(input: {
     let ranges =
       dropSilence && talking.index.keepRanges.length > 0
         ? talking.index.keepRanges
-        : [{ startSeconds: 0, endSeconds: Math.min(talking.index.durationSeconds, 8) }];
+        : [{ startSeconds: 0, endSeconds: talking.index.durationSeconds }];
     if (range) {
       ranges = ranges
         .map((candidate) => ({
@@ -80,7 +119,7 @@ export async function runLocalEditAgentLoop(input: {
         ranges = [{ startSeconds: range.startSeconds, endSeconds: Math.min(range.endSeconds, range.startSeconds + 3) }];
       }
     }
-    for (const r of ranges.slice(0, 6)) {
+    for (const r of ranges.slice(0, MAX_TIMELINE_ACTIONS - 2)) {
       actions.push({
         type: 'KeepSegment',
         localAssetId: talking.id,
@@ -109,18 +148,7 @@ export async function runLocalEditAgentLoop(input: {
     actions.unshift({ type: 'OrderClips', localAssetIds: videoAssets.map((a) => a.id) });
   }
 
-  if (actions.length === 0 && talking) {
-    const fallbackEnd = range
-      ? Math.min(range.endSeconds, range.startSeconds + 5)
-      : Math.min(talking.index?.durationSeconds ?? 3, 5);
-    actions.push({
-      type: 'KeepSegment',
-      localAssetId: talking.id,
-      inSeconds: range?.startSeconds ?? 0,
-      outSeconds: fallbackEnd,
-      label: 'fallback',
-    });
-  }
+  if (actions.length === 0) throw new EditRequestError('There is no indexed video to edit yet. Import a video first.');
 
   toolTrace.push({ tool: 'propose_timeline_patch', detail: `${actions.length} actions` });
 
@@ -135,9 +163,9 @@ export async function runLocalEditAgentLoop(input: {
     inspectedFrames: talking?.index?.frames.length ? Math.min(3, talking.index.frames.length) : 0,
     egressBytes: 0,
     instruction: input.instruction,
-    rationaleSummary: `Mock local edit plan for: "${input.instruction.slice(0, 140)}"${
-      range ? ` scoped to ${range.startSeconds.toFixed(1)}–${range.endSeconds.toFixed(1)}s (${range.source})` : ''
-    }. Inspected map${talking ? ' + frames' : ''}; review before compile.`,
+    rationaleSummary: `Cut assembled with built-in rules, no AI model, for: "${input.instruction.slice(0, 140)}"${
+      range ? ` (${range.startSeconds.toFixed(1)} to ${range.endSeconds.toFixed(1)} s)` : ''
+    }. Review it before applying.`,
     toolTrace,
     actions,
     createdAt: new Date().toISOString(),
