@@ -10,6 +10,9 @@ export interface ProbeResult {
   durationSeconds: number | null;
   frameRate: string | null;
   codec: string | null;
+  /** True when the file has a decodable audio stream. */
+  hasAudio: boolean;
+  audioChannels: number | null;
 }
 
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.mkv', '.webm', '.m4v']);
@@ -50,11 +53,14 @@ function parseFrameRate(raw: string | undefined): string | null {
   return (n / d).toFixed(3).replace(/\.?0+$/, '');
 }
 
-export async function probeMedia(absolutePath: string): Promise<ProbeResult> {
+export async function probeMedia(
+  absolutePath: string,
+  opts: { signal?: AbortSignal } = {},
+): Promise<ProbeResult> {
   const kindGuess = guessKind(absolutePath);
   if (!kindGuess) throw new Error(`Unsupported media type: ${basename(absolutePath)}`);
 
-  const parsed = (await runFfprobeJson(absolutePath)) as {
+  const parsed = (await runFfprobeJson(absolutePath, opts)) as {
     format?: { duration?: string };
     streams?: Array<{
       codec_type?: string;
@@ -63,6 +69,7 @@ export async function probeMedia(absolutePath: string): Promise<ProbeResult> {
       height?: number;
       avg_frame_rate?: string;
       r_frame_rate?: string;
+      channels?: number;
     }>;
   };
   const streams = parsed.streams ?? [];
@@ -70,15 +77,31 @@ export async function probeMedia(absolutePath: string): Promise<ProbeResult> {
   const audio = streams.find((s) => s.codec_type === 'audio');
   const duration = parsed.format?.duration ? Number(parsed.format.duration) : null;
 
+  // Stills must be decided first: ffprobe reports a one frame duration (0.04 s) for a JPEG.
+  if (video && kindGuess === 'IMAGE') {
+    return {
+      kind: 'IMAGE',
+      mimeType: mimeFor('IMAGE', absolutePath),
+      width: video.width ?? null,
+      height: video.height ?? null,
+      durationSeconds: null,
+      frameRate: null,
+      codec: video.codec_name ?? null,
+      hasAudio: false,
+      audioChannels: null,
+    };
+  }
   if (video && kindGuess !== 'AUDIO') {
     return {
-      kind: kindGuess === 'IMAGE' && !Number.isFinite(duration) ? 'IMAGE' : 'VIDEO',
-      mimeType: mimeFor(kindGuess === 'IMAGE' ? 'IMAGE' : 'VIDEO', absolutePath),
+      kind: 'VIDEO',
+      mimeType: mimeFor('VIDEO', absolutePath),
       width: video.width ?? null,
       height: video.height ?? null,
       durationSeconds: Number.isFinite(duration) ? duration : null,
       frameRate: parseFrameRate(video.avg_frame_rate ?? video.r_frame_rate),
       codec: video.codec_name ?? null,
+      hasAudio: Boolean(audio),
+      audioChannels: audio?.channels ?? null,
     };
   }
   if (audio) {
@@ -90,17 +113,8 @@ export async function probeMedia(absolutePath: string): Promise<ProbeResult> {
       durationSeconds: Number.isFinite(duration) ? duration : null,
       frameRate: null,
       codec: audio.codec_name ?? null,
-    };
-  }
-  if (kindGuess === 'IMAGE') {
-    return {
-      kind: 'IMAGE',
-      mimeType: mimeFor('IMAGE', absolutePath),
-      width: null,
-      height: null,
-      durationSeconds: null,
-      frameRate: null,
-      codec: null,
+      hasAudio: true,
+      audioChannels: audio.channels ?? null,
     };
   }
   throw new Error(`Could not probe ${basename(absolutePath)}`);
