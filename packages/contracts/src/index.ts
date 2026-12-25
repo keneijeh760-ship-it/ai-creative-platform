@@ -9,3 +9,4 @@ export * from './timeline';
 export * from './commands';
 export * from './views';
 export * from './worker';
+export * from './ai-studio';

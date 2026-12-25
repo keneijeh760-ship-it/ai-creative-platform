@@ -16,7 +16,9 @@ let child = null;
 let restarting = false;
 
 function startElectron() {
-  child = spawn(electronPath, ['.'], { stdio: 'inherit', env: { ...process.env, ACP_RENDERER_URL: rendererUrl } });
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  child = spawn(electronPath, ['.'], { stdio: 'inherit', env: { ...env, ACP_RENDERER_URL: rendererUrl } });
   child.on('exit', (code) => {
     if (restarting) return;
     void ctx.dispose();

@@ -153,6 +153,9 @@ export function LocalTimelinePanel({
         <Button variant="ghost" onClick={() => applyZoom(zoomBy(pxPerSec, 1))} aria-label="Zoom in">
           +
         </Button>
+        <span className="panel-meta" title={`Zoom: ${Math.round((pxPerSec / DEFAULT_PX_PER_SEC) * 100)}%`}>
+          {Math.round((pxPerSec / DEFAULT_PX_PER_SEC) * 100)}%
+        </span>
         <Button
           variant="ghost"
           onClick={() => {

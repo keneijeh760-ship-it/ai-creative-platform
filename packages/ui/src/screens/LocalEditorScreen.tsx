@@ -8,7 +8,10 @@ import type { ProjectCommands } from '../hooks/useProjectCommands';
 import type { LocalMediaAsset, LocalProjectContentView, LocalRenderJobView } from '../platform';
 import { queryKeys } from '../queryKeys';
 import { useSession } from '../session';
+import { useAgentRuntime } from '../hooks/useAgentRuntime';
 import { DualViewers } from './project/editor/DualViewers';
+import { InspectorPanel } from '../components/InspectorPanel';
+import { AgentPanel } from '../components/AgentPanel';
 import { LocalTimelinePanel } from './LocalTimelinePanel';
 
 export function LocalEditorScreen({ projectId, onClose }: { projectId: string; onClose: () => void }) {
@@ -46,6 +49,8 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
       queryClient.invalidateQueries({ queryKey: queryKeys.localProjectHistory(projectId) }),
     ]);
   }, [projectId, queryClient]);
+
+  const { state: agentState, actions: agentActions } = useAgentRuntime({ projectId, refresh });
 
   const importMedia = useMutation({
     mutationFn: () => platform.importLocalProjectMedia!(projectId),
@@ -382,6 +387,18 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
               onPlayingChange={setPlaying}
               onPlayheadChange={setPlayheadSeconds}
             />
+            <InspectorPanel
+              selectedClipId={selectedClipId}
+              selectedAssetId={selectedLocalId}
+              localAsset={localAssets.find((a) => a.id === selectedLocalId) ?? null}
+              project={project.data}
+              content={content.data}
+              assets={localAssets}
+              commands={commands}
+              canEdit={true}
+              onLocalRelink={(assetId) => relinkMedia.mutate(assetId)}
+            />
+            <AgentPanel projectId={projectId} state={agentState} actions={agentActions} />
           </div>
           <LocalTimelinePanel
             content={content.data}

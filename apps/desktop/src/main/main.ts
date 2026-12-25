@@ -82,10 +82,28 @@ function serveRendererFiles(): void {
   });
 }
 
-function hardenSessions(): void {
-  const ses = session.defaultSession;
-  ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
-  ses.setPermissionCheckHandler(() => false);
+export function hardenSessions(ses: Electron.Session = session.defaultSession): void {
+  ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
+    if (
+      permission === 'media' &&
+      'mediaTypes' in details &&
+      details.mediaTypes!.includes('audio') &&
+      !details.mediaTypes!.includes('video') &&
+      isRendererUrl(details.requestingUrl)
+    ) {
+      callback(true);
+      return;
+    }
+    callback(false);
+  });
+
+  ses.setPermissionCheckHandler((_wc, permission, requestingOrigin, details) => {
+    if (permission === 'media' && details.mediaType === 'audio' && requestingOrigin === rendererOrigin) {
+      return true;
+    }
+    return false;
+  });
+
   if (config.rendererDevUrl) {
     ses.webRequest.onHeadersReceived({ urls: [`${config.rendererDevUrl}/*`] }, (details, callback) => {
       callback({ responseHeaders: { ...details.responseHeaders, 'Content-Security-Policy': [csp] } });
