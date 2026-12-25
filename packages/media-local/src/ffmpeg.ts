@@ -33,7 +33,7 @@ export class FfmpegMissingError extends Error {
 
 const DEFAULT_MAX_BUFFER = 4 * 1024 * 1024;
 const GENERIC_LINE =
-  /^(?:conversion failed!?|error (?:opening|initializing|closing) (?:input|output|filters)\b.*(?:files?|streams?)\.?|error opening (?:input|output) files?:.*|error opening (?:input|output) file .*\.|exiting normally.*|\[q\].*|press \[q\].*|frame=.*|size=.*|video:.*muxing overhead.*|last message repeated.*|terminating thread with return code.*|task finished with error code.*|nothing was written into output file.*)$/i;
+  /^(?:did you mean file:.*|conversion failed!?|error (?:opening|initializing|closing) (?:input|output|filters)\b.*(?:files?|streams?)\.?|error opening (?:input|output) files?:.*|error opening (?:input|output) file .*\.|exiting normally.*|\[q\].*|press \[q\].*|frame=.*|size=.*|video:.*muxing overhead.*|last message repeated.*|terminating thread with return code.*|task finished with error code.*|nothing was written into output file.*)$/i;
 
 const discovered = new Map<string, string>();
 

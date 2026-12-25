@@ -15,7 +15,9 @@ describe('FFmpeg error classification', { timeout: 30_000 }, () => {
     delete process.env.FFMPEG_PATH;
     const error = await runFfmpeg([
       '-i',
-      'C:/Users/someone/private folder/clip.mp4',
+      process.platform === 'win32'
+        ? 'C:/Users/someone/private folder/clip.mp4'
+        : '/home/someone/private folder/clip.mp4',
       '-f',
       'null',
       '-',
@@ -47,6 +49,8 @@ describe('FFmpeg error classification', { timeout: 30_000 }, () => {
       'Conversion failed!',
     ].join('\n');
     expect(summarizeFfmpegError(stderr, ['-i', file])).toBe('Error opening input: Invalid data found');
+    const hinted = 'Error opening input: Protocol not found\nDid you mean file:x:/a.mp4?';
+    expect(summarizeFfmpegError(hinted)).toBe('Error opening input: Protocol not found');
     expect(redactPrivatePaths('Failed at C:\\Users\\Jane Doe\\x.mp4: denied')).toBe(
       'Failed at [local-path]: denied',
     );
