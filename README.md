@@ -14,6 +14,7 @@ What works today, end to end: register → verify email → create a project →
 | `packages/contracts` | zod schemas and types shared by every TypeScript package; JSON Schemas generated for the Python worker |
 | `services/ai-worker` | Python 3.12 Temporal worker running provider adapters (mock LLM, mock image, OpenAI) |
 | `infra/local` | Docker Compose for Postgres, Redis, Temporal, RustFS (S3) and Mailpit |
+| `infra/production` | The large cloud system on one server. Not needed for the first release: see [`docs/ops/DEPLOYMENT.md`](docs/ops/DEPLOYMENT.md) |
 | `docs` | Architecture decisions, implementation plan and status, specs |
 
 ## Boundaries
