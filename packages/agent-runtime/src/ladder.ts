@@ -1,5 +1,6 @@
 import { BudgetExceededError } from './budget';
 import { NotConfiguredError } from './model';
+import { AiUnavailableError } from './server-client';
 
 /** Where an answer came from. Shown to the user with every result. */
 export interface AnswerSource {
@@ -59,7 +60,7 @@ export async function climb<T>(options: {
       try {
         value = await rung.run(rejection, trail);
       } catch (error) {
-        if (options.signal?.aborted || error instanceof BudgetExceededError || error instanceof NotConfiguredError) throw error;
+        if (options.signal?.aborted || error instanceof BudgetExceededError || error instanceof NotConfiguredError || error instanceof AiUnavailableError) throw error;
         lastError = error;
         trail.push({ source: rung.source, outcome: 'failed', detail: error instanceof Error ? error.message : 'Failed' });
         break;

@@ -4,6 +4,7 @@ import { BudgetExceededError } from './budget';
 import { contentHash } from './cache';
 import { compactHistory } from './history';
 import { type BudgetedModel, type ChatMessage, ModelCallError, NotConfiguredError, type ToolCall, type ToolSpec } from './model';
+import { AiUnavailableError } from './server-client';
 
 export interface PlanStep {
   title: string;
@@ -327,13 +328,13 @@ export async function runAgent(options: AgentOptions): Promise<AgentReport> {
     try {
       return await send(modelId);
     } catch (error) {
-      if (error instanceof BudgetExceededError && modelId === strong) {
+      if ((error instanceof BudgetExceededError || (error instanceof AiUnavailableError && error.isLimit)) && modelId === strong) {
         // The stronger model does not fit in what is left. The task goes on with the cheap one, and the user is told.
         state.strongTurnsLeft = 0;
         state.notices.push(`${strong} was not used, because it does not fit in what is left of the budget. The task goes on with ${small}.`);
         return send(small);
       }
-      const canSwitch = error instanceof ModelCallError && !(error instanceof BudgetExceededError) && !(error instanceof NotConfiguredError);
+      const canSwitch = error instanceof ModelCallError && !(error instanceof BudgetExceededError) && !(error instanceof NotConfiguredError) && !(error instanceof AiUnavailableError);
       if (signal.aborted || !canSwitch || !fallback || modelId === fallback) throw error;
       usingFallback = true;
       state.notices.push(`${modelId} did not answer (${error.message}) The task goes on with ${fallback}.`);

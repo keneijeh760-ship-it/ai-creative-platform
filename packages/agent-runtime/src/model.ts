@@ -36,7 +36,8 @@ export interface ModelRequest {
   tools?: ToolSpec[];
   /** The answer must be a call of this tool. The other tools stay listed, so the prompt cache still fits. */
   mustCall?: string;
-  output?: { schema: z.ZodType; jsonSchema: unknown };
+  /** Our server gets only the JSON schema. The app then does the full check. */
+  output?: { schema?: z.ZodType; jsonSchema: unknown };
   maxOutputTokens: number;
   timeoutMs: number;
   signal?: AbortSignal;

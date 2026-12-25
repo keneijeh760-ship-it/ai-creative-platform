@@ -117,7 +117,7 @@ export class GatewayModelClient implements ModelClient {
     };
     try {
       if (request.output) {
-        const result = await generateText({ ...common, output: Output.object({ schema: request.output.schema }) });
+        const result = await generateText({ ...common, output: Output.object({ schema: request.output.schema ?? jsonSchema<unknown>(request.output.jsonSchema as Record<string, unknown>) }) });
         return { text: result.text, object: result.output, toolCalls: [], usage: this.usageOrFail(result.usage) };
       }
       const result = await generateText({ ...common, tools, ...(request.mustCall ? { toolChoice: { type: 'tool' as const, toolName: request.mustCall } } : {}) });
