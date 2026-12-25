@@ -1,4 +1,4 @@
-import type { CompositionView, MediaIndex, TimelineEditAction } from '@acp/contracts';
+import type { ClipEffects, CompositionView, MediaIndex, TimelineEditAction } from '@acp/contracts';
 
 /** Shape of `window.acp`, the only API the renderer gets from the preload script. */
 
@@ -64,6 +64,21 @@ export interface LocalRenderJobView {
   progress: number;
   previewUrl: string | null;
   error: string | null;
+}
+
+/** What the on-device director will really do. `mock` output must never be presented as AI. Never carries key material. */
+export interface LocalDirectorStatus {
+  mode: 'mock' | 'vision';
+  modelKey: string;
+  credentialsConfigured: boolean;
+  fallbackToMock: boolean;
+}
+
+/** Peak amplitudes (0..1) for drawing waveforms, evenly spaced over the whole source. */
+export interface LocalWaveformView {
+  assetId: string;
+  durationSeconds: number;
+  peaks: number[];
 }
 
 export interface LocalProjectManifest {
@@ -177,6 +192,15 @@ export interface DesktopBridge {
   linkLocalClips(projectId: string, payload: unknown): Promise<LocalProjectContentView>;
   unlinkLocalClips(projectId: string, payload: unknown): Promise<LocalProjectContentView>;
   repairLocalLinks(projectId: string): Promise<LocalProjectContentView>;
+  getLocalDirectorStatus(): Promise<LocalDirectorStatus>;
+  /** Aborts the in-flight director run for this project; that run rejects with "Edit request cancelled". */
+  cancelLocalEditAgent(projectId: string): Promise<void>;
+  /** Null when the source has no audio stream. */
+  getLocalWaveform(projectId: string, assetId: string): Promise<LocalWaveformView | null>;
+  setLocalClipEffects(projectId: string, payload: { clipId: string; effects: ClipEffects | null }): Promise<LocalProjectContentView>;
+  setLocalTrackState(projectId: string, payload: { trackId: string; muted?: boolean; locked?: boolean }): Promise<LocalProjectContentView>;
+  /** All-or-nothing: one journal entry, one undo. Rejects when `baseRevision` is stale or an action is unsupported. */
+  applyLocalEditBatch(projectId: string, payload: { baseRevision: number; actions: TimelineEditAction[] }): Promise<LocalProjectContentView>;
 }
 
 export type LocalRelinkResultView =
@@ -226,4 +250,10 @@ export const IPC = {
   localProjectLinkClips: 'acp:local-projects:link-clips',
   localProjectUnlinkClips: 'acp:local-projects:unlink-clips',
   localProjectRepairLinks: 'acp:local-projects:repair-links',
+  localProjectSetClipEffects: 'acp:local-projects:set-clip-effects',
+  localProjectSetTrackState: 'acp:local-projects:set-track-state',
+  localProjectApplyBatch: 'acp:local-projects:apply-batch',
+  localDirectorStatus: 'acp:local-edit:director-status',
+  localEditCancel: 'acp:local-edit:cancel',
+  localMediaWaveform: 'acp:local-media:waveform',
 } as const;
