@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { promises as fs } from 'node:fs';
+import { createReadStream, promises as fs } from 'node:fs';
 import { guessKind, probeMedia, type ProbeResult } from '@acp/media-local';
 
 export type LocalMediaBindingStatus = 'available' | 'missing' | 'unreadable' | 'unsupported';
@@ -18,6 +17,25 @@ export interface LocalMediaInspection {
   status: LocalMediaBindingStatus;
   identity: LocalMediaIdentity | null;
   reason: string | null;
+  probe?: ProbeResult;
+  mtimeMs?: number;
+  /** The file is there but FFmpeg is not, so nothing can be said about its content. */
+  toolMissing?: boolean;
+}
+
+/** Cheap look at a path: no hashing and no FFprobe. */
+export async function statMediaFile(
+  absolutePath: string,
+): Promise<{ status: 'available'; sizeBytes: number; mtimeMs: number } | { status: 'missing' | 'unreadable'; reason: string }> {
+  try {
+    const stat = await fs.stat(absolutePath);
+    if (!stat.isFile()) return { status: 'unreadable', reason: 'The media path is not a readable file.' };
+    await fs.access(absolutePath);
+    return { status: 'available', sizeBytes: stat.size, mtimeMs: stat.mtimeMs };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return { status: 'missing', reason: 'The source file is missing.' };
+    return { status: 'unreadable', reason: 'The source file could not be read.' };
+  }
 }
 
 export async function sha256File(absolutePath: string): Promise<string> {
@@ -27,15 +45,8 @@ export async function sha256File(absolutePath: string): Promise<string> {
 }
 
 export async function inspectMediaFile(absolutePath: string): Promise<LocalMediaInspection> {
-  try {
-    const stat = await fs.stat(absolutePath);
-    if (!stat.isFile()) return { status: 'unreadable', identity: null, reason: 'The media path is not a readable file.' };
-    await fs.access(absolutePath);
-  } catch (error) {
-    const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: string }).code) : '';
-    if (code === 'ENOENT') return { status: 'missing', identity: null, reason: 'The source file is missing.' };
-    return { status: 'unreadable', identity: null, reason: 'The source file could not be read.' };
-  }
+  const file = await statMediaFile(absolutePath);
+  if (file.status !== 'available') return { status: file.status, identity: null, reason: file.reason };
 
   if (!guessKind(absolutePath)) {
     return { status: 'unsupported', identity: null, reason: 'The source file type is not supported.' };
@@ -43,24 +54,20 @@ export async function inspectMediaFile(absolutePath: string): Promise<LocalMedia
 
   try {
     const probe = await probeMedia(absolutePath);
-    const stat = await fs.stat(absolutePath);
     return {
       status: 'available',
-      identity: {
-        kind: probe.kind,
-        sizeBytes: stat.size,
-        sha256: await sha256File(absolutePath),
-        durationSeconds: probe.durationSeconds,
-        width: probe.width,
-        height: probe.height,
-      },
+      identity: probeToIdentity(probe, file.sizeBytes, await sha256File(absolutePath)),
       reason: null,
+      probe,
+      mtimeMs: file.mtimeMs,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (/unsupported media type/i.test(message)) {
       return { status: 'unsupported', identity: null, reason: 'The source file type is not supported.' };
     }
+    // "FFmpeg is missing" must not be reported as a broken file.
+    if (/is not available/i.test(message)) return { status: 'unreadable', identity: null, reason: message, toolMissing: true };
     return { status: 'unreadable', identity: null, reason: 'The source file could not be probed.' };
   }
 }
