@@ -76,6 +76,9 @@ describe('M9 proxy lifecycle', { timeout: 30000 }, () => {
 
   it('proxyWorkDir returns the containing directory', async () => {
     expect(proxyWorkDir('/cache/asset-1/proxy/proxy-320.mp4')).toBe('/cache/asset-1/proxy');
-    expect(proxyWorkDir('C:\\temp\\out.mp4')).toBe('C:\\temp');
+    // Drive-letter paths only occur, and only parse, on Windows.
+    if (process.platform === 'win32') {
+      expect(proxyWorkDir('C:\\temp\\out.mp4')).toBe('C:\\temp');
+    }
   });
 });
