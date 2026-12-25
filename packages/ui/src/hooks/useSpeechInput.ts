@@ -4,71 +4,31 @@ export type MicPermissionState = 'prompt' | 'granted' | 'denied' | 'unsupported'
 
 export type MicState = 'idle' | 'listening' | 'processing' | 'unsupported' | 'error';
 
-export interface StartOptions {
+export interface SpeechInputOptions {
   lang?: string;
   continuous?: boolean;
-  interimResults?: boolean;
-  maxAlternatives?: number;
-  silenceTimeout?: number;
+  /** Called exactly once for each phrase the recogniser has settled on. */
+  onFinalTranscript?: (text: string) => void;
 }
 
-export interface SpeechEngine {
-  isSupported: boolean;
-  permissionState: MicPermissionState;
-  requestPermission: () => Promise<MicPermissionState>;
-  start: (options?: StartOptions) => Promise<void>;
-  stop: () => void;
-  abort: () => void;
-  onResult: (cb: (text: string, isFinal: boolean) => void) => void;
-  onError: (cb: (err: string) => void) => void;
-  onStart: (cb: () => void) => void;
-  onEnd: (cb: () => void) => void;
-}
-
-const SpeechRecognitionCtor =
-  typeof window !== 'undefined'
-    ? (window as unknown as {
-        SpeechRecognition?: new () => SpeechRecognition;
-        webkitSpeechRecognition?: new () => SpeechRecognition;
-      }).SpeechRecognition ||
-      (window as unknown as {
-        SpeechRecognition?: new () => SpeechRecognition;
-        webkitSpeechRecognition?: new () => SpeechRecognition;
-      }).webkitSpeechRecognition
-    : undefined;
-
-interface SpeechRecognitionResultItem {
-  transcript: string;
-  confidence: number;
-}
-
-interface SpeechRecognitionResult {
+interface RecognitionResult {
   isFinal: boolean;
-  [index: number]: SpeechRecognitionResultItem;
   length: number;
+  [index: number]: { transcript: string };
 }
 
-interface SpeechRecognitionResultList {
-  [index: number]: SpeechRecognitionResult;
-  length: number;
-}
-
-interface SpeechRecognitionEvent {
+interface RecognitionEvent {
   resultIndex: number;
-  results: SpeechRecognitionResultList;
+  results: { length: number; [index: number]: RecognitionResult };
 }
 
-interface SpeechRecognitionErrorEvent {
-  error: string;
-}
-
-interface SpeechRecognition {
+interface Recognition {
   continuous: boolean;
   interimResults: boolean;
   maxAlternatives: number;
   lang: string;
-  onresult: ((event: SpeechRecognitionEvent) => void) | null;
-  onerror: ((event: SpeechRecognitionErrorEvent) => void) | null;
+  onresult: ((event: RecognitionEvent) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
   onstart: (() => void) | null;
   onend: (() => void) | null;
   start: () => void;
@@ -76,233 +36,149 @@ interface SpeechRecognition {
   abort: () => void;
 }
 
-function createWebSpeechEngine(): SpeechEngine | null {
-  if (!SpeechRecognitionCtor) return null;
+/** How long the recogniser may take to finish after `stop` before it is dropped. */
+const STOP_TIMEOUT_MS = 5000;
 
-  let recognition: SpeechRecognition | null = null;
-  let resultCb: ((text: string, isFinal: boolean) => void) | null = null;
-  let errorCb: ((err: string) => void) | null = null;
-  let startCb: (() => void) | null = null;
-  let endCb: (() => void) | null = null;
+const SERVICE_UNAVAILABLE = 'The speech service is not available in this app. Type your request instead.';
+const ERROR_MESSAGES: Record<string, string> = {
+  network: SERVICE_UNAVAILABLE,
+  'service-not-allowed': SERVICE_UNAVAILABLE,
+  'not-allowed': 'Microphone access is blocked. Allow it in your system settings and try again.',
+  'audio-capture': 'No microphone was found. Connect one and try again.',
+  'no-speech': 'No speech was heard. Try again.',
+  'language-not-supported': 'Speech recognition does not support this language.',
+};
 
-  const init = () => {
-    const r = new SpeechRecognitionCtor();
-    r.continuous = false;
-    r.interimResults = true;
-    r.maxAlternatives = 1;
-    r.lang = navigator.language || 'en-US';
-
-    r.onresult = (event: SpeechRecognitionEvent) => {
-      if (!resultCb) return;
-      let finalText = '';
-      let interimText = '';
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const result = event.results[i]!;
-        const text = Array.from(result)
-          .map((alt) => alt.transcript)
-          .join('');
-        if (result.isFinal) finalText += text;
-        else interimText += text;
-      }
-      if (finalText) resultCb(finalText, true);
-      else if (interimText) resultCb(interimText, false);
-    };
-
-    r.onerror = (event: SpeechRecognitionErrorEvent) => {
-      if (!errorCb) return;
-      errorCb(event.error);
-    };
-
-    r.onstart = () => {
-      if (startCb) startCb();
-    };
-
-    r.onend = () => {
-      if (endCb) endCb();
-    };
-
-    recognition = r;
-  };
-
-  init();
-
-  return {
-    get isSupported() {
-      return true;
-    },
-    get permissionState(): MicPermissionState {
-      // Web Speech API doesn't expose permission state directly; assume prompt until tried
-      return 'prompt';
-    },
-    requestPermission: async () => {
-      try {
-        recognition!.start();
-        recognition!.stop();
-        return 'granted';
-      } catch {
-        return 'denied';
-      }
-    },
-    start: async (options?: StartOptions) => {
-      if (!recognition) return;
-      if (options?.lang) recognition.lang = options.lang;
-      if (options?.continuous !== undefined) recognition.continuous = options.continuous;
-      if (options?.interimResults !== undefined) recognition.interimResults = options.interimResults;
-      if (options?.maxAlternatives !== undefined) recognition.maxAlternatives = options.maxAlternatives;
-      recognition.start();
-    },
-    stop: () => {
-      recognition?.stop();
-    },
-    abort: () => {
-      recognition?.abort?.();
-      recognition = null;
-      init();
-    },
-    onResult: (cb) => {
-      resultCb = cb;
-    },
-    onError: (cb) => {
-      errorCb = cb;
-    },
-    onStart: (cb) => {
-      startCb = cb;
-    },
-    onEnd: (cb) => {
-      endCb = cb;
-    },
-  };
+function recognitionConstructor(): (new () => Recognition) | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const scope = window as unknown as Record<string, (new () => Recognition) | undefined>;
+  return scope.SpeechRecognition ?? scope.webkitSpeechRecognition;
 }
 
-export function useSpeechInput(options?: StartOptions) {
-  const [isSupported, setIsSupported] = useState(false);
-  const [permissionState, setPermissionState] = useState<MicPermissionState>('prompt');
-  const [isListening, setIsListening] = useState(false);
+function detach(recognition: Recognition): void {
+  recognition.onresult = recognition.onerror = recognition.onstart = recognition.onend = null;
+  try {
+    recognition.abort();
+  } catch {
+    // Already stopped.
+  }
+}
+
+/** Dictation through the browser's speech recognition. Every error leaves it ready for another `start`. */
+export function useSpeechInput(options: SpeechInputOptions = {}) {
+  const [isSupported] = useState(() => recognitionConstructor() !== undefined);
+  const [permissionState, setPermissionState] = useState<MicPermissionState>(isSupported ? 'prompt' : 'unsupported');
+  const [micState, setMicState] = useState<MicState>(isSupported ? 'idle' : 'unsupported');
   const [transcript, setTranscript] = useState('');
   const [interimTranscript, setInterimTranscript] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [micState, setMicState] = useState<MicState>('idle');
 
-  const engineRef = useRef<SpeechEngine | null>(null);
-  const transcriptRef = useRef('');
+  const latest = useRef(options);
+  latest.current = options;
+  const active = useRef<Recognition | null>(null);
+  const stopTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  useEffect(() => {
-    const engine = createWebSpeechEngine();
-    if (!engine) {
-      setIsSupported(false);
-      setMicState('unsupported');
-      return;
-    }
-    setIsSupported(true);
-
-    engine.onResult((text, isFinal) => {
-      if (isFinal) {
-        transcriptRef.current = (transcriptRef.current + ' ' + text).trim();
-        setTranscript(transcriptRef.current);
-        setInterimTranscript('');
-      } else {
-        setInterimTranscript(text);
-      }
-    });
-
-    engine.onError((err) => {
-      setError(err);
-      setMicState('error');
-      setIsListening(false);
-    });
-
-    engine.onStart(() => {
-      setIsListening(true);
-      setMicState('listening');
-      setError(null);
-    });
-
-    engine.onEnd(() => {
-      setIsListening(false);
-      if (micState === 'listening') setMicState('idle');
-      else if (micState === 'processing') setMicState('idle');
-    });
-
-    engineRef.current = engine;
-    return () => {
-      engine.abort();
-    };
-  }, []);
-
-  const requestPermission = useCallback(async () => {
-    if (!engineRef.current) return 'denied';
-    const state = await engineRef.current.requestPermission();
-    setPermissionState(state);
-    return state;
-  }, []);
-
-  const start = useCallback(
-    async (opts?: StartOptions) => {
-      if (!engineRef.current) return;
-      setError(null);
-      setMicState('listening');
-      transcriptRef.current = '';
-      setTranscript('');
-      setInterimTranscript('');
-      try {
-        await engineRef.current.start(opts);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to start recording');
-        setMicState('error');
-      }
-    },
-    []
-  );
-
-  const stop = useCallback(() => {
-    if (!engineRef.current) return;
-    setMicState('processing');
-    engineRef.current.stop();
-  }, []);
-
-  const abort = useCallback(() => {
-    if (!engineRef.current) return;
-    setMicState('idle');
-    setIsListening(false);
+  const release = useCallback(() => {
+    clearTimeout(stopTimer.current);
+    const recognition = active.current;
+    active.current = null;
+    if (recognition) detach(recognition);
     setInterimTranscript('');
-    engineRef.current.abort();
   }, []);
+
+  useEffect(() => release, [release]);
+
+  const start = useCallback(async () => {
+    const Constructor = recognitionConstructor();
+    if (!Constructor || active.current) return;
+    const recognition = new Constructor();
+    recognition.continuous = latest.current.continuous ?? false;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+    recognition.lang = latest.current.lang ?? (navigator.language || 'en-US');
+
+    const fail = (message: string) => {
+      release();
+      setError(message);
+      setMicState('error');
+    };
+    let settled = 0;
+    recognition.onstart = () => setPermissionState('granted');
+    recognition.onresult = (event) => {
+      let interim = '';
+      for (let i = Math.min(event.resultIndex, settled); i < event.results.length; i++) {
+        const result = event.results[i]!;
+        const text = result[0]?.transcript ?? '';
+        if (!result.isFinal) {
+          interim += text;
+        } else if (i >= settled) {
+          settled = i + 1;
+          const phrase = text.trim();
+          if (!phrase) continue;
+          setTranscript((before) => `${before} ${phrase}`.trim());
+          latest.current.onFinalTranscript?.(phrase);
+        }
+      }
+      setInterimTranscript(interim.trim());
+    };
+    recognition.onerror = ({ error: code }) => {
+      if (code === 'not-allowed') setPermissionState('denied');
+      if (code === 'aborted') return;
+      fail(ERROR_MESSAGES[code] ?? 'Voice input stopped unexpectedly. Try again.');
+    };
+    recognition.onend = () => {
+      release();
+      setMicState('idle');
+    };
+
+    active.current = recognition;
+    setError(null);
+    setTranscript('');
+    setInterimTranscript('');
+    setMicState('listening');
+    try {
+      recognition.start();
+    } catch {
+      fail('Voice input could not start. Try again.');
+    }
+  }, [release]);
+
+  /** Ends listening and keeps what was said: the last phrase still arrives. */
+  const stop = useCallback(() => {
+    const recognition = active.current;
+    if (!recognition) return;
+    setMicState('processing');
+    clearTimeout(stopTimer.current);
+    stopTimer.current = setTimeout(() => {
+      release();
+      setMicState('idle');
+    }, STOP_TIMEOUT_MS);
+    recognition.stop();
+  }, [release]);
+
+  /** Ends listening and drops anything not settled yet. */
+  const abort = useCallback(() => {
+    if (!active.current) return;
+    release();
+    setMicState('idle');
+  }, [release]);
 
   const clear = useCallback(() => {
-    transcriptRef.current = '';
     setTranscript('');
     setInterimTranscript('');
     setError(null);
-    setMicState('idle');
+    setMicState((before) => (before === 'error' ? 'idle' : before));
   }, []);
 
   const toggle = useCallback(async () => {
-    if (isListening) {
-      stop();
-    } else {
-      const state = await requestPermission();
-      if (state === 'granted') {
-        await start(options);
-      } else {
-        setPermissionState(state);
-        setMicState('error');
-        setError('Microphone permission denied');
-      }
-    }
-  }, [isListening, requestPermission, start, options]);
-
-  // Auto-stop after silence timeout — handled by Web Speech API continuous=false
-  // When final result arrives, transition from processing to idle
-  useEffect(() => {
-    if (micState === 'processing' && transcript && !isListening) {
-      setMicState('idle');
-    }
-  }, [transcript, micState, isListening]);
+    if (active.current) stop();
+    else await start();
+  }, [start, stop]);
 
   return {
     isSupported,
     permissionState,
-    isListening,
+    isListening: micState === 'listening',
     transcript,
     interimTranscript,
     micState,
@@ -312,6 +188,5 @@ export function useSpeechInput(options?: StartOptions) {
     abort,
     clear,
     toggle,
-    requestPermission,
   };
 }
