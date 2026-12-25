@@ -1,0 +1,21 @@
+{
+  "name": "@acp/ai-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Holds the AI provider key, knows who has paid, and keeps the spending limits.",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx scripts/dev.ts",
+    "check:worker": "tsx scripts/check-worker.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src test scripts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@acp/agent-runtime": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "vitest": "^3.2.7"
+  }
+}

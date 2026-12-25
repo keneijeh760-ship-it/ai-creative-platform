@@ -32,3 +32,8 @@ reference/caprocket/
 reference/aicut/
 reference/kinoklip/
 reference/picasso/
+
+# Local test data of the AI server
+apps/ai-server/.data/
+apps/ai-server/.wrangler/
+apps/ai-server/.dev.vars
