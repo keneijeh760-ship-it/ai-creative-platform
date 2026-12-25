@@ -13,6 +13,7 @@ import {
   type TrackRole,
   type TrackView,
 } from '@acp/contracts';
+import { DEFAULT_FRAME_SHAPE, frameShape, type FrameSize } from '@acp/media-local';
 import { assertLocalProjectId, LocalProjectError, type LocalProjectStore } from './local-projects';
 import {
   applyAddTrack,
@@ -48,6 +49,7 @@ import {
   syncLinkedClipIds,
 } from './local-timeline-ops';
 import { applyEditActions, parseEditBatchPayload } from './local-edit-batch';
+import { applySetFrame, parseFrameShape, parseSetFramePayload, withFrameSize } from './local-frame-shape';
 import { ZERO, addRational, compareRational, subtractRational } from './local-rational';
 
 export const LOCAL_CONTENT_SCHEMA_VERSION = 1;
@@ -449,6 +451,56 @@ export class LocalProjectContentStore {
     });
   }
 
+  /**
+   * Gives a new project its shape. This is part of creating it, so it is recorded but is not an undo step. The default
+   * shape writes nothing.
+   */
+  async startWithShape(projectIdInput: unknown, shapeInput: unknown): Promise<LocalProjectContent> {
+    const projectId = assertLocalProjectId(projectIdInput);
+    const shape = parseFrameShape(shapeInput);
+    return this.serial(projectId, async () => {
+      await this.projects.get(projectId);
+      await this.recover(projectId);
+      const current = await this.readOrBootstrap(projectId);
+      if (current.revision !== 0) throw new LocalProjectError('This project was already started.', 'INVALID_INPUT');
+      if (shape === DEFAULT_FRAME_SHAPE) return current;
+      await this.commit(
+        projectId,
+        current,
+        { ...withFrameSize(current, frameShape(shape)!), revision: 1 },
+        // The journal format is fixed. This record type is the one for changes that are not undo steps.
+        { commandType: 'RecordLocalAssets', payload: { assetIds: [] }, inverse: { type: 'RemoveLocalAssets', payload: { assetIds: [] } } },
+        { kind: 'none' },
+      );
+      return this.readValidContent(projectId);
+    });
+  }
+
+  /**
+   * Changes the shape of the video, how clips fill it, or both, as one undo step. The journal format has no record type
+   * for this, so it is stored as an edit batch without actions. Undo and redo use the recorded results, not the actions.
+   */
+  async setFrame(projectIdInput: unknown, payloadInput: unknown): Promise<LocalProjectContent> {
+    const projectId = assertLocalProjectId(projectIdInput);
+    const payload = parseSetFramePayload(payloadInput);
+    return this.serial(projectId, async () => {
+      await this.projects.get(projectId);
+      await this.recover(projectId);
+      const current = await this.readOrBootstrap(projectId);
+      if (payload.baseRevision !== current.revision) throw new LocalProjectError('The timeline changed at the same time. Choose the shape again.', 'INVALID_INPUT');
+      const content = applySetFrame(current, payload);
+      if (JSON.stringify(content.composition) === JSON.stringify(current.composition)) return current;
+      await this.commit(
+        projectId,
+        current,
+        content,
+        { commandType: 'ApplyEditBatch', payload: { baseRevision: payload.baseRevision, actions: [] }, inverse: restoreInverse(current) },
+        { kind: 'edit' },
+      );
+      return this.readValidContent(projectId);
+    });
+  }
+
   /** Captions for several clips as one journal entry and one undo step. */
   async setCaptions(projectIdInput: unknown, payloadInput: unknown): Promise<LocalProjectContent> {
     return this.applyEdit(projectIdInput, 'SetCaptions', payloadInput, parseSetCaptionsPayload, (current, payload) => {
@@ -470,7 +522,8 @@ export class LocalProjectContentStore {
       if (!operationId) throw new LocalProjectError('There is nothing to undo.', 'INVALID_INPUT');
       const operation = journal.operations.find((item) => item.id === operationId && item.status === 'committed');
       if (!operation?.inverse) throw new LocalProjectError('The latest local edit cannot be undone.', 'INVALID_INPUT');
-      const next = applyInverse(current, operation.inverse, this.createId);
+      const undone = applyInverse(current, operation.inverse, this.createId);
+      const next = operation.commandType === 'ApplyEditBatch' ? withFrameSize(undone, frameSizeBefore(journal, operation) ?? undone.composition) : undone;
       next.revision = current.revision + 1;
       await this.commit(
         projectId,
@@ -1725,6 +1778,15 @@ function applyInverse(current: LocalProjectContent, inverse: Record<string, unkn
   throw new LocalProjectError('The latest local edit cannot be undone.', 'INVALID_INPUT');
 }
 
+/**
+ * Every record holds the full result of its edit, so the size before an edit is in the record that came before it. A
+ * project without any record is one that was created in the default shape. Null when that history was lost.
+ */
+function frameSizeBefore(journal: LocalProjectJournal, operation: LocalJournalOperation): FrameSize | null {
+  const previous = journal.operations.find((item) => item.status === 'committed' && item.revision === operation.baseRevision);
+  return previous?.nextContent.composition ?? (operation.baseRevision === 0 ? frameShape(DEFAULT_FRAME_SHAPE)! : null);
+}
+
 function reapplyOperation(current: LocalProjectContent, operation: LocalJournalOperation, createId: () => string): LocalProjectContent {
   if (operation.commandType === 'AddClip') {
     const clipId = typeof operation.payload.clipId === 'string' ? operation.payload.clipId : removeClipId(operation.inverse);
@@ -1764,7 +1826,8 @@ function reapplyOperation(current: LocalProjectContent, operation: LocalJournalO
   if (operation.commandType === 'ApplyEditBatch' || operation.commandType === 'SetCaptions') {
     // The recorded result already holds every generated id, so redo never replays the actions.
     const { composition, linkGroups } = operation.nextContent;
-    return { ...current, composition: { ...current.composition, tracks: composition.tracks }, linkGroups };
+    const { width, height, tracks } = composition;
+    return { ...current, composition: { ...current.composition, width, height, tracks }, linkGroups };
   }
   throw new LocalProjectError('The latest undone edit cannot be redone.', 'INVALID_INPUT');
 }

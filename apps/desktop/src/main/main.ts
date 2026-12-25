@@ -9,6 +9,7 @@ import { contentSecurityPolicy, loadMainConfig } from './config';
 import { installCrashLogging, recordCrash } from './crash-log';
 import { assertAllowedDownloadUrl, saveRemoteFile } from './downloads';
 import { assertIpcUuid, parseEditRange, parseInstruction, parseRenderComposition, userFacingError } from './ipc-validation';
+import { parseFrameShape } from './local-frame-shape';
 import { LocalMediaStore } from './local-media';
 import { LocalProjectContentStore } from './local-project-content';
 import { LocalProjectStore } from './local-projects';
@@ -194,11 +195,14 @@ function registerIpc(): void {
     if (!localProjects) throw new Error('Local project store not ready');
     return parseLocalProjectList(await localProjects.list());
   });
-  handle(IPC.localProjectsCreate, async (event, name: unknown) => {
+  handle(IPC.localProjectsCreate, async (event, name: unknown, shapeInput: unknown) => {
     assertTrustedSender(event);
-    if (!localProjects) throw new Error('Local project store not ready');
+    if (!localProjects || !localContent) throw new Error('Local project store not ready');
     try {
-      return parseLocalProjectView(await localProjects.create(parseLocalProjectName(name)));
+      const shape = shapeInput === undefined ? null : parseFrameShape(shapeInput);
+      const project = await localProjects.create(parseLocalProjectName(name));
+      if (shape) await localContent.startWithShape(project.projectId, shape);
+      return parseLocalProjectView(project);
     } catch (error) {
       throw userFacingError(error);
     }
@@ -470,6 +474,15 @@ function registerIpc(): void {
     if (!localContent) throw new Error('Local project content store not ready');
     try {
       return parseLocalProjectContentView(await localContent.setTrackState(parseLocalProjectId(projectId), parseLocalEditInput(payload, 'SetTrackState')));
+    } catch (error) {
+      throw userFacingError(error);
+    }
+  });
+  handle(IPC.localProjectSetFrame, async (event, projectId: unknown, payload: unknown) => {
+    assertTrustedSender(event);
+    if (!localContent) throw new Error('Local project content store not ready');
+    try {
+      return parseLocalProjectContentView(await localContent.setFrame(parseLocalProjectId(projectId), parseLocalEditInput(payload, 'SetFrame')));
     } catch (error) {
       throw userFacingError(error);
     }

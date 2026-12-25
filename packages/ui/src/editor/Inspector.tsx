@@ -11,6 +11,7 @@ import {
   useState,
 } from 'react';
 import { Icon } from '../components/icons';
+import { fillScale } from '../../../media-local/src/frame-layout';
 import { Button, formatDate } from '../components/primitives';
 import type { LocalMediaAsset } from '../platform';
 import { useSession } from '../session';
@@ -192,6 +193,11 @@ function ClipInspector({
   const gain = effects.audio?.gainDb ?? 0;
   const duck = effects.audio?.duckUnderBrollDb;
   const zoomed = transform.scale > 1;
+  const fill = asset?.width && asset.height ? fillScale({ width: asset.width, height: asset.height }, composition) : 1;
+  const setFraming = (scale: number) => {
+    setTransform({ scale });
+    release();
+  };
   const name = asset?.fileName ?? clip.label ?? 'Clip';
 
   return (
@@ -215,6 +221,23 @@ function ClipInspector({
         {tab === 'video' ? (
           <fieldset disabled={locked} className="ed-fieldset">
             <Section title="Transform" onReset={effects.transform ? () => resetSection('transform') : null}>
+              {fill > 1 ? (
+                <div className="ed-row">
+                  <span>Framing</span>
+                  <span className="ed-choice" role="group" aria-label="Framing">
+                    <button type="button" aria-pressed={!zoomed} onClick={() => setFraming(1)}>
+                      Fit
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={Math.abs(transform.scale - fill) < 0.006}
+                      onClick={() => setFraming(fill)}
+                    >
+                      Fill
+                    </button>
+                  </span>
+                </div>
+              ) : null}
               <SliderField
                 label="Zoom"
                 unit="%"
@@ -249,7 +272,11 @@ function ClipInspector({
                 onCommit={release}
               />
               {!zoomed ? (
-                <p className="ed-hint">Zoom in to choose which part of the picture to show.</p>
+                <p className="ed-hint">
+                  {fill > 1
+                    ? 'Fit shows the whole picture on black. Fill crops it to cover the frame.'
+                    : 'Zoom in to choose which part of the picture to show.'}
+                </p>
               ) : null}
             </Section>
             <Section title="Color" onReset={effects.color ? () => resetSection('color') : null}>

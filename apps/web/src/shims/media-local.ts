@@ -4,4 +4,5 @@
  */
 export * from '../../../../packages/media-local/src/types';
 export * from '../../../../packages/media-local/src/timeline-actions';
+export * from '../../../../packages/media-local/src/frame-layout';
 export { runLocalEditAgentLoop } from '../../../../packages/media-local/src/agent-tools';

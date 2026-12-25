@@ -1,4 +1,5 @@
 import type { ClipCaptions, ClipColorEffects, ClipEffects } from '@acp/contracts';
+import { captionLayout, wrapCaption } from '../../../../packages/media-local/src/frame-layout';
 import { colorMatrix, isNeutralColor } from '../../../../packages/ui/src/editor/composition';
 
 const VERTEX = `#version 300 es
@@ -76,27 +77,6 @@ export interface Picture {
   draw(context: OffscreenCanvasRenderingContext2D, x: number, y: number, width: number, height: number): void;
 }
 
-/** Matches the styles the desktop export burns in, at 1080p size. */
-const CAPTION_STYLE: Record<ClipCaptions['preset'], { size: number; outline: number; bottom: number; side: number; font: string }> = {
-  hormozi_pop: { size: 72, outline: 4, bottom: 120, side: 80, font: '900 {size}px "Arial Black", Arial, sans-serif' },
-  clean_lower: { size: 42, outline: 2, bottom: 60, side: 40, font: '400 {size}px Arial, sans-serif' },
-};
-
-function wrap(context: OffscreenCanvasRenderingContext2D, text: string, width: number): string[] {
-  return text.split('\n').flatMap((paragraph) => {
-    const lines: string[] = [];
-    let line = '';
-    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
-      const next = line ? `${line} ${word}` : word;
-      if (line && context.measureText(next).width > width) {
-        lines.push(line);
-        line = word;
-      } else line = next;
-    }
-    return [...lines, line];
-  });
-}
-
 /** Draws one finished frame: picture fitted on black, then zoom, colour and caption, in the order the preview uses. */
 export class Compositor {
   readonly canvas: OffscreenCanvas;
@@ -104,8 +84,8 @@ export class Compositor {
   private colors: ColorPass | null = null;
 
   constructor(
-    private readonly width: number,
-    private readonly height: number,
+    readonly width: number,
+    readonly height: number,
   ) {
     this.canvas = new OffscreenCanvas(width, height);
     const context = this.canvas.getContext('2d', { alpha: false });
@@ -141,22 +121,32 @@ export class Compositor {
   }
 
   private caption(preset: ClipCaptions['preset'], text: string): void {
-    const { context, width, height } = this;
-    const style = CAPTION_STYLE[preset];
-    const scale = height / 1080;
-    const size = style.size * scale;
-    context.font = style.font.replace('{size}', String(size));
+    const { context, width } = this;
+    const layout = captionLayout(preset, this);
+    const scale = width / layout.frameWidth;
+    context.font = `${layout.weight} ${layout.fontSize}px "${layout.family}", Arial, sans-serif`;
+    context.fontKerning = 'none';
     context.textAlign = 'center';
     context.textBaseline = 'alphabetic';
     context.lineJoin = 'round';
-    context.lineWidth = style.outline * 2 * scale;
-    context.strokeStyle = '#000';
-    context.fillStyle = '#fff';
-    const lines = wrap(context, text, width - style.side * 2 * scale);
-    lines.forEach((line, i) => {
-      const y = height - style.bottom * scale - (lines.length - 1 - i) * size * 1.15 - size * 0.2;
-      context.strokeText(line, width / 2, y);
-      context.fillText(line, width / 2, y);
-    });
+    context.lineWidth = layout.outline * 2;
+    const lines = wrapCaption(text, layout.frameWidth - 2 * layout.side, (line) => context.measureText(line).width);
+    const top = layout.frameHeight - layout.bottom - lines.length * layout.lineHeight;
+    context.save();
+    context.scale(scale, scale);
+    // The shadow lies under the text of every line.
+    for (const shadow of [true, false]) {
+      const offset = shadow ? layout.shadow : 0;
+      context.globalAlpha = shadow ? layout.shadowOpacity : 1;
+      context.strokeStyle = '#000';
+      context.fillStyle = shadow ? '#000' : '#fff';
+      lines.forEach((line, i) => {
+        const x = layout.frameWidth / 2 + offset;
+        const y = top + i * layout.lineHeight + layout.ascent + offset;
+        context.strokeText(line, x, y);
+        if (!shadow) context.fillText(line, x, y);
+      });
+    }
+    context.restore();
   }
 }

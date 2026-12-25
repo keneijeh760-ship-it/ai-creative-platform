@@ -1,4 +1,5 @@
 import type { ClipEffects, CompositionView, MediaIndex, TimelineEditAction } from '@acp/contracts';
+import type { FrameShapeId } from '../../media-local/src/frame-layout';
 import type { AgentApi } from './agent/types';
 
 /**
@@ -176,7 +177,7 @@ export interface PlatformAdapter {
   cancelLocalRender?(jobId: string): Promise<void>;
   exportLocalRender?(jobId: string): Promise<{ saved: boolean; path: string | null }>;
   listLocalProjects?(): Promise<LocalProjectList>;
-  createLocalProject?(name: string): Promise<LocalProjectManifest>;
+  createLocalProject?(name: string, shape?: FrameShapeId): Promise<LocalProjectManifest>;
   renameLocalProject?(projectId: string, name: string): Promise<LocalProjectManifest>;
   getLocalProject?(projectId: string): Promise<LocalProjectManifest>;
   /** Removes the project and its copies of media for good. Hosts that keep originals in place may leave it out. */
@@ -233,6 +234,8 @@ export interface PlatformAdapter {
   getLocalWaveform?(projectId: string, assetId: string): Promise<LocalWaveformView | null>;
   setLocalClipEffects?(projectId: string, payload: { clipId: string; effects: ClipEffects | null }): Promise<LocalProjectContentView>;
   setLocalTrackState?(projectId: string, payload: { trackId: string; muted?: boolean; locked?: boolean }): Promise<LocalProjectContentView>;
+  /** Shape of the video, how every clip fills it, or both, as one undo step. */
+  setLocalFrame?(projectId: string, payload: { baseRevision: number; shape?: FrameShapeId; framing?: 'fit' | 'fill' }): Promise<LocalProjectContentView>;
   /** All-or-nothing: one journal entry, one undo. Rejects when `baseRevision` is stale or an action is unsupported. */
   applyLocalEditBatch?(projectId: string, payload: { baseRevision: number; actions: TimelineEditAction[] }): Promise<LocalProjectContentView>;
 }

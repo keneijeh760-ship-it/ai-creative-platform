@@ -1,4 +1,5 @@
 import type { ClipEffects, CompositionView, MediaIndex, TimelineEditAction } from '@acp/contracts';
+import type { FrameShapeId } from '@acp/media-local';
 import type { AgentApi } from '@acp/ui';
 
 /** Shape of `window.acp`, the only API the renderer gets from the preload script. */
@@ -170,7 +171,7 @@ export interface DesktopBridge {
   cancelLocalRender(jobId: string): Promise<void>;
   exportLocalRender(jobId: string): Promise<{ saved: boolean; path: string | null }>;
   listLocalProjects(): Promise<LocalProjectList>;
-  createLocalProject(name: string): Promise<LocalProjectManifest>;
+  createLocalProject(name: string, shape?: FrameShapeId): Promise<LocalProjectManifest>;
   renameLocalProject(projectId: string, name: string): Promise<LocalProjectManifest>;
   getLocalProject(projectId: string): Promise<LocalProjectManifest>;
   getLocalProjectContent(projectId: string): Promise<LocalProjectContentView>;
@@ -202,6 +203,8 @@ export interface DesktopBridge {
   getLocalWaveform(projectId: string, assetId: string): Promise<LocalWaveformView | null>;
   setLocalClipEffects(projectId: string, payload: { clipId: string; effects: ClipEffects | null }): Promise<LocalProjectContentView>;
   setLocalTrackState(projectId: string, payload: { trackId: string; muted?: boolean; locked?: boolean }): Promise<LocalProjectContentView>;
+  /** Shape of the video, how every clip fills it, or both, as one undo step. */
+  setLocalFrame(projectId: string, payload: { baseRevision: number; shape?: FrameShapeId; framing?: 'fit' | 'fill' }): Promise<LocalProjectContentView>;
   /** All-or-nothing: one journal entry, one undo. Rejects when `baseRevision` is stale or an action is unsupported. */
   applyLocalEditBatch(projectId: string, payload: { baseRevision: number; actions: TimelineEditAction[] }): Promise<LocalProjectContentView>;
 }
@@ -255,6 +258,7 @@ export const IPC = {
   localProjectRepairLinks: 'acp:local-projects:repair-links',
   localProjectSetClipEffects: 'acp:local-projects:set-clip-effects',
   localProjectSetTrackState: 'acp:local-projects:set-track-state',
+  localProjectSetFrame: 'acp:local-projects:set-frame',
   localProjectApplyBatch: 'acp:local-projects:apply-batch',
   localDirectorStatus: 'acp:local-edit:director-status',
   localEditCancel: 'acp:local-edit:cancel',

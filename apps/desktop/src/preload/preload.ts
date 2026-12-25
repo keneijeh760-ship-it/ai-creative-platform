@@ -59,8 +59,8 @@ const bridge: DesktopBridge = {
   exportLocalRender: (jobId) =>
     invoke(IPC.localRenderExport, jobId) as Promise<{ saved: boolean; path: string | null }>,
   listLocalProjects: async () => parseLocalProjectList(await invoke(IPC.localProjectsList)) as LocalProjectList,
-  createLocalProject: async (name) =>
-    parseLocalProjectView(await invoke(IPC.localProjectsCreate, parseLocalProjectName(name))) as LocalProjectManifest,
+  createLocalProject: async (name, shape) =>
+    parseLocalProjectView(await invoke(IPC.localProjectsCreate, parseLocalProjectName(name), shape)) as LocalProjectManifest,
   renameLocalProject: async (projectId, name) =>
     parseLocalProjectView(
       await invoke(IPC.localProjectsRename, parseLocalProjectId(projectId), parseLocalProjectName(name)),
@@ -141,6 +141,10 @@ const bridge: DesktopBridge = {
   setLocalTrackState: async (projectId, payload) =>
     parseLocalProjectContentView(
       await invoke(IPC.localProjectSetTrackState, parseLocalProjectId(projectId), parseLocalEditInput(payload, 'SetTrackState')),
+    ) as LocalProjectContentView,
+  setLocalFrame: async (projectId, payload) =>
+    parseLocalProjectContentView(
+      await invoke(IPC.localProjectSetFrame, parseLocalProjectId(projectId), parseLocalEditInput(payload, 'SetFrame')),
     ) as LocalProjectContentView,
   applyLocalEditBatch: async (projectId, payload) =>
     parseLocalProjectContentView(

@@ -57,7 +57,7 @@ type DeviceMediaBinding = LocalMediaAsset & {
 
 const EDIT_CANCELLED = 'Edit request cancelled';
 /** Part of the render cache key. Raise it when the renderer changes what it produces. */
-const RENDERER_VERSION = 3;
+const RENDERER_VERSION = 4;
 const MAX_FINISHED_RENDERS = 5;
 const MAX_PROPOSALS = 20;
 const STALE_CACHE_MS = 7 * 24 * 60 * 60 * 1000;

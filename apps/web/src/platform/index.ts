@@ -50,7 +50,11 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
     saveFile: () => Promise.reject(new Error('Cloud files are not available in the browser version.')),
 
     listLocalProjects: () => projects.list(),
-    createLocalProject: (name) => projects.create(name),
+    async createLocalProject(name, shape) {
+      const project = await projects.create(name);
+      if (shape) await locked(project.projectId, () => contents.startWithShape(project.projectId, shape));
+      return project;
+    },
     renameLocalProject: (projectId, name) => locked(projectId, () => projects.updateName(projectId, name)),
     getLocalProject: (projectId) => projects.get(projectId),
     deleteLocalProject: (projectId) =>
@@ -76,6 +80,7 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
     unlinkLocalClips: edit('unlinkClips'),
     setLocalClipEffects: edit('setClipEffects') as (projectId: string, payload: { clipId: string; effects: ClipEffects | null }) => ReturnType<typeof open>,
     setLocalTrackState: edit('setTrackState'),
+    setLocalFrame: edit('setFrame'),
     applyLocalEditBatch: edit('applyBatch'),
     repairLocalLinks: (projectId) => locked(projectId, () => contents.repairLinks(projectId)),
     undoLocalEdit: (projectId) => locked(projectId, () => contents.undo(projectId)),

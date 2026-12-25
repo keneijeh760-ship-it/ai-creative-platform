@@ -1,6 +1,7 @@
 import { rationalToSeconds } from '@acp/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
+import { DEFAULT_FRAME_SHAPE, FRAME_SHAPES, type FrameShapeId } from '../../../media-local/src/frame-layout';
 import { clipEnd, clipStart, displayTracks, shortDuration } from '../editor/composition';
 import { IconButton, TooltipLayer } from '../editor/controls';
 import { filmFrames, frameAt } from '../editor/mediaArtwork';
@@ -253,8 +254,9 @@ function CreateLocalProjectDialog({
 }) {
   const { platform } = useSession();
   const [name, setName] = useState('');
+  const [shape, setShape] = useState<FrameShapeId>(DEFAULT_FRAME_SHAPE);
   const create = useMutation({
-    mutationFn: () => platform.createLocalProject!(name.trim() || 'Untitled Project'),
+    mutationFn: () => platform.createLocalProject!(name.trim() || 'Untitled Project', shape),
     onSuccess: (project) => onCreated(project.projectId),
   });
 
@@ -291,6 +293,28 @@ function CreateLocalProjectDialog({
             />
           )}
         </Field>
+        <fieldset className="shape-choice">
+          <legend>Shape</legend>
+          {FRAME_SHAPES.map((item) => (
+            <label key={item.id}>
+              <input
+                type="radio"
+                name="shape"
+                value={item.id}
+                checked={shape === item.id}
+                onChange={() => setShape(item.id)}
+              />
+              <span className="shape-frame" aria-hidden="true">
+                <span style={{ aspectRatio: `${item.width} / ${item.height}` }} />
+              </span>
+              <span>
+                {item.label} {item.id}
+              </span>
+              <small>{item.use}</small>
+            </label>
+          ))}
+        </fieldset>
+        <p className="field-hint">You can change the shape later in the editor.</p>
       </form>
     </Modal>
   );
