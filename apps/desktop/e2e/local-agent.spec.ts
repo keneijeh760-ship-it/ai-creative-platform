@@ -1,0 +1,97 @@
+import { join } from 'node:path';
+import { type ElectronApplication, type Page, expect, test } from '@playwright/test';
+import {
+  allClips,
+  at,
+  bridge,
+  createProject,
+  launchApp,
+  makeVideo,
+  newUserDataDir,
+  openProject,
+} from './support';
+
+/** The assistant panel in the local editor: propose, reject, apply, undo and stale handling through the real UI. */
+
+let app: ElectronApplication;
+let page: Page;
+let projectId: string;
+
+test.beforeEach(async () => {
+  const dir = await newUserDataDir();
+  ({ app, page } = await launchApp(dir, { env: { ACP_LOCAL_DIRECTOR_MODE: 'mock' } }));
+  const project = await createProject(app, page, 'Assistant', [await makeVideo(join(dir, 'clip.mp4'), 6)]);
+  projectId = project.projectId;
+  await bridge(page, 'addLocalClip', projectId, { assetId: project.assets[0]!.id, trackKind: 'VIDEO' });
+  await openProject(page, 'Assistant');
+});
+test.afterEach(async () => {
+  await app.close();
+});
+
+const assistant = () => page.getByRole('region', { name: 'Assistant', exact: true });
+const apply = () => assistant().getByRole('button', { name: 'Apply', exact: true });
+const reject = () => assistant().getByRole('button', { name: 'Reject', exact: true });
+
+async function send(text: string): Promise<void> {
+  // Narrow windows start with the panel closed.
+  const toggle = page.getByRole('button', { name: 'Assistant panel', exact: true });
+  if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click();
+  await assistant().getByRole('textbox', { name: 'Ask the assistant to edit' }).fill(text);
+  await assistant().getByRole('button', { name: 'Send', exact: true }).click();
+}
+
+async function ask(text: string): Promise<void> {
+  await send(text);
+  await expect(apply()).toBeVisible({ timeout: 30_000 });
+}
+
+test('rejecting a proposal leaves the project untouched', async () => {
+  const before = await bridge(page, 'getLocalProjectContent', projectId);
+  await ask('Keep from 1s to 3s');
+  await reject().click();
+  await expect(apply()).toHaveCount(0);
+  expect(await bridge(page, 'getLocalProjectContent', projectId)).toEqual(before);
+});
+
+test('an applied proposal is undone with one Undo', async () => {
+  const before = await bridge(page, 'getLocalProjectContent', projectId);
+  await ask('Keep from 1s to 3s');
+  await apply().click();
+  await expect
+    .poll(async () => (await bridge(page, 'getLocalProjectContent', projectId)).revision)
+    .toBeGreaterThan(before.revision);
+  await expect(apply()).toHaveCount(0);
+  expect(allClips(await bridge(page, 'getLocalProjectContent', projectId))).not.toEqual(allClips(before));
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect
+    .poll(async () => allClips(await bridge(page, 'getLocalProjectContent', projectId)))
+    .toEqual(allClips(before));
+});
+
+test('a proposal made before another edit is refused', async () => {
+  await ask('Keep from 1s to 3s');
+  const clip = allClips(await bridge(page, 'getLocalProjectContent', projectId))[0]!;
+  const moved = await bridge(page, 'moveLocalClip', projectId, { clipId: clip.id, start: at(2) });
+  await apply().click();
+  await expect(assistant().getByRole('alert')).toContainText(
+    'The timeline changed after this edit was prepared.',
+  );
+  await expect(apply()).toHaveCount(0);
+  expect(await bridge(page, 'getLocalProjectContent', projectId)).toEqual(moved);
+});
+
+test('mock output is labelled as mock', async () => {
+  await ask('Keep from 1s to 3s');
+  await expect(assistant().getByText('Mock planner, not AI')).toBeVisible();
+});
+
+test('a request it cannot carry out gets a plain answer and changes nothing', async () => {
+  const before = await bridge(page, 'getLocalProjectContent', projectId);
+  await send('Tighten this clip');
+  const answer = assistant().getByRole('alert');
+  await expect(answer).toBeVisible({ timeout: 30_000 });
+  await expect(answer).not.toContainText('Error invoking remote method');
+  await expect(apply()).toHaveCount(0);
+  expect(await bridge(page, 'getLocalProjectContent', projectId)).toEqual(before);
+});
