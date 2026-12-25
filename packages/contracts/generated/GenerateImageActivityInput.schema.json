@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "generationId": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    },
+    "variationIndex": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "provider": {
+      "type": "string"
+    },
+    "modelKey": {
+      "type": "string"
+    },
+    "prompt": {
+      "type": "string"
+    },
+    "negativePrompt": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "aspectRatio": {
+      "type": "string",
+      "enum": [
+        "1:1",
+        "16:9",
+        "9:16",
+        "4:3",
+        "3:4"
+      ]
+    },
+    "width": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+    },
+    "height": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "storage": {
+      "type": "object",
+      "properties": {
+        "bucket": {
+          "type": "string"
+        },
+        "objectKey": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "bucket",
+        "objectKey"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "generationId",
+    "variationIndex",
+    "provider",
+    "modelKey",
+    "prompt",
+    "negativePrompt",
+    "aspectRatio",
+    "width",
+    "height",
+    "seed",
+    "storage"
+  ],
+  "additionalProperties": false
+}

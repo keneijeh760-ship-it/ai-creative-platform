@@ -1,45 +1,40 @@
 # Database Design
 
+The authoritative schema is `apps/api/prisma/schema.prisma` plus migrations in `apps/api/prisma/migrations`. `infra/local/schema.sql` is superseded.
+
 ## Principles
+- PostgreSQL is the system of record; media bytes live in object storage.
+- UUID primary keys, UTC timestamps, integer credits, integer minor currency units for provider cost.
+- Constraints Prisma cannot express are added as SQL in migrations (exactly-one-owner CHECKs, non-negative balances, append-only ledger trigger).
+- Every project mutation is recorded in `project_operations`.
 
-- PostgreSQL is the source of truth for business and generation state.
-- Store media bytes in S3; store object keys and metadata in PostgreSQL.
-- Use UUID primary keys.
-- Use UTC timestamps.
-- Use integer minor currency units for money (e.g. cents), never floating-point currency.
-- Credits are ledger-based. `credit_accounts.balance` is a cached balance, not the accounting record.
-- All credit mutations must occur in a DB transaction and have an idempotency key.
-- Use soft deletion only where product/legal requirements call for it; implement user data deletion separately.
+## Entity groups
 
-## Core entities
-
-| Entity | Responsibility |
+| Group | Tables |
 |---|---|
-| users | Individual identity/profile |
-| organizations | Workspace / customer account |
-| memberships | User-to-organization role |
-| projects | Creative workspace |
-| assets | Uploaded and generated media metadata |
-| model_providers | Provider integration configuration |
-| models | Supported model catalogue and capabilities |
-| generations | Customer-facing generation request/state |
-| generation_attempts | Individual provider execution attempts |
-| credit_accounts | Cached available/reserved credit totals |
-| credit_transactions | Immutable credit ledger |
-| subscriptions | Billing provider subscription state |
-| usage_records | Provider cost and resource usage |
-| webhook_events | Idempotent inbound webhook processing |
+| Identity | `users`, `refresh_tokens`, `email_verification_tokens` |
+| Tenancy | `organizations`, `organization_roles`, `organization_memberships`, `project_shares` |
+| Project Graph v1 | `projects`, `project_briefs`, `brief_interpretations`, `creative_directions`, `generations`, `generation_input_assets`, `generation_attempts`, `assets` |
+| Commands and locking | `project_operations`, `project_edit_leases` |
+| AI | `ai_models`, `agent_runs` |
+| Billing | `plans`, `billing_accounts`, `credit_ledger_entries`, `credit_reservations`, `usage_records` |
+| Infrastructure | `outbox_events`, `audit_events` |
 
-## Status lifecycle
+## Key invariants
+- `projects`: exactly one of `owner_user_id`, `owner_organization_id` (CHECK).
+- `billing_accounts`: exactly one of `owner_user_id`, `owner_organization_id` (CHECK, each UNIQUE).
+- `billing_accounts.available_credits >= 0`, `reserved_credits >= 0` (hard limit).
+- `credit_ledger_entries`: UPDATE/DELETE rejected by trigger; `idempotency_key` UNIQUE.
+- `credit_reservations.generation_id` UNIQUE (one reservation per job).
+- `project_operations`: UNIQUE(`project_id`, `revision`) and UNIQUE(`project_id`, `idempotency_key`).
+- `generations`: UNIQUE(`requested_by_id`, `idempotency_key`).
+- `creative_directions`: at most one `APPROVED` per project (partial unique index).
+- `assets.object_key` UNIQUE.
 
-Generation: `QUEUED -> RUNNING -> SUCCEEDED | FAILED | CANCELED`
-
-Asset: `PENDING_UPLOAD -> PROCESSING -> READY | FAILED | DELETED`
-
-Credit reservation: `RESERVED -> CAPTURED | RELEASED`
-
-Keep provider-native statuses in `generation_attempts.provider_status`; do not let provider status strings leak into the core product state machine.
-
-## Initial SQL schema
-
-See `infra/local/schema.sql`. It is a relational starting point; apply it through a versioned migration system, not manually in production.
+## Status lifecycles
+- Agent run: `QUEUED → RUNNING → SUCCEEDED | FAILED`.
+- Creative direction: `PROPOSED → APPROVED → SUPERSEDED`, or `PROPOSED → REJECTED`.
+- Generation: `QUEUED → RUNNING → SUCCEEDED | PARTIALLY_SUCCEEDED | FAILED | CANCELED`.
+- Reservation: `ACTIVE → SETTLED` (settled + released = reserved).
+- Asset: `READY → DELETED` (soft delete for access and quota; physical deletion asynchronous, later).
+- Outbox: `PENDING → PROCESSED | FAILED` (bounded attempts).

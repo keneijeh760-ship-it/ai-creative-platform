@@ -1,0 +1,32 @@
+# Private-alpha packaging scaffold. Unsigned by default; supply CSC_* / Apple notarization env for signed builds.
+appId: com.aicreativeplatform.desktop
+productName: AI Creative Platform
+copyright: Copyright © AI Creative Platform
+directories:
+  output: dist-installer
+  buildResources: build
+files:
+  - dist/**/*
+  - package.json
+extraMetadata:
+  main: dist/main/main.js
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  signingHashAlgorithms:
+    - sha256
+mac:
+  target:
+    - target: dmg
+      arch:
+        - x64
+        - arm64
+  category: public.app-category.video
+  hardenedRuntime: true
+  gatekeeperAssess: false
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+publish: null

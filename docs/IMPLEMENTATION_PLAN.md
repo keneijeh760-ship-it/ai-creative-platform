@@ -1,81 +1,85 @@
 # Implementation Plan
 
-## Milestone 0 — Product and provider validation
-- Confirm brand name after domain, trademark and social-handle checks.
-- Interview 15–20 target users; recruit 5–10 design partners.
-- Test at least two image and two video provider options.
-- Record commercial-use terms, data retention, geographic access, pricing, rate limits and webhook support.
-- Define target gross margin and a per-model credit price table.
+This plan supersedes the 21 Nov 2026 plan and the post-M6 “deferred editing” ordering. It follows the master prompt and `docs/specs/IMPLEMENTATION_ROADMAP.md`, with the Word **private-alpha definition** (basic edit + export) restored to the critical path after owner review on 4 Dec 2026. See [`docs/SPEC_RECONCILIATION.md`](SPEC_RECONCILIATION.md). Status in `docs/IMPLEMENTATION_STATUS.md`; decisions in `docs/ARCHITECTURE_DECISIONS.md`.
 
-**Exit criteria:** approved PRD, chosen initial providers, pricing assumptions and signed-off MVP scope.
+## Product shape (locked)
 
-## Milestone 1 — Repository and developer experience
-- Create GitHub repository and protect `main`.
-- Set up pnpm workspace + Turborepo for TypeScript apps/packages.
-- Set up Python worker with `uv`.
-- Add formatting, linting, type checking and CI.
-- Add local PostgreSQL, Redis and Temporal dev server via Docker Compose.
-- Add `.env.example`, secret handling guidance and README.
+- **Cursor for professional NLE** means: Resolve-like desktop editor UX (Media / Edit / Deliver) + non-destructive graph control + Cursor-like inspectable AI — **inside our Electron app**. Owner pivot ADR-027 supersedes the earlier CapCut-chrome lock; Word PRD still says CapCut.
+- CapCut/Adobe **interchange** (export/import packages) comes **after** in-app edit/export works — not a first-party plugin host first.
+- Agent tab (Chat / Tools / History) is the persistent AI surface, docked on the Edit workspace; brief → directions → generate feed the media pool via Tools or chat/voice.
 
-**Exit criteria:** clean clone can start local dependencies and run all checks.
+## Critical path completed (M0–M6)
 
-## Milestone 2 — Core SaaS foundation
-- NestJS modules: users, organizations, memberships, projects, assets.
-- Prisma schema and migrations.
-- Authentication integration.
-- Project authorization tests.
-- S3 signed upload/download URL flow.
-- Basic Next.js shell and dashboard.
+1. Register and authenticate (email verification).
+2. Enter the desktop application.
+3. Create and manage a project (rename, archive).
+4. Write a creative brief.
+5. Creative Director interprets the brief into 2–3 distinct directions (mock LLM).
+6. Review, edit and approve a direction.
+7. Initiate image generation; credits reserve/settle; durable workflow; gallery inspect/download/delete.
 
-**Exit criteria:** authenticated user can create a project and upload/view an asset.
+## Critical path next (M7–M12) — Word alpha close + editor pivot
 
-## Milestone 3 — First image-generation vertical slice
-- Define provider-neutral generation request/result contracts.
-- Implement one image provider adapter.
-- Create generation record + idempotency handling.
-- Start Temporal workflow through transactional outbox.
-- Worker executes provider request and saves output to S3.
-- Record provider usage and generation status.
-- Display result in web app.
+| # | Milestone | Exit criteria |
+|---|---|---|
+| M7 | Editor shell UX | Project opens as Creative Editor. **Now:** Resolve-like page bar (Media / Edit / Deliver), media pool, dual viewers, timeline, inspector, docked agent (ADR-027). Studio stays inside Agent → Tools. Simple/Guided/Advanced still progressive disclosure. E2E updated. |
+| M8 | Uploads + media bin | Upload intent → presigned PUT → CompleteUpload command → Asset in media bin; drag to preview. |
+| M9 | Timeline graph + edits | `Composition` / `Track` / `Clip` in Prisma (`graph_schema_version` bump); commands Add/Trim/Move/Split/Remove/Reorder clip via command bus; undo via compensating commands; timeline UI bound to projection. |
+| M10 | Edit agent | Natural-language instruction → structured proposed edit plan (mock LLM, labelled) → inspect/confirm → ApplyEditProposal; same risk/lease/command patterns as Creative Director. |
+| M11 | Preview + export stub | Playhead preview of timeline; ExportComposition produces a downloadable package (stills ZIP / stub render); media-worker scaffold as needed. |
+| M12 | Interchange | CapCut-oriented JSON package and/or FCPXML / Premiere XML export; import only where structural fidelity is tested. |
 
-**Exit criteria:** user submits a prompt and receives a generated image in the product, with reliable status and history.
+## Milestones already done
 
-## Milestone 4 — Credits and billing
-- Credit account and immutable ledger.
-- Reserve/capture/release operations.
-- Usage-based cost table.
-- Payment provider integration after eligibility review.
-- Webhook signature verification and idempotent event handling.
+| # | Milestone | Exit criteria |
+|---|---|---|
+| M0 | Docs reconciliation | Specs in `docs/specs`, ADRs, status and plan written |
+| M1 | Tooling | `pnpm install`, lint, typecheck, test; Compose; CI; PowerShell scripts |
+| M2 | API core | Migrations; auth; projects; permissions; command bus; leases; audit |
+| M3 | Desktop shell | Electron auth, projects, brief, modes, lease |
+| M4 | Creative Director v1 | Brief interpretation via Temporal + Python mock; approve directions |
+| M5 | Image generation | Routing, credits, mock generation, gallery, download, delete |
+| M6 | Hardening | Playwright Electron journey; idempotency/failure/cancellation tests |
 
-**Exit criteria:** no double charge on duplicate requests/webhooks; failed generations release reserved credits.
+## Research track — ADR-026 Accepted, M13 implemented
 
-## Milestone 5 — Video generation
-- Add image-to-video and text-to-video adapters.
-- Add provider callbacks/polling.
-- Add media validation and FFmpeg processing.
-- Add duration/resolution controls and concurrency limits.
-- Add per-model cost and margin reporting.
+Zero-upload / multimodal edit direction is **not** assumed by M7–M12. Before investing heavily in cloud proxies-as-default or a thin “prompt → MP4” path, run the research + spike:
 
-**Exit criteria:** end-to-end video generation is observable, recoverable and economically priced.
+| Doc | Purpose |
+|---|---|
+| [`docs/research/ZERO_UPLOAD_MULTIMODAL_EDIT.md`](research/ZERO_UPLOAD_MULTIMODAL_EDIT.md) | Gap analysis: locality modes, agent tools, command→primitive map |
+| [`docs/research/SPIKE_LOCAL_MEDIA_AGENT.md`](research/SPIKE_LOCAL_MEDIA_AGENT.md) | Desktop spike S0–S5: local import → index → inspect → patch → local preview |
+| ADR-026 in [`ARCHITECTURE_DECISIONS.md`](ARCHITECTURE_DECISIONS.md) | Accepted local-first media decision and implementation constraints |
 
-## Milestone 6 — Private beta
-- Admin view for jobs, costs, failures and users.
-- Moderation and abuse prevention.
-- Rate limits and upload limits.
-- Data retention/deletion flow.
-- Load, failure and billing tests.
-- Onboard 30–50 beta users.
+**Status:** S0–S5, M13 and the M14 desktop director core are implemented; evals green (`pnpm eval:media`). Next:
 
-**Exit criteria:** acceptable reliability, positive contribution margin on paid workflows, repeat usage and actionable customer feedback.
+| # | Milestone | Exit criteria |
+|---|---|---|
+| M13 | Locality in product graph | **Done:** locality contracts/schema; private bindings; portable indexes; unified timeline/proposals; local render; undo |
+| M14 | Real multimodal director | **Core done:** AI Gateway/Opus feature flag, bounded frame packs, portable egress, structured proposals, redacted fallback and CI-default mocks. Live-provider acceptance remains environment-gated |
+| M15 | Rich edit DSL | J/L-cuts, caption presets, punch-in, ripple delete, audio and color primitives; keep eval gates |
+| M16 | Native performance/mobile adapters | Hardware codecs and AVFoundation/Media3 implementations behind the M13 contracts |
 
-## Initial solo-founder sequence
+Native mobile stays after M13–M14 prove the desktop loop in daily use.
 
-Do not parallelize everything. Build one vertical slice at a time:
-1. Repo + local dependencies.
-2. Auth + projects.
-3. Upload to S3.
-4. Image generation through one provider.
-5. Temporal reliability.
-6. Credit ledger.
-7. Video generation.
-8. Billing + beta hardening.
+## After M12 (dependency order)
+
+0. **ADR-026 spike + Accept** — local-first imports + multimodal inspect loop (see research track). May reorder items 8.
+1. **Storyboard** — scenes/shots, adaptive storyboard proposals, shot-level generation (Word alpha still lists storyboard approval; not closed by M7–M11 alone).
+2. **Real providers** — fal.ai, Replicate, Claude (ADR-024); verify keys; credit weights; director vs indexer model split.
+3. **Evaluation** — technical checks + creative assessment signals.
+4. **Memory** — task/project/user memory with Approved/Provisional/Inferred.
+5. **Organisations** — invitations, sharing UI, comments, member departure.
+6. **Billing** — priced plans/entitlements after economics are known (incl. local-only vs cloud storage).
+7. **Storage lifecycle** — active/warm/archive, quotas, portable project package; locality-aware quota rules.
+8. **Video generation + full media pipeline** — local compile path first; proxies/cloud render where needed; richer codecs.
+9. **Web client** — Next.js on `@acp/ui` (preview limits; same graph/commands).
+10. **Native mobile** — same contracts; AVFoundation / Media3 runners (after desktop loop).
+11. **Operations** — deployment, observability, signing, auto-update.
+
+## Working agreements
+
+- Every milestone ends with lint, typecheck, tests, build, migration verification, status update and a commit.
+- Mocks are labelled as mocks everywhere.
+- No prices, allowances or provider economics are invented.
+- Word `docs/specs/*` + owner decisions beat local convenience shortcuts.

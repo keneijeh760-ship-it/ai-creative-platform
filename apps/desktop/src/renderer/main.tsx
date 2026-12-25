@@ -1,0 +1,68 @@
+import { App, type PlatformAdapter } from '@acp/ui';
+import '@acp/ui/styles.css';
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import type { DesktopBridge } from '../shared/bridge';
+
+declare global {
+  interface Window {
+    acp: DesktopBridge;
+  }
+}
+
+const bridge = window.acp;
+
+const platform: PlatformAdapter = {
+  kind: 'desktop',
+  apiBaseUrl: bridge.config.apiBaseUrl,
+  appVersion: bridge.config.appVersion,
+  persistsSession: bridge.config.persistsSession,
+  getRefreshToken: () => bridge.getRefreshToken(),
+  setRefreshToken: (token) => bridge.setRefreshToken(token),
+  clearRefreshToken: () => bridge.clearRefreshToken(),
+  saveFile: (url, name) => bridge.saveFile(url, name),
+  importLocalMedia: (projectId) => bridge.importLocalMedia(projectId),
+  listLocalMedia: (projectId) => bridge.listLocalMedia(projectId),
+  indexLocalMedia: (projectId, id) => bridge.indexLocalMedia(projectId, id),
+  getLocalMediaIndex: (id) => bridge.getLocalMediaIndex(id),
+  runLocalEditAgent: (projectId, instruction, range) => bridge.runLocalEditAgent(projectId, instruction, range),
+  compileLocalPreview: (projectId, proposalId) => bridge.compileLocalPreview(projectId, proposalId),
+  exportLocalPreview: (projectId, proposalId) => bridge.exportLocalPreview(projectId, proposalId),
+  relinkLocalMedia: (projectId, assetId) => bridge.relinkLocalMedia(projectId, assetId),
+  renderLocalComposition: (projectId, revision, composition) => bridge.renderLocalComposition(projectId, revision, composition),
+  getLocalRenderJob: (jobId) => bridge.getLocalRenderJob(jobId),
+  cancelLocalRender: (jobId) => bridge.cancelLocalRender(jobId),
+  exportLocalRender: (jobId) => bridge.exportLocalRender(jobId),
+  listLocalProjects: () => bridge.listLocalProjects(),
+  createLocalProject: (name) => bridge.createLocalProject(name),
+  renameLocalProject: (projectId, name) => bridge.renameLocalProject(projectId, name),
+  getLocalProject: (projectId) => bridge.getLocalProject(projectId),
+  getLocalProjectContent: (projectId) => bridge.getLocalProjectContent(projectId),
+  importLocalProjectMedia: (projectId) => bridge.importLocalProjectMedia(projectId),
+  addLocalClip: (projectId, payload) => bridge.addLocalClip(projectId, payload),
+  moveLocalClip: (projectId, payload) => bridge.moveLocalClip(projectId, payload),
+  trimLocalClip: (projectId, payload) => bridge.trimLocalClip(projectId, payload),
+  splitLocalClip: (projectId, payload) => bridge.splitLocalClip(projectId, payload),
+  removeLocalClip: (projectId, payload) => bridge.removeLocalClip(projectId, payload),
+  undoLocalEdit: (projectId) => bridge.undoLocalEdit(projectId),
+  redoLocalEdit: (projectId) => bridge.redoLocalEdit(projectId),
+  getLocalProjectHistory: (projectId) => bridge.getLocalProjectHistory(projectId),
+  checkpointLocalProject: (projectId) => bridge.checkpointLocalProject(projectId),
+  relinkLocalProjectMedia: (projectId, assetId) => bridge.relinkLocalProjectMedia(projectId, assetId),
+  confirmLocalProjectRelink: (projectId, assetId, confirmed) => bridge.confirmLocalProjectRelink(projectId, assetId, confirmed),
+  addLocalTrack: (projectId, payload) => bridge.addLocalTrack(projectId, payload),
+  renameLocalTrack: (projectId, payload) => bridge.renameLocalTrack(projectId, payload),
+  reorderLocalTracks: (projectId, payload) => bridge.reorderLocalTracks(projectId, payload),
+  removeLocalTrack: (projectId, payload) => bridge.removeLocalTrack(projectId, payload),
+  linkLocalClips: (projectId, payload) => bridge.linkLocalClips(projectId, payload),
+  unlinkLocalClips: (projectId, payload) => bridge.unlinkLocalClips(projectId, payload),
+  repairLocalLinks: (projectId) => bridge.repairLocalLinks(projectId),
+};
+
+const root = document.getElementById('root');
+if (!root) throw new Error('Missing #root');
+createRoot(root).render(
+  <StrictMode>
+    <App platform={platform} />
+  </StrictMode>,
+);

@@ -1,0 +1,827 @@
+// Authoritative schema. Integrity rules Prisma cannot express live in migration SQL
+// (exactly-one-owner CHECKs, non-negative balances, append-only ledger trigger, partial unique indexes).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum WorkspaceMode {
+  SIMPLE
+  GUIDED
+  ADVANCED
+}
+
+enum ActorType {
+  USER
+  AGENT
+  SYSTEM
+}
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum MembershipStatus {
+  ACTIVE
+  REMOVED
+}
+
+enum ShareRole {
+  VIEWER
+  COMMENTER
+  EDITOR
+  OWNER
+}
+
+enum DirectionStatus {
+  PROPOSED
+  APPROVED
+  REJECTED
+  SUPERSEDED
+}
+
+enum AgentRunStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+enum GenerationStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  PARTIALLY_SUCCEEDED
+  FAILED
+  CANCELED
+}
+
+enum ModelSelectionMode {
+  AUTO
+  RECOMMENDED
+  MANUAL
+}
+
+enum AttemptStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+enum AssetKind {
+  IMAGE
+  VIDEO
+  AUDIO
+  OTHER
+}
+
+enum AssetSource {
+  GENERATED
+  UPLOADED
+  LOCAL_IMPORT
+}
+
+enum AssetLocality {
+  LOCAL_ONLY
+  INDEXED_CLOUD
+  CLOUD_MASTER
+}
+
+enum AssetStatus {
+  READY
+  DELETED
+}
+
+enum TrackKind {
+  VIDEO
+  AUDIO
+}
+
+enum TrackRole {
+  PRIMARY_VIDEO
+  BROLL
+  PRIMARY_AUDIO
+  MUSIC
+  SFX
+}
+
+enum UploadStatus {
+  PENDING
+  COMPLETED
+  EXPIRED
+  ABORTED
+}
+
+enum ExportStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+enum InterchangeFormat {
+  FCPXML
+  PREMIERE_XML
+  CAPCUT_JSON
+  STILLS_ZIP
+}
+
+enum LedgerEntryType {
+  GRANT
+  DEV_GRANT
+  RESERVE
+  SETTLE
+  RELEASE
+  ADJUSTMENT
+  EXPIRE
+}
+
+enum ReservationStatus {
+  ACTIVE
+  SETTLED
+}
+
+enum OutboxStatus {
+  PENDING
+  PROCESSED
+  FAILED
+}
+
+// ---------------------------------------------------------------- Identity
+
+model User {
+  id                     String        @id @default(uuid()) @db.Uuid
+  email                  String        @unique
+  passwordHash           String        @map("password_hash")
+  displayName            String        @map("display_name")
+  emailVerifiedAt        DateTime?     @map("email_verified_at") @db.Timestamptz(3)
+  workspaceMode          WorkspaceMode @default(SIMPLE) @map("workspace_mode")
+  autoApproveCreditLimit Int           @default(0) @map("auto_approve_credit_limit")
+  // Reserved for TOTP (deferred). Never populated yet.
+  totpEnabled            Boolean       @default(false) @map("totp_enabled")
+  totpSecretEncrypted    String?       @map("totp_secret_encrypted")
+  createdAt              DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt              DateTime?     @map("deleted_at") @db.Timestamptz(3)
+
+  refreshTokens      RefreshToken[]
+  verificationTokens EmailVerificationToken[]
+  memberships        OrganizationMembership[]
+  ownedProjects      Project[]                @relation("ProjectOwnerUser")
+  createdProjects    Project[]                @relation("ProjectCreator")
+  billingAccount     BillingAccount?
+  shares             ProjectShare[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  familyId   String    @map("family_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  rotatedAt  DateTime? @map("rotated_at") @db.Timestamptz(3)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(3)
+  userAgent  String?   @map("user_agent")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([familyId])
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model EmailVerificationToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("email_verification_tokens")
+}
+
+// ---------------------------------------------------------------- Tenancy
+
+model Organization {
+  id             String                   @id @default(uuid()) @db.Uuid
+  name           String
+  slug           String                   @unique
+  createdAt      DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(3)
+  roles          OrganizationRole[]
+  memberships    OrganizationMembership[]
+  projects       Project[]
+  billingAccount BillingAccount?
+
+  @@map("organizations")
+}
+
+/// System roles have organizationId = null and isSystem = true. Custom roles belong to one organisation.
+model OrganizationRole {
+  id             String                   @id @default(uuid()) @db.Uuid
+  organizationId String?                  @map("organization_id") @db.Uuid
+  key            String
+  name           String
+  permissions    String[]
+  isSystem       Boolean                  @default(false) @map("is_system")
+  createdAt      DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  organization   Organization?            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  memberships    OrganizationMembership[]
+
+  @@unique([organizationId, key])
+  @@map("organization_roles")
+}
+
+model OrganizationMembership {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  userId         String           @map("user_id") @db.Uuid
+  roleId         String           @map("role_id") @db.Uuid
+  status         MembershipStatus @default(ACTIVE)
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  removedAt      DateTime?        @map("removed_at") @db.Timestamptz(3)
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           OrganizationRole @relation(fields: [roleId], references: [id])
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+  @@map("organization_memberships")
+}
+
+model ProjectShare {
+  id        String    @id @default(uuid()) @db.Uuid
+  projectId String    @map("project_id") @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  role      ShareRole
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(3)
+  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([userId])
+  @@map("project_shares")
+}
+
+// ---------------------------------------------------------------- Project Graph v1
+
+model Project {
+  id                  String    @id @default(uuid()) @db.Uuid
+  ownerUserId         String?   @map("owner_user_id") @db.Uuid
+  ownerOrganizationId String?   @map("owner_organization_id") @db.Uuid
+  createdById         String    @map("created_by_id") @db.Uuid
+  name                String
+  description         String?
+  revision            Int       @default(0)
+  graphSchemaVersion  Int       @default(1) @map("graph_schema_version")
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  archivedAt          DateTime? @map("archived_at") @db.Timestamptz(3)
+  deletedAt           DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  ownerUser         User?                 @relation("ProjectOwnerUser", fields: [ownerUserId], references: [id])
+  ownerOrganization Organization?         @relation(fields: [ownerOrganizationId], references: [id])
+  createdBy         User                  @relation("ProjectCreator", fields: [createdById], references: [id])
+  brief             ProjectBrief?
+  interpretations   BriefInterpretation[]
+  directions        CreativeDirection[]
+  agentRuns         AgentRun[]
+  generations       Generation[]
+  assets            Asset[]
+  operations        ProjectOperation[]
+  lease             ProjectEditLease?
+  shares            ProjectShare[]
+  composition       Composition?
+  uploadIntents     UploadIntent[]
+  exportJobs        ExportJob[]
+
+  @@index([ownerUserId, updatedAt(sort: Desc)])
+  @@index([ownerOrganizationId, updatedAt(sort: Desc)])
+  @@map("projects")
+}
+
+model ProjectBrief {
+  projectId   String   @id @map("project_id") @db.Uuid
+  version     Int      @default(1)
+  text        String
+  audience    String?
+  tone        String?
+  format      String?
+  aspectRatio String?  @map("aspect_ratio")
+  mustInclude String[] @map("must_include")
+  avoid       String[]
+  updatedById String   @map("updated_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("project_briefs")
+}
+
+model BriefInterpretation {
+  id             String              @id @default(uuid()) @db.Uuid
+  projectId      String              @map("project_id") @db.Uuid
+  agentRunId     String              @unique @map("agent_run_id") @db.Uuid
+  briefVersion   Int                 @map("brief_version")
+  /// Validated against BriefInterpretation (packages/contracts) before insert.
+  interpretation Json
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  project        Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  agentRun       AgentRun            @relation(fields: [agentRunId], references: [id])
+  directions     CreativeDirection[]
+
+  @@index([projectId, createdAt(sort: Desc)])
+  @@map("brief_interpretations")
+}
+
+model CreativeDirection {
+  id               String              @id @default(uuid()) @db.Uuid
+  projectId        String              @map("project_id") @db.Uuid
+  interpretationId String              @map("interpretation_id") @db.Uuid
+  status           DirectionStatus     @default(PROPOSED)
+  title            String
+  summary          String
+  visualStyle      String              @map("visual_style")
+  mood             String
+  palette          String[]
+  composition      String
+  promptSeed       String              @map("prompt_seed")
+  rationaleSummary String              @map("rationale_summary")
+  editedByUser     Boolean             @default(false) @map("edited_by_user")
+  approvedAt       DateTime?           @map("approved_at") @db.Timestamptz(3)
+  approvedById     String?             @map("approved_by_id") @db.Uuid
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  project          Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  interpretation   BriefInterpretation @relation(fields: [interpretationId], references: [id])
+  generations      Generation[]
+
+  @@index([projectId, status])
+  @@map("creative_directions")
+}
+
+// ---------------------------------------------------------------- AI
+
+model AiModel {
+  id           String   @id @default(uuid()) @db.Uuid
+  key          String   @unique
+  provider     String
+  displayName  String   @map("display_name")
+  description  String
+  /// Operations supported, e.g. TEXT_TO_IMAGE, BRIEF_INTERPRETATION.
+  operations   String[]
+  aspectRatios String[] @map("aspect_ratios")
+  maxVariations Int     @default(1) @map("max_variations")
+  /// Provisional engineering weight in credits per delivered output. Not a price.
+  creditWeight Int      @map("credit_weight")
+  qualityScore Float    @default(0.5) @map("quality_score")
+  reliabilityScore Float @default(0.5) @map("reliability_score")
+  medianLatencyMs Int   @default(10000) @map("median_latency_ms")
+  isMock       Boolean  @default(false) @map("is_mock")
+  verified     Boolean  @default(false)
+  enabled      Boolean  @default(true)
+  /// Name of the env var that must be set for the provider to be usable (null for mocks).
+  requiresEnv  String?  @map("requires_env")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("ai_models")
+}
+
+model AgentRun {
+  id               String               @id @default(uuid()) @db.Uuid
+  projectId        String               @map("project_id") @db.Uuid
+  requestedById    String               @map("requested_by_id") @db.Uuid
+  agent            String
+  task             String
+  status           AgentRunStatus       @default(QUEUED)
+  provider         String?
+  modelKey         String?              @map("model_key")
+  isMock           Boolean              @default(false) @map("is_mock")
+  /// Concise structured summary of inputs (no secrets, no hidden reasoning).
+  input            Json
+  output           Json?
+  rationaleSummary String?              @map("rationale_summary")
+  errorCode        String?              @map("error_code")
+  errorMessage     String?              @map("error_message")
+  workflowId       String?              @unique @map("workflow_id")
+  createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  startedAt        DateTime?            @map("started_at") @db.Timestamptz(3)
+  completedAt      DateTime?            @map("completed_at") @db.Timestamptz(3)
+  project          Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  interpretation   BriefInterpretation?
+  usageRecords     UsageRecord[]
+
+  @@index([projectId, createdAt(sort: Desc)])
+  @@map("agent_runs")
+}
+
+model Generation {
+  id                  String             @id @default(uuid()) @db.Uuid
+  projectId           String             @map("project_id") @db.Uuid
+  requestedById       String             @map("requested_by_id") @db.Uuid
+  billingAccountId    String             @map("billing_account_id") @db.Uuid
+  creativeDirectionId String?            @map("creative_direction_id") @db.Uuid
+  kind                String             @default("TEXT_TO_IMAGE")
+  status              GenerationStatus   @default(QUEUED)
+  prompt              String
+  negativePrompt      String?            @map("negative_prompt")
+  aspectRatio         String             @map("aspect_ratio")
+  variations          Int
+  selectionMode       ModelSelectionMode @map("selection_mode")
+  modelLocked         Boolean            @map("model_locked")
+  requestedModelKey   String?            @map("requested_model_key")
+  /// Ordered model keys authorised for this job (first = primary). Fallback never leaves this list.
+  candidateModelKeys  String[]           @map("candidate_model_keys")
+  idempotencyKey      String             @map("idempotency_key")
+  estimatedCredits    Int                @map("estimated_credits")
+  settledCredits      Int?               @map("settled_credits")
+  progress            Int                @default(0)
+  progressMessage     String?            @map("progress_message")
+  errorCode           String?            @map("error_code")
+  errorMessage        String?            @map("error_message")
+  workflowId          String?            @unique @map("workflow_id")
+  cancelRequestedAt   DateTime?          @map("cancel_requested_at") @db.Timestamptz(3)
+  createdAt           DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  startedAt           DateTime?          @map("started_at") @db.Timestamptz(3)
+  completedAt         DateTime?          @map("completed_at") @db.Timestamptz(3)
+  project             Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  billingAccount      BillingAccount     @relation(fields: [billingAccountId], references: [id])
+  creativeDirection   CreativeDirection? @relation(fields: [creativeDirectionId], references: [id])
+  attempts            GenerationAttempt[]
+  outputs             Asset[]            @relation("GenerationOutputs")
+  inputAssets         GenerationInputAsset[]
+  reservation         CreditReservation?
+  usageRecords        UsageRecord[]
+
+  @@unique([requestedById, idempotencyKey])
+  @@index([projectId, createdAt(sort: Desc)])
+  @@index([status, createdAt])
+  @@map("generations")
+}
+
+/// References used as generation inputs. Used for dependency checks before asset deletion.
+model GenerationInputAsset {
+  generationId String     @map("generation_id") @db.Uuid
+  assetId      String     @map("asset_id") @db.Uuid
+  role         String
+  generation   Generation @relation(fields: [generationId], references: [id], onDelete: Cascade)
+  asset        Asset      @relation(fields: [assetId], references: [id])
+
+  @@id([generationId, assetId])
+  @@index([assetId])
+  @@map("generation_input_assets")
+}
+
+model GenerationAttempt {
+  id                String        @id @default(uuid()) @db.Uuid
+  generationId      String        @map("generation_id") @db.Uuid
+  variationIndex    Int           @map("variation_index")
+  attemptNumber     Int           @map("attempt_number")
+  provider          String
+  modelKey          String        @map("model_key")
+  status            AttemptStatus
+  providerRequestId String?       @map("provider_request_id")
+  errorCode         String?       @map("error_code")
+  errorMessage      String?       @map("error_message")
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  completedAt       DateTime?     @map("completed_at") @db.Timestamptz(3)
+  generation        Generation    @relation(fields: [generationId], references: [id], onDelete: Cascade)
+
+  @@unique([generationId, variationIndex, attemptNumber])
+  @@map("generation_attempts")
+}
+
+model Asset {
+  id                  String                 @id @default(uuid()) @db.Uuid
+  projectId           String                 @map("project_id") @db.Uuid
+  billingAccountId    String                 @map("billing_account_id") @db.Uuid
+  createdById         String                 @map("created_by_id") @db.Uuid
+  generationId        String?                @map("generation_id") @db.Uuid
+  variationIndex      Int?                   @map("variation_index")
+  kind                AssetKind
+  source              AssetSource
+  locality            AssetLocality          @default(CLOUD_MASTER)
+  status              AssetStatus            @default(READY)
+  fileName            String?                @map("file_name")
+  bucket              String?
+  objectKey           String?                @unique @map("object_key")
+  mimeType            String                 @map("mime_type")
+  sizeBytes           BigInt                 @map("size_bytes")
+  width               Int?
+  height              Int?
+  sha256              String
+  durationSeconds     Float?                 @map("duration_seconds")
+  codec               String?
+  frameRate           String?                @map("frame_rate")
+  mediaIndexVersion   Int?                   @map("media_index_version")
+  mediaIndex          Json?                  @map("media_index")
+  indexArtifactKey    String?                @map("index_artifact_key")
+  /// Originals, generated media, exports and distinct versions count; previews/proxies/caches do not.
+  countsTowardQuota   Boolean                @default(true) @map("counts_toward_quota")
+  /// Prompt, model, provider, settings, direction, mock flag, credits. Immutable after creation.
+  provenance          Json
+  createdAt           DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  deletedAt           DateTime?              @map("deleted_at") @db.Timestamptz(3)
+  project             Project                @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  generation          Generation?            @relation("GenerationOutputs", fields: [generationId], references: [id])
+  usedAsInput         GenerationInputAsset[]
+  clips               Clip[]
+  completedUploads    UploadIntent[]
+  exportJobs          ExportJob[]
+
+  @@unique([generationId, variationIndex])
+  @@index([projectId, status, createdAt(sort: Desc)])
+  @@index([projectId, locality, createdAt(sort: Desc)])
+  @@map("assets")
+}
+
+// ---------------------------------------------------------------- Timeline / composition (graph_schema_version 2)
+
+model Composition {
+  id                   String   @id @default(uuid()) @db.Uuid
+  projectId            String   @unique @map("project_id") @db.Uuid
+  name                 String   @default("Main")
+  frameRateNumerator   Int      @default(30) @map("frame_rate_numerator")
+  frameRateDenominator Int      @default(1) @map("frame_rate_denominator")
+  width                Int      @default(1920)
+  height               Int      @default(1080)
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  project              Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tracks               Track[]
+
+  @@map("compositions")
+}
+
+model Track {
+  id         String     @id @default(uuid()) @db.Uuid
+  compositionId String  @map("composition_id") @db.Uuid
+  kind       TrackKind
+  role       TrackRole
+  name       String
+  sortIndex  Int        @map("sort_index")
+  muted      Boolean    @default(false)
+  locked     Boolean    @default(false)
+  createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  composition Composition @relation(fields: [compositionId], references: [id], onDelete: Cascade)
+  clips      Clip[]
+
+  @@unique([compositionId, sortIndex])
+  @@index([compositionId, kind])
+  @@index([compositionId, role])
+  @@map("tracks")
+}
+
+model Clip {
+  id                   String   @id @default(uuid()) @db.Uuid
+  trackId              String   @map("track_id") @db.Uuid
+  assetId              String   @map("asset_id") @db.Uuid
+  /// Paired A/V clip for J/L-cuts (video↔audio). Null for unlinked clips.
+  linkedClipId         String?  @map("linked_clip_id") @db.Uuid
+  sortIndex            Int      @map("sort_index")
+  startNumerator       Int      @map("start_numerator")
+  startDenominator     Int      @map("start_denominator")
+  durationNumerator    Int      @map("duration_numerator")
+  durationDenominator  Int      @map("duration_denominator")
+  inPointNumerator     Int      @default(0) @map("in_point_numerator")
+  inPointDenominator   Int      @default(1) @map("in_point_denominator")
+  outPointNumerator    Int?     @map("out_point_numerator")
+  outPointDenominator  Int?     @map("out_point_denominator")
+  label                String?
+  /// Deterministic render effects (transform, color, …). Validated as ClipEffects in contracts.
+  effects              Json?
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  track                Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  asset                Asset    @relation(fields: [assetId], references: [id])
+  linkedClip           Clip?    @relation("ClipAvLink", fields: [linkedClipId], references: [id], onDelete: SetNull)
+  linkedFrom           Clip[]   @relation("ClipAvLink")
+
+  @@unique([trackId, sortIndex])
+  @@index([assetId])
+  @@index([linkedClipId])
+  @@map("clips")
+}
+
+model UploadIntent {
+  id               String       @id @default(uuid()) @db.Uuid
+  projectId        String       @map("project_id") @db.Uuid
+  billingAccountId String       @map("billing_account_id") @db.Uuid
+  createdById      String       @map("created_by_id") @db.Uuid
+  status           UploadStatus @default(PENDING)
+  fileName         String       @map("file_name")
+  mimeType         String       @map("mime_type")
+  kind             AssetKind
+  sizeBytes        BigInt       @map("size_bytes")
+  bucket           String
+  objectKey        String       @unique @map("object_key")
+  assetId          String?      @unique @map("asset_id") @db.Uuid
+  expiresAt        DateTime     @map("expires_at") @db.Timestamptz(3)
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  completedAt      DateTime?    @map("completed_at") @db.Timestamptz(3)
+  project          Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  asset            Asset?       @relation(fields: [assetId], references: [id])
+
+  @@index([projectId, status, createdAt(sort: Desc)])
+  @@map("upload_intents")
+}
+
+model ExportJob {
+  id            String            @id @default(uuid()) @db.Uuid
+  projectId     String            @map("project_id") @db.Uuid
+  requestedById String            @map("requested_by_id") @db.Uuid
+  status        ExportStatus      @default(QUEUED)
+  format        InterchangeFormat
+  progress      Int               @default(0)
+  errorMessage  String?           @map("error_message")
+  outputAssetId String?           @map("output_asset_id") @db.Uuid
+  workflowId    String?           @unique @map("workflow_id")
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  startedAt     DateTime?         @map("started_at") @db.Timestamptz(3)
+  completedAt   DateTime?         @map("completed_at") @db.Timestamptz(3)
+  project       Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  outputAsset   Asset?            @relation(fields: [outputAssetId], references: [id])
+
+  @@index([projectId, createdAt(sort: Desc)])
+  @@map("export_jobs")
+}
+
+// ---------------------------------------------------------------- Commands and locking
+
+model ProjectOperation {
+  id             String    @id @default(uuid()) @db.Uuid
+  projectId      String    @map("project_id") @db.Uuid
+  revision       Int
+  commandType    String    @map("command_type")
+  commandVersion Int       @map("command_version")
+  actorType      ActorType @map("actor_type")
+  actorUserId    String?   @map("actor_user_id") @db.Uuid
+  agentRunId     String?   @map("agent_run_id") @db.Uuid
+  idempotencyKey String    @map("idempotency_key")
+  payload        Json
+  result         Json
+  summary        String
+  riskLevel      RiskLevel @map("risk_level")
+  confirmed      Boolean   @default(false)
+  reversible     Boolean
+  /// Data needed to build a compensating command (null when irreversible).
+  inverse        Json?
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  project        Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, revision])
+  @@unique([projectId, idempotencyKey])
+  @@map("project_operations")
+}
+
+model ProjectEditLease {
+  projectId   String   @id @map("project_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  sessionId   String   @map("session_id")
+  tokenHash   String   @map("token_hash")
+  acquiredAt  DateTime @default(now()) @map("acquired_at") @db.Timestamptz(3)
+  heartbeatAt DateTime @map("heartbeat_at") @db.Timestamptz(3)
+  expiresAt   DateTime @map("expires_at") @db.Timestamptz(3)
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("project_edit_leases")
+}
+
+model AuditEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  action      String
+  targetType  String   @map("target_type")
+  targetId    String?  @map("target_id")
+  metadata    Json     @default("{}")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([actorUserId, createdAt(sort: Desc)])
+  @@index([targetType, targetId])
+  @@map("audit_events")
+}
+
+// ---------------------------------------------------------------- Billing
+
+model Plan {
+  key                     String   @id
+  displayName             String   @map("display_name")
+  /// Null = not yet decided. Prices and allowances are open product decisions.
+  monthlyAllowanceCredits Int?     @map("monthly_allowance_credits")
+  allowsGeneration        Boolean  @map("allows_generation")
+  createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  accounts                BillingAccount[]
+
+  @@map("plans")
+}
+
+model BillingAccount {
+  id                  String              @id @default(uuid()) @db.Uuid
+  ownerUserId         String?             @unique @map("owner_user_id") @db.Uuid
+  ownerOrganizationId String?             @unique @map("owner_organization_id") @db.Uuid
+  planKey             String              @default("free") @map("plan_key")
+  availableCredits    Int                 @default(0) @map("available_credits")
+  reservedCredits     Int                 @default(0) @map("reserved_credits")
+  createdAt           DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  ownerUser           User?               @relation(fields: [ownerUserId], references: [id])
+  ownerOrganization   Organization?       @relation(fields: [ownerOrganizationId], references: [id])
+  plan                Plan                @relation(fields: [planKey], references: [key])
+  ledger              CreditLedgerEntry[]
+  reservations        CreditReservation[]
+  generations         Generation[]
+
+  @@map("billing_accounts")
+}
+
+/// Append-only. UPDATE and DELETE are rejected by a trigger.
+model CreditLedgerEntry {
+  id               String          @id @default(uuid()) @db.Uuid
+  billingAccountId String          @map("billing_account_id") @db.Uuid
+  type             LedgerEntryType
+  /// Always positive; the type determines the effect on available/reserved balances.
+  amount           Int
+  generationId     String?         @map("generation_id") @db.Uuid
+  projectId        String?         @map("project_id") @db.Uuid
+  actorUserId      String?         @map("actor_user_id") @db.Uuid
+  idempotencyKey   String          @unique @map("idempotency_key")
+  description      String
+  /// Balances after this entry, for auditability.
+  availableAfter   Int             @map("available_after")
+  reservedAfter    Int             @map("reserved_after")
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  billingAccount   BillingAccount  @relation(fields: [billingAccountId], references: [id])
+
+  @@index([billingAccountId, createdAt(sort: Desc)])
+  @@map("credit_ledger_entries")
+}
+
+model CreditReservation {
+  id               String            @id @default(uuid()) @db.Uuid
+  billingAccountId String            @map("billing_account_id") @db.Uuid
+  generationId     String            @unique @map("generation_id") @db.Uuid
+  amount           Int
+  settledAmount    Int               @default(0) @map("settled_amount")
+  releasedAmount   Int               @default(0) @map("released_amount")
+  status           ReservationStatus @default(ACTIVE)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  finalizedAt      DateTime?         @map("finalized_at") @db.Timestamptz(3)
+  billingAccount   BillingAccount    @relation(fields: [billingAccountId], references: [id])
+  generation       Generation        @relation(fields: [generationId], references: [id])
+
+  @@map("credit_reservations")
+}
+
+/// Provider usage and cost. Separate from customer-facing credits.
+model UsageRecord {
+  id                 String      @id @default(uuid()) @db.Uuid
+  generationId       String?     @map("generation_id") @db.Uuid
+  agentRunId         String?     @map("agent_run_id") @db.Uuid
+  idempotencyKey     String      @unique @map("idempotency_key")
+  provider           String
+  modelKey           String      @map("model_key")
+  isMock             Boolean     @map("is_mock")
+  providerRequestId  String?     @map("provider_request_id")
+  inputTokens        Int?        @map("input_tokens")
+  outputTokens       Int?        @map("output_tokens")
+  outputs            Int         @default(0)
+  providerCostMicros BigInt?     @map("provider_cost_micros")
+  currency           String?
+  createdAt          DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  generation         Generation? @relation(fields: [generationId], references: [id])
+  agentRun           AgentRun?   @relation(fields: [agentRunId], references: [id])
+
+  @@map("usage_records")
+}
+
+// ---------------------------------------------------------------- Infrastructure
+
+model OutboxEvent {
+  id          String       @id @default(uuid()) @db.Uuid
+  type        String
+  payload     Json
+  status      OutboxStatus @default(PENDING)
+  attempts    Int          @default(0)
+  /// Database clock only (dbgenerated, never the API host's clock): the dispatcher compares it with now().
+  availableAt DateTime     @default(dbgenerated("now()")) @map("available_at") @db.Timestamptz(3)
+  processedAt DateTime?    @map("processed_at") @db.Timestamptz(3)
+  lastError   String?      @map("last_error")
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([status, availableAt])
+  @@map("outbox_events")
+}

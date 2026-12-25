@@ -1,0 +1,21 @@
+{
+  "name": "@acp/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "generated"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run",
+    "gen:schemas": "tsx scripts/generate-json-schemas.ts"
+  },
+  "dependencies": {
+    "zod": "^4"
+  }
+}

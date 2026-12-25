@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typescript:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: creative
+          POSTGRES_PASSWORD: creative_local_only
+          POSTGRES_DB: creative_platform
+        ports: ["15432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U creative -d creative_platform"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: cp .env.example .env
+      - run: pnpm --filter @acp/api exec prisma generate
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm db:deploy
+      # The workflow integration tests run the real workflows against a Temporal dev server.
+      - name: Start Temporal dev server
+        run: |
+          curl -sSf https://temporal.download/cli.sh | sh
+          nohup "$HOME/.temporalio/bin/temporal" server start-dev --headless --port 17233 --log-level warn > temporal.log 2>&1 &
+          for i in $(seq 1 60); do "$HOME/.temporalio/bin/temporal" operator cluster health --address localhost:17233 && break; sleep 1; done
+      - run: pnpm test:integration
+      - run: pnpm build
+
+  python:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/ai-worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest -q
