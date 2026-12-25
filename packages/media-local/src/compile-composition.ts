@@ -198,28 +198,34 @@ function pictureChain(input: number, source: PlannedSource, window: FrameWindow,
   ];
   // Transparent stills are flattened onto black, the same as the preview shows them.
   if (clip.sourceKind === 'IMAGE') steps.push('format=gbrap', 'premultiply=inplace=1');
-  steps.push(
-    "scale=w='if(eq(sar,1),iw,trunc(iw*sar/2)*2)':h=ih",
-    'setsar=1',
-    `scale=${width}:${height}:force_original_aspect_ratio=decrease`,
-    'format=yuv420p',
-    `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black`,
-  );
-  const transform = clip.transform && clip.transform.scale > 1 ? clip.transform : null;
-  if (transform) {
-    const scale = clamp(transform.scale, 1, 4);
-    const zoomedW = Math.round((width * scale) / 2) * 2;
-    const zoomedH = Math.round((height * scale) / 2) * 2;
-    const cropX = Math.round((zoomedW - width) * clamp(transform.x, 0, 1));
-    const cropY = Math.round((zoomedH - height) * clamp(transform.y, 0, 1));
-    steps.push(`scale=${zoomedW}:${zoomedH}`, `crop=${width}:${height}:${cropX}:${cropY}`);
+  steps.push("scale=w='if(eq(sar,1),iw,trunc(iw*sar/2)*2)':h=ih", 'setsar=1');
+  const zoom = clip.transform && clip.transform.scale > 1 ? clamp(clip.transform.scale, 1, 4) : 1;
+  const zoomedW = Math.round((width * zoom) / 2) * 2;
+  const zoomedH = Math.round((height * zoom) / 2) * 2;
+  // Scaled once from the source, so a zoomed picture keeps the detail the source has.
+  steps.push(`scale=${zoomedW}:${zoomedH}:force_original_aspect_ratio=decrease`, 'format=yuv420p');
+  const chains: string[] = [];
+  if (zoom > 1) {
+    // The picture sits in the middle of a frame that is `zoom` times larger, and the position picks which part of that
+    // frame is shown. Overlay accepts a picture that is partly or completely outside.
+    const left = Math.round((zoomedW - width) * clamp(clip.transform!.x, 0, 1));
+    const top = Math.round((zoomedH - height) * clamp(clip.transform!.y, 0, 1));
+    const frames = range.endFrame - range.startFrame;
+    chains.push(
+      `[${input}:v:0]${steps.splice(0).join(',')}[p${input}]`,
+      `color=c=black:s=${width}x${height}:r=${rate.numerator}/${rate.denominator},format=yuv420p,trim=end_frame=${frames}[b${input}]`,
+    );
+    steps.push(`[b${input}][p${input}]overlay=x=(${zoomedW}-w)/2-${left}:y=(${zoomedH}-h)/2-${top}:eval=init`);
+  } else {
+    steps.push(`pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black`);
   }
   if (clip.color) {
     steps.push(`eq=brightness=${clip.color.brightness}:contrast=${clip.color.contrast}:saturation=${clip.color.saturation}`);
   }
   // The fps filter leaves a time base of one frame, so timestamps are frame numbers.
   steps.push('setsar=1', `setpts=N+${range.startFrame - window.startFrame}`);
-  return `[${input}:v:0]${steps.join(',')}[v${input}]`;
+  chains.push(`${zoom > 1 ? '' : `[${input}:v:0]`}${steps.join(',')}[v${input}]`);
+  return chains.join(';\n');
 }
 
 function soundChain(input: number, source: PlannedSource, window: FrameWindow, duckWindows: FrameWindow[], rate: FrameRate): string {
@@ -361,7 +367,7 @@ export async function compileComposition(input: CompileCompositionInput): Promis
 
   try {
     const timelineCaptions = captionTracks(sources, { startFrame: 0, endFrame: totalFrames }, rate);
-    if (timelineCaptions.length > 0) await fs.writeFile(join(outDir, 'captions.ass'), buildAssDocument(timelineCaptions), 'utf8');
+    if (timelineCaptions.length > 0) await fs.writeFile(join(outDir, 'captions.ass'), buildAssDocument(timelineCaptions, { width, height }), 'utf8');
     const graphFlag = await filterGraphOption();
     const encodeArgs = await getMediaEngine().encodeVideoArgs({ preferHardware: process.env.ACP_HW_ENCODE === '1', width, height });
     const sections = planRenderSections(sources, totalFrames, input.maxSourcesPerPass);
@@ -398,7 +404,7 @@ export async function compileComposition(input: CompileCompositionInput): Promis
       const captions = captionTracks(active, section, rate);
       if (captions.length > 0) {
         // Relative name plus cwd: no drive colons or quotes from the user's folders to escape inside the graph.
-        await fs.writeFile(join(workDir, `captions-${index}.ass`), buildAssDocument(captions), 'utf8');
+        await fs.writeFile(join(workDir, `captions-${index}.ass`), buildAssDocument(captions, { width, height }), 'utf8');
         filters.push(`[${picture}]ass=captions-${index}.ass[captioned]`);
         picture = 'captioned';
       }

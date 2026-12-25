@@ -27,6 +27,17 @@ export function guessKind(path: string): LocalMediaKind | null {
   return null;
 }
 
+interface Rotation {
+  side_data_list?: Array<{ rotation?: number }>;
+  tags?: { rotate?: string };
+}
+
+/** Phones store upright video sideways with a rotation. Players and FFmpeg turn it, so the shown size is swapped. */
+function isTurned(stream: Rotation): boolean {
+  const degrees = stream.side_data_list?.find((item) => item.rotation !== undefined)?.rotation ?? Number(stream.tags?.rotate ?? 0);
+  return Math.abs(Math.round(degrees)) % 180 === 90;
+}
+
 function mimeFor(kind: LocalMediaKind, path: string): string {
   const ext = extname(path).toLowerCase();
   if (kind === 'IMAGE') {
@@ -62,7 +73,7 @@ export async function probeMedia(
 
   const parsed = (await runFfprobeJson(absolutePath, opts)) as {
     format?: { duration?: string };
-    streams?: Array<{
+    streams?: Array<Rotation & {
       codec_type?: string;
       codec_name?: string;
       width?: number;
@@ -95,8 +106,8 @@ export async function probeMedia(
     return {
       kind: 'VIDEO',
       mimeType: mimeFor('VIDEO', absolutePath),
-      width: video.width ?? null,
-      height: video.height ?? null,
+      width: (isTurned(video) ? video.height : video.width) ?? null,
+      height: (isTurned(video) ? video.width : video.height) ?? null,
       durationSeconds: Number.isFinite(duration) ? duration : null,
       frameRate: parseFrameRate(video.avg_frame_rate ?? video.r_frame_rate),
       codec: video.codec_name ?? null,

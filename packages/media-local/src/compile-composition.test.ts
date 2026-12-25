@@ -9,6 +9,7 @@ import {
   type CompositionClipSnapshot,
   type CompositionTrackSnapshot,
 } from './compile-composition';
+import { FRAME_SHAPES, fillScale } from './frame-layout';
 import { runBinary, runFfmpeg, runFfprobeJson } from './ffmpeg';
 
 let root = '';
@@ -217,6 +218,39 @@ describe('compileComposition with real FFmpeg', { timeout: 60_000 }, () => {
     expect((await centrePixel(outFile, 0.9))[0]).toBeGreaterThan(200);
     expect((await centrePixel(outFile, 1.9))[0]).toBeGreaterThan(200);
     expect((await centrePixel(outFile, 2.5))[0]).toBeLessThan(20);
+  });
+
+  it('renders every frame shape, and fit, fill and position place the picture where the preview does', async () => {
+    // A wide source: red on the left half, blue on the right half.
+    await lavfi('halves.mp4', [
+      ...['-f', 'lavfi', '-i', 'color=c=red:s=160x90:r=30:d=1,drawbox=x=80:w=80:h=90:c=blue:t=fill'],
+      ...['-c:v', 'libx264', '-pix_fmt', 'yuv420p'],
+    ]);
+    for (const shape of FRAME_SHAPES) {
+      const width = shape.width / 6;
+      const height = shape.height / 6;
+      const fill = fillScale({ width: 160, height: 90 }, shape);
+      const at = async (name: string, transform: CompositionClipSnapshot['transform'], x: number, y: number) => {
+        const outFile = join(root, `shape-${width}-${height}-${name}`, 'out.mp4');
+        const tracks: CompositionTrackSnapshot[] = [{ kind: 'VIDEO', clips: [clip('halves', 0, 0.5, { transform })] }];
+        await compileComposition({ snapshot: { revision: 1, width, height, frameRate: 30, tracks }, paths, outFile });
+        const probe = (await runFfprobeJson(outFile)) as { streams: { width?: number; height?: number }[] };
+        expect(probe.streams[0]).toMatchObject({ width, height });
+        expect(await frameCount(outFile)).toBe(15);
+        const crop = `crop=2:2:${Math.round(x * (width - 2))}:${Math.round(y * (height - 2))},scale=1:1`;
+        const { stdout } = await runBinary('ffmpeg', ['-v', 'error', '-i', outFile, '-frames:v', '1', '-vf', crop, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
+        const [r, , b] = [...stdout];
+        return r! > 150 ? 'red' : b! > 150 ? 'blue' : 'black';
+      };
+      const wide = shape.id === '16:9';
+      expect(await at('fit', null, 0.1, 0.02)).toBe(wide ? 'red' : 'black');
+      expect(await at('fill', { scale: fill, x: 0.5, y: 0.5 }, 0.1, 0)).toBe('red');
+      expect(await at('fill-low', { scale: fill, x: 0.5, y: 0.5 }, 0.9, 1)).toBe('blue');
+      if (wide) continue;
+      expect(await at('left', { scale: fill, x: 0, y: 0.5 }, shape.id === '1:1' ? 0.8 : 1, 0.5)).toBe('red');
+      expect(await at('right', { scale: fill, x: 1, y: 0.5 }, shape.id === '1:1' ? 0.2 : 0, 0.5)).toBe('blue');
+      if (shape.id === '9:16') expect(await at('gone', { scale: 4, x: 0.5, y: 0 }, 0.5, 0.5)).toBe('black');
+    }
   });
 
   it('renders long timelines in sections with the same length, picture and sound', async () => {
