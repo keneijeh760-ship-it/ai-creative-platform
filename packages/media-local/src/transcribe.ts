@@ -182,8 +182,13 @@ export function toClipCaptions(words: readonly TranscriptWord[], clip: { inPoint
   throw new Error('A clip has too much speech for its captions. Split it into shorter clips first.');
 }
 
+/** Whisper always listens to 30 seconds, which are 1500 steps. Skipping the empty rest makes a short request about twice as fast. */
+export function audioContext(seconds: number): number {
+  return Math.min(1500, Math.max(512, Math.ceil(seconds * 50) + 200));
+}
+
 /** Writes down what is said, on this computer. Nothing is uploaded. */
-export async function transcribe(absolutePath: string, workDir: string, opts: { signal?: AbortSignal; onProgress?: (fraction: number) => void } = {}): Promise<TranscriptWord[]> {
+export async function transcribe(absolutePath: string, workDir: string, opts: { signal?: AbortSignal; onProgress?: (fraction: number) => void; prompt?: string } = {}): Promise<TranscriptWord[]> {
   const found = await findTranscriber();
   if (!found) throw new TranscriberMissingError();
   await fs.mkdir(workDir, { recursive: true });
@@ -192,8 +197,9 @@ export async function transcribe(absolutePath: string, workDir: string, opts: { 
     const wav = join(dir, 'sound.wav');
     await runFfmpeg(['-y', '-i', absolutePath, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav], { signal: opts.signal });
     const out = join(dir, 'words');
+    const request = opts.prompt ? ['--prompt', opts.prompt, '-ac', String(audioContext((await fs.stat(wav)).size / 32_000))] : [];
     await new Promise<void>((resolve, reject) => {
-      const child = execFile(found.program, ['-m', found.model, '-f', wav, '-oj', '-of', out, '-ml', '1', '-np', '-pp', '-t', '4'], { windowsHide: true, signal: opts.signal, maxBuffer: 16 * 1024 * 1024 }, (error) =>
+      const child = execFile(found.program, ['-m', found.model, '-f', wav, '-oj', '-of', out, '-ml', '1', '-np', '-pp', '-t', '4', ...request], { windowsHide: true, signal: opts.signal, maxBuffer: 16 * 1024 * 1024 }, (error) =>
         error ? reject(opts.signal?.aborted ? new Error('Cancelled') : new Error('The speech in this file could not be written down.')) : resolve(),
       );
       child.stderr?.on('data', (chunk: string | Buffer) => {
@@ -202,6 +208,23 @@ export async function transcribe(absolutePath: string, workDir: string, opts: { 
       });
     });
     return parseWhisperWords(JSON.parse(await fs.readFile(`${out}.json`, 'utf8')));
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** Words of the editor, so that a short request is understood better. */
+const REQUEST_WORDS = 'Split the clip at the playhead. Trim it to five seconds. Remove the silences. Close the gaps. Zoom in. Add captions. Export the timeline. Apply. Undo.';
+
+/** Writes down one spoken request. The recording is deleted when this ends. */
+export async function transcribeRequest(recording: Uint8Array, workDir: string, opts: { signal?: AbortSignal } = {}): Promise<string> {
+  await fs.mkdir(workDir, { recursive: true });
+  const dir = await fs.mkdtemp(join(workDir, 'request-'));
+  try {
+    const file = join(dir, 'request.webm');
+    await fs.writeFile(file, recording);
+    const words = await transcribe(file, dir, { ...opts, prompt: REQUEST_WORDS });
+    return words.map((word) => word.text).join(' ').trim();
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

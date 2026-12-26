@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitWordsToSound, parseWhisperWords, speechStatus, toCaptions, toClipCaptions, toLines } from './transcribe';
+import { audioContext, fitWordsToSound, parseWhisperWords, speechStatus, toCaptions, toClipCaptions, toLines } from './transcribe';
 
 const word = (text: string, startSeconds: number, endSeconds: number) => ({ text, startSeconds, endSeconds });
 
@@ -65,5 +65,11 @@ describe('what is said', () => {
     expect(await speechStatus({ PATH: '' })).toEqual({ ready: false });
     expect(await speechStatus({ PATH: '', WHISPER_MODEL: import.meta.filename })).toEqual({ ready: false });
     expect(await speechStatus({ PATH: '', WHISPER_MODEL: import.meta.filename, WHISPER_PATH: import.meta.filename })).toEqual({ ready: true });
+  });
+
+  it('listens to all of a request, but not to the empty rest of 30 seconds', () => {
+    expect(audioContext(2)).toBe(512);
+    for (const seconds of [2, 10, 20, 25]) expect(audioContext(seconds)).toBeGreaterThanOrEqual(seconds * 50 + 100);
+    expect(audioContext(60)).toBe(1500);
   });
 });
