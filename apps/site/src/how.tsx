@@ -31,12 +31,12 @@ export const how: Page = {
         <div className="split">
           <h2 id="agents-title">Or give the job to an agent</h2>
           <p>
-            An agent takes a request such as “remove the silences and export the video to my Exports folder”. It works in the Windows app, in folders you choose, and you can stop it at any time.
+            An agent takes a request such as “remove the silences and export the video to my Exports folder”. Type it or say it. It works in the Windows app, in folders you choose, and you can stop it at any time.
           </p>
         </div>
         {checkoutOpen(site) ? null : (
           <p className="notice">
-            You cannot use agents yet. They will come with the paid plan. So far we have run them with a test script and with a small AI model on our own computer, not with the larger models that customers will use.
+            You cannot use agents yet. They will come with the paid plan. So far we have tried them with the AI models customers will use, but only on short test clips of our own.
           </p>
         )}
 
@@ -44,16 +44,16 @@ export const how: Page = {
           <section>
             <div>
               <h3>It writes a plan first</h3>
-              <p>No other tool works until the plan is there. You see each step as it happens, what it has cost and the most it may spend.</p>
+              <p>No other tool works until the plan is there. You see each step as it happens, in the same conversation where you asked.</p>
               <p className="aside">
-                In this picture a small AI model is working on one of our computers. Models this size often fail: none of our tries at this request with it has finished yet, including this one. The app ends a task that goes in circles or runs too long.
+                These pictures were made with our test script, so the window says “Test model, not AI”. The steps and questions work the same way with a real model. The app ends a task that goes in circles or runs too long.
               </p>
             </div>
             <img
               src="/img/agent-plan.webp"
-              width={424}
-              height={388}
-              alt="A task marked Working. Under the request is a plan of six steps, from listing the folder to exporting the final video, and the first finished steps."
+              width={290}
+              height={218}
+              alt="A finished task with its three steps: read the timeline, remove the silences and export the video. Below, the app has checked that the exported video opens."
               loading="lazy"
               decoding="async"
             />
@@ -62,15 +62,14 @@ export const how: Page = {
             <div>
               <h3>It asks before it changes something</h3>
               <p>
-                The question names the exact edit or file, and the app writes it, not the AI. You can allow it once or for the whole task. You can also tell a task to work without asking, but replacing, moving and deleting files always ask.
+                The question names the exact edit or file, and the app writes it, not the AI. You can allow it once or for the whole task. If you would rather not be asked, choose the mode that does the whole job by itself. The app tells you what that allows before it starts.
               </p>
-              <p className="aside">This picture and the next one show our test script, so the window says “Test model, not AI”. The questions work the same way with a real model.</p>
             </div>
             <img
               src="/img/agent-questions.webp"
-              width={426}
-              height={586}
-              alt="Two questions. One asks to cut 2.8 seconds from the timeline and close the gap. The other asks to send the text of notes.txt and shows that text."
+              width={290}
+              height={342}
+              alt="A question that asks to let the AI read notes.txt. It shows the text that would be sent, with buttons Allow and Don’t allow."
               loading="lazy"
               decoding="async"
             />
@@ -84,8 +83,8 @@ export const how: Page = {
             </div>
             <img
               src="/img/agent-delete.webp"
-              width={426}
-              height={268}
+              width={290}
+              height={214}
               alt="A question about moving old draft.txt to the recycle bin, with a warning that the task has read notes.txt and that text in a file can try to steer an agent."
               loading="lazy"
               decoding="async"

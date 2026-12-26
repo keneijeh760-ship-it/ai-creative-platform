@@ -92,8 +92,8 @@ describe('paying and downloading', () => {
 it('keeps the new features behind one switch', () => {
   const all = (config: Site) => Object.keys(pages).map((path) => page(path, config)).join();
   expect(all({ ...site, newFeatures: false })).toContain('Vertical and square videos are not here yet');
-  expect(all({ ...site, newFeatures: false })).not.toContain('vertical and square projects');
-  expect(all({ ...site, newFeatures: true })).toContain('vertical and square projects');
+  expect(all({ ...site, newFeatures: false })).not.toContain('vertical, portrait and square projects');
+  expect(all({ ...site, newFeatures: true })).toContain('vertical, portrait and square projects');
   expect(all({ ...site, newFeatures: true })).not.toMatch(/not here yet|1920 by 1080/);
 });
 

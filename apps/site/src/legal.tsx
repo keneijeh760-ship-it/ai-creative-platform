@@ -82,7 +82,7 @@ export const terms = legalPage(
       <p>Your footage, projects and exports stay yours. We do not claim any right to them. You are responsible for having permission to use the footage, music, pictures and voices in them.</p>
       <h2>The paid plan</h2>
       <p>
-        The paid plan adds AI features. It costs {site.price ?? <Missing>price and period</Missing>} and includes {site.aiAllowance ?? <Missing>limit on AI use</Missing>}. When you reach the limit, AI stops until the next period and you are not charged more.
+        The paid plan adds AI features. It costs {site.price ?? <Missing>price and period</Missing>} and includes {site.aiAllowance ?? <Missing>limit on AI use</Missing>}. When you reach the limit, AI stops until the next period, or until you buy extra credits if we offer them. You are never charged for more use without buying it yourself.
       </p>
       <p>
         {site.renewal === 'automatic' ? (

@@ -106,14 +106,14 @@ const home: Page = {
 const FEATURES: [string, string[]][] = [
   ['Cut', ['Split, trim, move and delete clips', 'Drag the edge of a clip, or type an exact time', 'Snap to the playhead and to other clips', 'Link clips so they move together', 'Keyboard shortcuts for the whole job']],
   ['Layer', ['Add video and audio tracks', 'Put a second shot over your main one', 'Reorder, rename, lock and mute tracks']],
-  ['Picture', ['Zoom from 100% and choose the part to show', 'Brightness, contrast and saturation per clip']],
-  ['Sound', ['Volume for every clip', 'Waveforms on the timeline', 'Lower music under a second shot']],
+  ['Picture', ['Zoom from 100% and choose the part to show', 'Nine looks to choose with one tap, or set brightness, contrast and saturation yourself']],
+  ['Sound', ['Eighteen sound effects that come with the editor', 'Volume for every clip', 'Waveforms on the timeline', 'Lower music under a second shot']],
   ['Save', ['Projects save in the browser after each edit', 'Undo still works after you close the tab', 'Checkpoints you can make yourself']],
   ['Export', ['MP4 with H.264 picture and AAC sound', '30 frames per second', 'Made on your computer, from the same cut you see in the preview']],
 ];
 
 /** Shown when `newFeatures` is on. Check the words against the merged work first. */
-const NEW_FEATURES: [string, string[]] = ['Shape and captions', ['Wide, vertical and square projects', 'Captions made from English speech, on your computer, in the Windows app', 'Correct the words of a caption']];
+const NEW_FEATURES: [string, string[]] = ['Shape and captions', ['Wide, vertical, portrait and square projects', 'Caption letters for Yoruba, Igbo and Hausa, and the ₦ sign', 'Captions made from English speech, on your computer, in the Windows app', 'Correct the words of a caption']];
 
 const features: Page = {
   id: 'features',

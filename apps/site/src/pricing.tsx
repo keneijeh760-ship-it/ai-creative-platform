@@ -63,7 +63,7 @@ export const pricing: Page = {
               </section>
               <section>
                 <h3>When you reach the limit</h3>
-                <p>AI stops until the next period. You are not charged extra.</p>
+                <p>The app tells you, and says when AI comes back. You can wait, or buy extra credits when they are on sale. Nothing is charged unless you buy it.</p>
               </section>
               <section>
                 <h3>Renewal</h3>

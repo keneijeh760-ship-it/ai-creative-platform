@@ -36,9 +36,12 @@ function includeEditor(kind: BuildKind, folder: string): Plugin {
       const size = (folder: string): number =>
         readdirSync(folder, { withFileTypes: true }).reduce((sum, entry) => {
           const path = join(folder, entry.name);
-          // The Firefox sound encoder only loads during an export there.
-          if (entry.name.includes('aac-encoder')) return sum;
-          return sum + (entry.isDirectory() ? size(path) : gzipSync(readFileSync(path)).length);
+          if (entry.isDirectory()) return sum + size(path);
+          const file = readFileSync(path);
+          // Not part of opening the editor: the Firefox sound encoder loads during an export there, a caption font
+          // with the first caption, and a sound effect when it is chosen.
+          if (entry.name.includes('aac-encoder') || entry.name.endsWith('.ttf') || file.subarray(0, 60).includes('data:audio/')) return sum;
+          return sum + gzipSync(file).length;
         }, 0);
       const megabytes = size(editor) / 1e6;
       if (megabytes > EDITOR_DOWNLOAD_MB) this.error(`The editor is now ${megabytes.toFixed(2)} MB. Update EDITOR_DOWNLOAD_MB, which the site quotes.`);
