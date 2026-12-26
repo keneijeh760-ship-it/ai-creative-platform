@@ -15,7 +15,10 @@ export interface LicenceView {
   paidUntil: number | null;
   renews: boolean;
   canManage: boolean;
-  usage: { month: { usedUsd: number; limitUsd: number; resetsAt: number }; day: { usedUsd: number; limitUsd: number } } | null;
+  /** Set when the AI of the plan and all bought credits are used up. `service` is a limit of all users together. */
+  limit: { kind: 'month' | 'day' | 'service'; resetsAt: number } | null;
+  /** The pack of extra AI on sale, or null. `months` says how many months of the plan's AI it is worth. */
+  credits: { price: string; months: number } | null;
   checkedAt: number | null;
 }
 
@@ -26,6 +29,6 @@ export interface LicenceApi {
   setKey(key: string): Promise<LicenceView>;
   removeKey(): Promise<LicenceView>;
   setAiWanted(wanted: boolean): Promise<LicenceView>;
-  /** Opens the page to buy a plan, or the one to change the card or cancel, in the browser. */
-  open(page: 'buy' | 'manage'): Promise<void>;
+  /** Opens the page to buy a plan, the one to change the card or cancel, or the payment for extra credits, in the browser. */
+  open(page: 'buy' | 'manage' | 'credits'): Promise<void>;
 }

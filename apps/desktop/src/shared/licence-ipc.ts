@@ -12,7 +12,7 @@ export function parseLicenceKey(value: unknown): string {
   return key;
 }
 
-export function parsePage(value: unknown): 'buy' | 'manage' {
-  if (value !== 'buy' && value !== 'manage') throw new Error('Invalid licence request');
+export function parsePage(value: unknown): 'buy' | 'manage' | 'credits' {
+  if (value !== 'buy' && value !== 'manage' && value !== 'credits') throw new Error('Invalid licence request');
   return value;
 }

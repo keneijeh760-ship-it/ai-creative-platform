@@ -61,7 +61,7 @@ describe('licence in the app', () => {
     assert.equal(service.view().state, 'none');
     assert.equal(service.keyForAi(), null);
     const view = await service.setKey(KEY);
-    assert.deepEqual([view.state, view.aiReady, view.keyEnding, view.usage?.month.usedUsd], ['active', true, '6789', 0.25]);
+    assert.deepEqual([view.state, view.aiReady, view.keyEnding, view.limit], ['active', true, '6789', null]);
     assert.equal(JSON.stringify(view).includes('ABCD'), false);
     assert.equal(asked[0]!.headers.get('authorization'), `Bearer ${KEY}`);
     assert.equal((await readFile(path, 'utf8')).includes('ABCD'), false);
@@ -110,13 +110,35 @@ describe('licence in the app', () => {
     assert.equal(service.view().state, 'unchecked');
   });
 
+  it('says when AI is used up, and opens again at the reset or after credits were bought', async () => {
+    const service = await open();
+    await service.setKey(KEY);
+    service.noteRefusal('licence_ended');
+    assert.equal(service.view().limit, null);
+    service.noteRefusal('day_used');
+    const midnight = Date.UTC(2026, 11, 26);
+    assert.deepEqual([service.view().limit, service.view().aiReady], [{ kind: 'day', resetsAt: midnight }, false]);
+    // The server still counts a small rest, which is too little for a request.
+    assert.equal((await service.refresh()).limit?.kind, 'day');
+    answer = () => Response.json(status({ limit: null, credits: { left: 1_000, pack: { price: 'N2,500', months: 1 } } }));
+    const view = await service.refresh();
+    assert.deepEqual([view.limit, view.aiReady, view.credits], [null, true, { price: 'N2,500', months: 1 }]);
+    service.noteRefusal('month_used');
+    assert.equal(service.view().limit?.resetsAt, START + 30 * DAY);
+    clock = START + 30 * DAY;
+    assert.equal(service.view().limit, null);
+    service.noteRefusal('service_used');
+    assert.equal(service.view().credits, null);
+    assert.equal(JSON.stringify(view).includes('Usd'), false);
+  });
+
   it('passes on why AI is used up, and forgets it when it may be out of date', async () => {
     const service = await open();
     answer = () => Response.json(status({ ai: { on: false, problem: 'Your AI allowance for today is used up.' } }));
     const view = await service.setKey(KEY);
     assert.deepEqual([view.aiReady, view.problem], [false, 'Your AI allowance for today is used up.']);
     clock += 2 * 3_600_000;
-    assert.deepEqual([service.view().aiReady, service.view().usage], [true, null]);
+    assert.deepEqual([service.view().aiReady, service.view().limit], [true, null]);
   });
 
   it('sends nothing when the user switched AI off', async () => {
@@ -142,6 +164,10 @@ describe('licence in the app', () => {
     await service.setKey(KEY);
     answer = () => Response.json({ url: 'file:///c:/windows' });
     await assert.rejects(service.open('manage'), /could not be opened/);
+    await assert.rejects(service.open('credits'), /could not be opened/);
+    answer = () => Response.json({ url: 'https://checkout.paystack.com/x' });
+    await service.open('credits');
+    assert.equal(opened.at(-1), 'https://checkout.paystack.com/x');
   });
 
   it('has nothing to offer without a server address', async () => {
