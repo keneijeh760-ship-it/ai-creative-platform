@@ -1,6 +1,7 @@
 import type { ClipEffects, CompositionView, MediaIndex, TimelineEditAction } from '@acp/contracts';
 import type { FrameShapeId } from '../../media-local/src/frame-layout';
 import type { AgentApi } from './agent/types';
+import type { CaptionApi } from './editor/captionTypes';
 
 /**
  * Everything the shared UI needs from its host. The Electron app implements this over its preload bridge;
@@ -154,6 +155,7 @@ export interface PlatformAdapter {
   readonly persistsSession: boolean;
   /** Only hosts that can run agents next to the user's files have this. */
   readonly agents?: AgentApi;
+  readonly captions?: CaptionApi;
   saveFile(url: string, suggestedName: string): Promise<{ saved: boolean; path: string | null }>;
   importLocalMedia?(projectId: string): Promise<LocalMediaAsset[]>;
   listLocalMedia?(projectId: string): Promise<LocalMediaAsset[]>;

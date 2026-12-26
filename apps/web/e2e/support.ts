@@ -136,3 +136,35 @@ export async function exportVideo(page: Page, path: string): Promise<Locator> {
   await (await download).saveAs(path);
   return dialog;
 }
+
+/** The browser version cannot make captions, so they are put in the saved project the way an edit would leave them. */
+export async function addCaptions(
+  page: Page,
+  cues = [{ startSeconds: 0, endSeconds: 2, text: 'Caption in the export' }],
+): Promise<void> {
+  await page.evaluate(async (stored) => {
+    const database = await new Promise<IDBDatabase>((done, fail) => {
+      const request = indexedDB.open('creative-studio');
+      request.onsuccess = () => done(request.result);
+      request.onerror = () => fail(request.error);
+    });
+    await new Promise<void>((done, fail) => {
+      const transaction = database.transaction('files', 'readwrite');
+      transaction.oncomplete = () => done();
+      transaction.onerror = () => fail(transaction.error);
+      const files = transaction.objectStore('files');
+      files.getAllKeys().onsuccess = (event) => {
+        for (const key of (event.target as IDBRequest<string[]>).result.filter((name) => name.endsWith('/content.json'))) {
+          files.get(key).onsuccess = (read) => {
+            const file = (read.target as IDBRequest<{ data: string; mtimeMs: number }>).result;
+            const content = JSON.parse(file.data);
+            const clip = content.composition.tracks[0].clips[0];
+            clip.effects = { ...clip.effects, captions: { preset: 'hormozi_pop', cues: stored } };
+            files.put({ ...file, data: JSON.stringify(content) }, key);
+          };
+        }
+      };
+    });
+    database.close();
+  }, cues);
+}

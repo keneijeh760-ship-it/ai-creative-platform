@@ -5,6 +5,7 @@ import { type DesktopConfig, IPC } from '../shared/bridge';
 import { parseAddClipInput, parseConfirmFlag, parseLocalAddClipResult, parseLocalAssetId, parseLocalCheckpointResult, parseLocalEditInput, parseLocalHistoryView, parseLocalProjectContentView } from '../shared/local-content-view';
 import { parseLocalProjectId, parseLocalProjectList, parseLocalProjectName, parseLocalProjectView } from '../shared/local-project-view';
 import { type AgentSetup, createAgentService, prepareFrame, registerAgentIpc } from './agent/setup';
+import { registerCaptionIpc } from './caption-setup';
 import { contentSecurityPolicy, loadMainConfig } from './config';
 import { installCrashLogging, recordCrash } from './crash-log';
 import { assertAllowedDownloadUrl, saveRemoteFile } from './downloads';
@@ -612,6 +613,7 @@ async function start(): Promise<void> {
   await sessionStore.init();
   registerIpc();
   registerAgentIpc(agents.service, assertTrustedSender);
+  registerCaptionIpc({ media: localMedia, content: localContent, projects: localProjects }, assertTrustedSender);
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

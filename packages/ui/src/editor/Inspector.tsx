@@ -621,7 +621,7 @@ export function SliderField({
   );
 }
 
-function TimeField({
+export function TimeField({
   label,
   value,
   fps,

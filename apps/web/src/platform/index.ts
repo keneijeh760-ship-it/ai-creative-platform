@@ -3,6 +3,7 @@ import { LocalProjectContentStore } from '../../../desktop/src/main/local-projec
 import { LocalProjectStore } from '../../../desktop/src/main/local-projects';
 import type { PlatformAdapter } from '../../../../packages/ui/src/platform';
 import { Exporter } from './exports';
+import { exportName, saveFile } from './files';
 import { MediaStore } from './media-store';
 import { RulePlanner } from './planner';
 import { projectFs } from './project-fs';
@@ -82,6 +83,15 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
     setLocalTrackState: edit('setTrackState'),
     setLocalFrame: edit('setFrame'),
     applyLocalEditBatch: edit('applyBatch'),
+    // No `speech`: this version has no speech recognition, so captions can be corrected here but not made.
+    captions: {
+      set: edit('setCaptions'),
+      saveSrt: async (projectId, text) => {
+        const name = exportName((await projects.get(projectId)).name, 'srt');
+        const saved = await saveFile(new File([text], name, { type: 'application/x-subrip' }), name, { description: 'SubRip captions', accept: { 'application/x-subrip': ['.srt'] } });
+        return { saved };
+      },
+    },
     repairLocalLinks: (projectId) => locked(projectId, () => contents.repairLinks(projectId)),
     undoLocalEdit: (projectId) => locked(projectId, () => contents.undo(projectId)),
     redoLocalEdit: (projectId) => locked(projectId, () => contents.redo(projectId)),

@@ -1,4 +1,4 @@
-import type { ClipEffects, RationalTime, TimelineEditAction } from '@acp/contracts';
+import type { ClipCaptions, ClipEffects, RationalTime, TimelineEditAction } from '@acp/contracts';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useState } from 'react';
 import type { FrameShapeId } from '../../../media-local/src/frame-layout';
@@ -124,6 +124,9 @@ export function useLocalEditor(projectId: string) {
       /** The shape of the video, how every clip fills it, or both. */
       setFrame: (change: { shape?: FrameShapeId; framing?: 'fit' | 'fill' }) =>
         edit(() => platform.setLocalFrame!(projectId, { baseRevision: revision(), ...change })),
+      /** Captions of several clips as one undo step. */
+      setCaptions: (clips: { clipId: string; captions: ClipCaptions }[]) =>
+        edit(() => platform.captions!.set(projectId, { baseRevision: revision(), clips })),
       setTrackState: (trackId: string, state: { muted?: boolean; locked?: boolean }) =>
         edit(() => platform.setLocalTrackState!(projectId, { trackId, ...state })),
       addTrack: (kind: 'VIDEO' | 'AUDIO') => edit(() => platform.addLocalTrack!(projectId, { kind })),

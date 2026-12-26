@@ -120,3 +120,5 @@ Small models often get tool calls wrong, so the answer is held to the tools' own
 ## Speech to text
 
 Set `WHISPER_PATH` to whisper.cpp's `whisper-cli` and `WHISPER_MODEL` to a model file such as `ggml-base.en.bin`. Transcripts are kept in the app's cache, one for each file. The app does not install either yet.
+
+`speechStatus()` in `packages/media-local/src/transcribe.ts` says whether both are there. The window asks for it with `captions.speech.status()`. The Captions panel uses the same words as the agents: it makes captions for one clip or all clips, and people correct them there or save them as an SRT file. The browser version can correct and save, but not make them.

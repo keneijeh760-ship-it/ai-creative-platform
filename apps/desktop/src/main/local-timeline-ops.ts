@@ -253,6 +253,11 @@ export function splitEffects(effects: ClipEffects | null, leftDuration: Rational
   };
 }
 
+/** Keeps captions on their words when the start of a clip moves inside its source. */
+export function shiftCaptions(effects: ClipEffects | null, by: RationalTime): ClipEffects | null {
+  return effects?.captions && by.numerator !== 0 ? splitEffects(effects, by).right : effects;
+}
+
 function compactEffects(effects: ClipEffects): ClipEffects | null {
   return Object.values(effects).some((value) => value !== undefined) ? effects : null;
 }
@@ -748,7 +753,7 @@ function trimLinkedPartner(
   if (outPoint != null || compareRational(slip, ZERO) !== 0 || compareRational(duration, clip.duration) !== 0 || compareRational(inPoint, clip.inPoint) !== 0) {
     outPoint = outPoint == null && compareRational(slip, ZERO) === 0 ? null : addRational(inPoint, duration);
   }
-  return { ...clip, start, duration, inPoint, outPoint };
+  return { ...clip, start, duration, inPoint, outPoint, effects: shiftCaptions(clip.effects, subtractRational(inPoint, clip.inPoint)) };
 }
 
 function overlaps(start: RationalTime, end: RationalTime, rangeStart: RationalTime, rangeEnd: RationalTime): boolean {

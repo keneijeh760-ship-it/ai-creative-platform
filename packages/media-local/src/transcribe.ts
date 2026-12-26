@@ -40,6 +40,11 @@ export async function findTranscriber(env: NodeJS.ProcessEnv = process.env): Pro
   return null;
 }
 
+/** Whether speech can be written down on this computer now. Asked again each time, because the files can arrive later. */
+export async function speechStatus(env: NodeJS.ProcessEnv = process.env): Promise<{ ready: boolean }> {
+  return { ready: (await findTranscriber(env)) !== null };
+}
+
 /** Pieces that start without a space belong to the word before them. Sounds such as [BLANK_AUDIO] are left out. */
 export function parseWhisperWords(json: unknown): TranscriptWord[] {
   const pieces = (json as { transcription?: { text?: string; offsets?: { from?: number; to?: number } }[] } | null)?.transcription ?? [];
@@ -129,8 +134,34 @@ export function toCaptions(words: readonly TranscriptWord[], clip: { inPointSeco
     .filter((cue) => cue.endSeconds > cue.startSeconds);
 }
 
+const MAX_CUES = 500;
+const MAX_CUE_CHARACTERS = 200;
+
+const FLASH_SECONDS = 0.3;
+
+/** A word such as "First," can be over before anyone has read it, so it is shown with the words after it. */
+function joinFlashes(cues: readonly CaptionLine[]): CaptionLine[] {
+  const joined: CaptionLine[] = [];
+  for (const cue of cues) {
+    const last = joined.at(-1);
+    if (last && last.endSeconds - last.startSeconds < FLASH_SECONDS && cue.startSeconds - last.endSeconds < 0.05)
+      Object.assign(last, { text: `${last.text} ${cue.text}`, endSeconds: cue.endSeconds });
+    else joined.push({ ...cue });
+  }
+  return joined;
+}
+
+/** Captions that a clip can store. A long clip gets longer captions, so that they stay under the limit of one clip. */
+export function toClipCaptions(words: readonly TranscriptWord[], clip: { inPointSeconds: number; durationSeconds: number }): CaptionLine[] {
+  for (const [maxWords, maxCharacters] of [[4, 26], [8, 48], [14, 84], [28, 168]] as const) {
+    const cues = joinFlashes(toCaptions(words, clip, maxWords, maxCharacters));
+    if (cues.length <= MAX_CUES) return cues.map((cue) => ({ ...cue, text: cue.text.slice(0, MAX_CUE_CHARACTERS) }));
+  }
+  throw new Error('A clip has too much speech for its captions. Split it into shorter clips first.');
+}
+
 /** Writes down what is said, on this computer. Nothing is uploaded. */
-export async function transcribe(absolutePath: string, workDir: string, opts: { signal?: AbortSignal } = {}): Promise<TranscriptWord[]> {
+export async function transcribe(absolutePath: string, workDir: string, opts: { signal?: AbortSignal; onProgress?: (fraction: number) => void } = {}): Promise<TranscriptWord[]> {
   const found = await findTranscriber();
   if (!found) throw new TranscriberMissingError();
   await fs.mkdir(workDir, { recursive: true });
@@ -140,9 +171,13 @@ export async function transcribe(absolutePath: string, workDir: string, opts: { 
     await runFfmpeg(['-y', '-i', absolutePath, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav], { signal: opts.signal });
     const out = join(dir, 'words');
     await new Promise<void>((resolve, reject) => {
-      execFile(found.program, ['-m', found.model, '-f', wav, '-oj', '-of', out, '-ml', '1', '-np', '-t', '4'], { windowsHide: true, signal: opts.signal, maxBuffer: 16 * 1024 * 1024 }, (error) =>
+      const child = execFile(found.program, ['-m', found.model, '-f', wav, '-oj', '-of', out, '-ml', '1', '-np', '-pp', '-t', '4'], { windowsHide: true, signal: opts.signal, maxBuffer: 16 * 1024 * 1024 }, (error) =>
         error ? reject(opts.signal?.aborted ? new Error('Cancelled') : new Error('The speech in this file could not be written down.')) : resolve(),
       );
+      child.stderr?.on('data', (chunk: string | Buffer) => {
+        const percent = [...String(chunk).matchAll(/progress\s*=\s*(\d+)%/g)].at(-1)?.[1];
+        if (percent) opts.onProgress?.(Math.min(1, Number(percent) / 100));
+      });
     });
     return parseWhisperWords(JSON.parse(await fs.readFile(`${out}.json`, 'utf8')));
   } finally {

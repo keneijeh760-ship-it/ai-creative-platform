@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
-import { addToTimeline, createProject, exportVideo, ffmpeg, importFiles, media, openEditor, readPixels, seek, timeline, workFolder } from './support';
+import { addCaptions, addToTimeline, createProject, exportVideo, ffmpeg, importFiles, media, openEditor, readPixels, seek, timeline, workFolder } from './support';
 
 const inspector = (page: Page) => page.getByRole('region', { name: 'Inspector', exact: true });
 
@@ -8,35 +8,6 @@ async function setValue(page: Page, name: string | RegExp, value: string): Promi
   const field = inspector(page).getByRole('textbox', { name });
   await field.fill(value);
   await field.press('Enter');
-}
-
-/** Nothing in the interface writes captions yet, so they are put in the saved project the way an edit would leave them. */
-async function addCaptions(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    const database = await new Promise<IDBDatabase>((done, fail) => {
-      const request = indexedDB.open('creative-studio');
-      request.onsuccess = () => done(request.result);
-      request.onerror = () => fail(request.error);
-    });
-    await new Promise<void>((done, fail) => {
-      const transaction = database.transaction('files', 'readwrite');
-      transaction.oncomplete = () => done();
-      transaction.onerror = () => fail(transaction.error);
-      const files = transaction.objectStore('files');
-      files.getAllKeys().onsuccess = (event) => {
-        for (const key of (event.target as IDBRequest<string[]>).result.filter((name) => name.endsWith('/content.json'))) {
-          files.get(key).onsuccess = (read) => {
-            const file = (read.target as IDBRequest<{ data: string; mtimeMs: number }>).result;
-            const content = JSON.parse(file.data);
-            const clip = content.composition.tracks[0].clips[0];
-            clip.effects = { ...clip.effects, captions: { preset: 'hormozi_pop', cues: [{ startSeconds: 0, endSeconds: 2, text: 'Caption in the export' }] } };
-            files.put({ ...file, data: JSON.stringify(content) }, key);
-          };
-        }
-      };
-    });
-    database.close();
-  });
 }
 
 /** Average difference per colour channel, 0 to 255, over the picture without the caption area. */
