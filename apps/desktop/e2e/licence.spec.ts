@@ -39,7 +39,7 @@ async function buyKey(): Promise<string> {
 
 test('a bought key switches AI on, is stored encrypted, and nothing is locked when AI stops', async () => {
   ({ app, page } = await launchApp(userData, { env }));
-  const dialog = page.getByRole('dialog', { name: 'AI and licence' });
+  let dialog = page.getByRole('dialog', { name: 'AI and licence' });
   await page.getByRole('button', { name: 'AI and licence' }).click();
   await expect(dialog.getByText('You have no licence key in this app.')).toBeVisible();
   await dialog.getByLabel('Licence key').fill('CS-0000-0000-0000-0000-0000-0000-0000-0000');
@@ -58,10 +58,11 @@ test('a bought key switches AI on, is stored encrypted, and nothing is locked wh
   await app.close();
   await fetch(`${SERVER}/owner/ai`, { method: 'POST', headers: OWNER, body: '{"on":false}' });
   ({ app, page } = await launchApp(userData, { env }));
+  dialog = page.getByRole('dialog', { name: 'AI and licence' });
   await page.getByRole('button', { name: 'AI and licence' }).click();
   await expect(dialog.getByText('AI is switched off for everyone at the moment.')).toBeVisible();
   await expect(dialog.getByText(`Licence key ending in ${key.slice(-4)}`)).toBeVisible();
-  expect((await callBridge(page, 'getLocalDirectorStatus')).value).toMatchObject({ problem: expect.stringContaining('switched off for everyone') as string });
+  expect((await callBridge(page, 'getLocalDirectorStatus')).value).toMatchObject({ problem: expect.stringContaining('switched off for everyone') as unknown });
   expect((await callBridge(page, 'createLocalProject', 'Still works')).error).toBeNull();
   await dialog.getByRole('button', { name: 'Remove key from this app' }).click();
   await expect(dialog.getByText('You have no licence key in this app.')).toBeVisible();
