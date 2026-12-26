@@ -2,6 +2,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
+  AiUnavailableError,
   BudgetedModel,
   BudgetLedger,
   DEFAULT_MODELS,
@@ -24,7 +25,7 @@ import {
 } from '@acp/agent-runtime';
 import type { PreparedFrame } from '@acp/media-local';
 import { app, type BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, nativeImage, shell } from 'electron';
-import { AGENT_IPC, parseDecision, parseId, parseKind, parseLimits, parseOneOf, parseTaskInput } from '../../shared/agent-ipc';
+import { AGENT_IPC, parseDecision, parseId, parseKind, parseOneOf, parseTaskInput } from '../../shared/agent-ipc';
 import { userFacingError } from '../ipc-validation';
 import type { LicenceService } from '../licence/licence-service';
 import type { LocalMediaStore } from '../local-media';
@@ -79,8 +80,14 @@ class LicensedModelClient implements ModelClient {
   configured(): boolean {
     return this.current.configured();
   }
-  generate(request: ModelRequest): Promise<ModelReply> {
-    return this.current.generate(request);
+  async generate(request: ModelRequest): Promise<ModelReply> {
+    try {
+      return await this.current.generate(request);
+    } catch (error) {
+      // A larger model can be refused while there is still enough for the small one.
+      if (error instanceof AiUnavailableError && request.model === DEFAULT_MODELS.small) this.licence.noteRefusal(error.code);
+      throw error;
+    }
   }
 }
 
@@ -102,6 +109,8 @@ export function prepareFrame(bytes: Uint8Array): PreparedFrame | null {
 
 export interface AgentSetup {
   service: AgentService;
+  /** Call it when the licence changed. */
+  licenceChanged(): void;
   /** Shared with the edit assistant, so there is one budget. */
   directorModel: BudgetedModel;
 }
@@ -122,6 +131,9 @@ export async function createAgentService(options: {
   const prices = new PriceTable([...MODEL_PRICES, ...(scripted ? [SCRIPTED_PRICE] : []), ...(local ? [localPrice(local)] : [])]);
   const ledger = await BudgetLedger.open(new FileLedgerStore(files.ledgerPath), settings.caps).catch(() => null);
   let service: AgentService | null = null;
+  // With a licence our server keeps the limits, and bought credits may go past the ones of this computer.
+  const useCaps = () => ledger?.setCaps(licence.keyForAi() ? { ...settings.caps, totalUsd: 1_000, userTotalUsd: 1_000, dailyUsd: 50, userDailyUsd: 50 } : settings.caps);
+  useCaps();
   const budgeted = (client: ModelClient) => ledger && new BudgetedModel(client, prices, ledger, { onCall: (record) => service?.logCall(record) });
   const realClient = aiServerUrl ? new LicensedModelClient(licence, aiServerUrl) : createRemoteClient();
   const real = budgeted(realClient);
@@ -142,7 +154,7 @@ export async function createAgentService(options: {
     dialogs: {
       pickFolder: () =>
         ask(async (parent) => {
-          const settings = { title: 'Allow agents to look in a folder', buttonLabel: 'Allow this folder', properties: ['openDirectory' as const] };
+          const settings = { title: 'Choose a folder the assistant may use', buttonLabel: 'Allow this folder', properties: ['openDirectory' as const] };
           const result = parent ? await dialog.showOpenDialog(parent, settings) : await dialog.showOpenDialog(settings);
           return result.canceled ? null : (result.filePaths[0] ?? null);
         }),
@@ -151,8 +163,8 @@ export async function createAgentService(options: {
           const settings = {
             type: 'warning' as const,
             title: 'Allow changes',
-            message: `Let agents change files in ${name}?`,
-            detail: 'Agents still ask before they create, replace, move or delete a file. Replaced and deleted files go to the recycle bin.',
+            message: `Let the assistant change files in ${name}?`,
+            detail: 'The assistant asks before each change, unless you choose Full auto. Replaced and deleted files go to the recycle bin.',
             buttons: ['Cancel', 'Allow changes'],
             defaultId: 0,
             cancelId: 0,
@@ -169,7 +181,8 @@ export async function createAgentService(options: {
   await service.load();
   // Without a readable record nothing may be spent, by the assistant either.
   const closed = await BudgetLedger.open(new MemoryLedgerStore(), { totalUsd: 0, dailyUsd: 0, userTotalUsd: 0, userDailyUsd: 0, taskUsd: 0 });
-  return { service, directorModel: real ?? new BudgetedModel(realClient, prices, closed) };
+  const ready = service;
+  return { service, licenceChanged: () => (useCaps(), ready.refreshView()), directorModel: real ?? new BudgetedModel(realClient, prices, closed) };
 }
 
 export function registerAgentIpc(service: AgentService, assertTrustedSender: (event: IpcMainInvokeEvent) => void): void {
@@ -190,5 +203,4 @@ export function registerAgentIpc(service: AgentService, assertTrustedSender: (ev
   handle(AGENT_IPC.setFolderAccess, (id, access) => service.setFolderAccess(parseId(id), parseOneOf(access, ['read', 'write'])));
   handle(AGENT_IPC.removeFolder, (id) => service.removeFolder(parseId(id)));
   handle(AGENT_IPC.removeRule, (id, kind) => service.removeRule(parseId(id), parseKind(kind)));
-  handle(AGENT_IPC.setLimits, (limits) => service.setLimits(parseLimits(limits)));
 }

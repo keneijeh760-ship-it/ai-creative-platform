@@ -72,7 +72,7 @@ async function open(scripts: Record<string, ScriptedTurn[]>, over: Partial<Agent
     service.decide(question.id, decision);
     return question;
   };
-  const start = (instruction: string, folderIds = service.overview().folders.map((item) => item.id), capUsd = 0.1) => service.start({ projectId: PROJECT, instruction, folderIds, capUsd });
+  const start = (instruction: string, folderIds = service.overview().folders.map((item) => item.id)) => service.start({ projectId: PROJECT, instruction, folderIds });
   return { service, client, ledger, calls, until, task, ended, answer, start, latest: () => latest };
 }
 const allowFolder = async (service: AgentService, access: 'read' | 'write') => {
@@ -130,7 +130,7 @@ describe('agent service', () => {
       { 'make a clip': [begin, step('transcribe_media', { mediaIds: ['m1'] }), step('assemble_clips', { lines: ['m1.2'] }), step('add_captions', { style: 'hormozi_pop' }), finish('Done')] },
       { media: listening },
     );
-    await app.service.start({ projectId: PROJECT, instruction: 'make a clip', folderIds: [], capUsd: 0.1, withoutAsking: true });
+    await app.service.start({ projectId: PROJECT, instruction: 'make a clip', folderIds: [], withoutAsking: true });
     const task = await app.ended('make a clip');
     assert.deepEqual(task.steps.map((item) => item.status), ['done', 'done', 'done']);
     assert.equal(task.withoutAsking, true);
@@ -155,17 +155,43 @@ describe('agent service', () => {
     assert.match(task.steps[1]!.note!, /no spoken line "m1\.9"/);
   });
 
-  it('copies into a new folder, keeps the originals, and still asks before deleting', async () => {
+  it('in full auto asks nothing, not even before deleting, and what is deleted can be taken back', async () => {
     await fs.writeFile(join(folder, 'a.mp4'), 'one');
     const app = await open({ 'copy them': [begin, step('copy_files', { files: ['Scripts/a.mp4'], toFolder: 'Scripts/Copies' }), step('delete_file', { file: 'Scripts/a.mp4' }), finish('Copied')] });
     await allowFolder(app.service, 'write');
-    await app.service.start({ projectId: PROJECT, instruction: 'copy them', folderIds: app.service.overview().folders.map((item) => item.id), capUsd: 0.1, withoutAsking: true });
-    const question = await app.answer('copy them', 'deny');
-    assert.equal(question.kind, 'delete');
+    await app.service.start({ projectId: PROJECT, instruction: 'copy them', folderIds: app.service.overview().folders.map((item) => item.id), withoutAsking: true });
     const task = await app.ended('copy them');
+    assert.deepEqual(task.steps.map((item) => item.status), ['done', 'done']);
     assert.equal(await fs.readFile(join(folder, 'Copies', 'a.mp4'), 'utf8'), 'one');
-    assert.equal(await fs.readFile(join(folder, 'a.mp4'), 'utf8'), 'one');
+    assert.equal(existsSync(join(folder, 'a.mp4')), false);
+    const bin = (await fs.readdir(root)).find((name) => name.startsWith('bin-'))!;
+    assert.equal(await fs.readFile(join(root, bin), 'utf8'), 'one');
     assert.match(task.report!.checks[0]!.note, /Every copy is there/);
+  });
+
+  it('in full auto still reaches only the folders of the task, and changes nothing where only reading is allowed', async () => {
+    await fs.writeFile(join(root, 'secret.txt'), 'top secret');
+    const app = await open({ 'go further': [begin, step('delete_file', { file: 'Scripts/intro.txt' }), step('read_file', { file: 'Scripts/../secret.txt', start: 0 }), finish('No')] });
+    await allowFolder(app.service, 'read');
+    await app.service.start({ projectId: PROJECT, instruction: 'go further', folderIds: app.service.overview().folders.map((item) => item.id), withoutAsking: true });
+    const task = await app.ended('go further');
+    assert.deepEqual(task.steps.map((item) => item.status), ['failed', 'failed']);
+    assert.equal(existsSync(join(folder, 'intro.txt')), true);
+    assert.doesNotMatch(JSON.stringify(app.client.requests), /top secret/);
+  });
+
+  it('tells the model where the user is on the timeline', async () => {
+    const app = await open({ 'this clip': [begin, finish('ok')] });
+    await app.service.start({ projectId: PROJECT, instruction: 'tighten this clip', folderIds: [], focus: { playheadSeconds: 2.5, selection: { start: 0, end: 60 } } });
+    await app.ended('this clip');
+    assert.match(JSON.stringify(app.client.requests[0]!.messages), /The playhead is at 2\.5 s\. The user selected the clip from 0 s to 60 s/);
+  });
+
+  it('gives the window no costs and no model names', async () => {
+    const app = await open({ 'quiet job': [begin, finish('ok')] });
+    await app.start('quiet job');
+    await app.ended('quiet job');
+    assert.doesNotMatch(JSON.stringify(app.service.overview()), /usd|cost|scripted\/|price/i);
   });
 
   it('refuses an edit made for an older timeline, and leaves the timeline alone', async () => {
@@ -202,7 +228,8 @@ describe('agent service', () => {
     await allowFolder(app.service, 'read');
     await app.start('read it');
     const question = await app.answer('read it', 'deny');
-    assert.match(question.title, /^Send the text of Scripts\/intro\.txt to the scripted test model/);
+    assert.equal(question.title, 'Let the AI read Scripts/intro.txt');
+    assert.match(question.details.at(-1)!, /goes to the scripted test model/);
     assert.equal(question.preview, 'Welcome to the show');
     await app.ended('read it');
     assert.doesNotMatch(JSON.stringify(app.client.requests.map((request) => request.messages)), /Welcome to the show/);
@@ -239,15 +266,14 @@ describe('agent service', () => {
     assert.doesNotMatch(JSON.stringify(app.client.requests.at(-1)!.messages), /top secret/);
     const now = app.service.overview();
     assert.deepEqual(now.folders, before.folders);
-    assert.equal(now.budget.dailyCapUsd, before.budget.dailyCapUsd);
   });
 
   it('stops at the task limit with a clear reason, and goes on after the user starts it again', async () => {
-    const app = await open({ 'too dear': [begin, finish('done')] });
-    await app.start('too dear', [], 0.0001);
+    const app = await open({ 'too dear': [begin, finish('done')] }, { caps: { taskUsd: 0.0001 } });
+    await app.start('too dear', []);
     const task = await app.ended('too dear');
     assert.equal(task.status, 'failed');
-    assert.match(task.error!, /The AI budget for this task is \$0\.0001/);
+    assert.match(task.error!, /reached the limit for one request/);
     assert.equal(task.canResume, true);
     assert.equal(app.client.requests.length, 0);
   });
@@ -259,8 +285,8 @@ describe('agent service', () => {
     });
     for (const name of names) await app.start(name, []);
     const tasks = await Promise.all(names.map((name) => app.ended(name)));
-    assert.ok(tasks.some((task) => task.status === 'failed' && /budget/.test(task.error!)));
-    assert.ok(app.service.overview().budget.todayUsd <= 0.006);
+    assert.ok(tasks.some((task) => task.status === 'failed' && /limit for today|Today's AI limit/.test(task.error!)));
+    assert.ok(app.ledger.spent({ today: true }) <= 6_000_000);
     assert.equal(app.ledger.spent(), app.calls.reduce((sum, call) => sum + call.costNano, 0));
   });
 

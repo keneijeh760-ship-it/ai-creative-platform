@@ -630,7 +630,7 @@ async function start(): Promise<void> {
   registerAgentIpc(agentSetup.service, assertTrustedSender);
   registerCaptionIpc({ media: localMedia, content: localContent, projects: localProjects }, assertTrustedSender);
   registerSetupIpc(speech, assertTrustedSender);
-  const licenceChanged = () => agentSetup.service.refreshView();
+  const { licenceChanged } = agentSetup;
   registerLicenceIpc(licence, assertTrustedSender, licenceChanged);
   // Not awaited: a slow or missing connection must not hold up the app.
   const checkLicence = () => void licence.refresh().then(licenceChanged, () => undefined);

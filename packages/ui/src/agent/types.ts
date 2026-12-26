@@ -1,4 +1,4 @@
-/** What the agent service in the desktop main process shows and accepts. Absolute paths never appear here. */
+/** What the agent service in the desktop main process shows and accepts. Absolute paths, costs and model names never appear here. */
 
 export type AgentActionKind = 'edit_timeline' | 'import_media' | 'send_content' | 'write_new' | 'overwrite' | 'move' | 'export' | 'delete';
 export type AgentDecision = 'once' | 'task' | 'folder' | 'deny';
@@ -44,11 +44,7 @@ export interface AgentTaskView {
   canResume: boolean;
   plan: { title: string; status: 'todo' | 'doing' | 'done' }[];
   steps: AgentStepView[];
-  notices: string[];
   report: { summary: string; leftUndone: string[]; checks: { label: string; ok: boolean; note: string }[] } | null;
-  costUsd: number;
-  capUsd: number;
-  models: string[];
   /** True when the test model produced this. It is not AI. */
   scripted: boolean;
   withoutAsking?: boolean;
@@ -62,16 +58,9 @@ export interface AgentOverview {
     /** Why it is not ready. */
     problem: string | null;
     scripted: boolean;
-    /** Who receives what is sent. */
-    provider: string;
     /** The model itself runs here, so nothing is sent anywhere. */
     onThisComputer?: boolean;
-    vendors: string[];
-    model: string;
-    pricesCheckedOn: string;
-    pricesAreOld: boolean;
   };
-  budget: { todayUsd: number; dailyCapUsd: number; totalUsd: number; totalCapUsd: number; taskCapUsd: number };
   folders: AgentFolderView[];
   approvals: AgentApprovalView[];
   tasks: AgentTaskView[];
@@ -83,14 +72,10 @@ export interface AgentTaskInput {
   projectId: string;
   instruction: string;
   folderIds: string[];
-  capUsd: number;
-  /** Ordinary steps in the chosen folders need no question. Replacing, moving and deleting always ask. */
+  /** Where the user is on the timeline, in seconds. */
+  focus?: { playheadSeconds: number; selection: { start: number; end: number } | null } | null;
+  /** Full auto: nothing is asked. Only the given folders can be reached. */
   withoutAsking?: boolean;
-}
-
-export interface AgentLimitsInput {
-  dailyCapUsd: number;
-  totalCapUsd: number;
 }
 
 export interface AgentApi {
@@ -104,7 +89,6 @@ export interface AgentApi {
   setFolderAccess(folderId: string, access: 'read' | 'write'): Promise<void>;
   removeFolder(folderId: string): Promise<void>;
   removeRule(folderId: string, kind: AgentActionKind): Promise<void>;
-  setLimits(limits: AgentLimitsInput): Promise<void>;
   /** Returns a function that stops listening. */
   onChange(listener: (overview: AgentOverview) => void): () => void;
 }

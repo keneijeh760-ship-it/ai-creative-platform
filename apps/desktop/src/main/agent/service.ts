@@ -9,14 +9,13 @@ import {
   type FolderRule,
   KeyedLock,
   ModelCallError,
-  NANO_PER_USD,
   newAgentState,
   NotConfiguredError,
   runAgent,
   type RunControl,
   Scheduler,
 } from '@acp/agent-runtime';
-import type { AgentActionKind, AgentDecision, AgentLimitsInput, AgentOverview, AgentTaskInput, AgentTaskStatus, AgentTaskView } from '@acp/ui';
+import type { AgentActionKind, AgentDecision, AgentOverview, AgentTaskInput, AgentTaskStatus, AgentTaskView } from '@acp/ui';
 import { userFacingError } from '../ipc-validation';
 import { type AgentFiles, type AgentSettings } from './agent-files';
 import type { FolderAccess, FolderGrant } from './folder-access';
@@ -25,7 +24,7 @@ import { AGENT_SYSTEM, createTools, type ToolDeps, verifyEffects } from './tools
 const USER_ID = 'local';
 const MAX_OPEN_TASKS = 10;
 const MAX_KEPT_TASKS = 40;
-const OLD_PRICE_DAYS = 45;
+const seconds = (value: number): string => `${Math.round(value * 100) / 100} s`;
 
 interface AgentTask {
   version: 1;
@@ -38,7 +37,7 @@ interface AgentTask {
   folderNames: string[];
   capUsd: number;
   scripted: boolean;
-  /** The user allowed ordinary steps up front. */
+  /** Full auto: the user wants no questions. */
   withoutAsking?: boolean;
   createdAt: string;
   state: AgentState;
@@ -80,7 +79,7 @@ export class AgentService {
   private closed = false;
   private folders: FolderGrant[];
   private rules: FolderRule[];
-  private caps: BudgetCaps;
+  private readonly caps: BudgetCaps;
 
   constructor(private readonly options: AgentServiceOptions) {
     const { settings, access } = options;
@@ -112,37 +111,32 @@ export class AgentService {
     }
   }
 
+  /** Who gets what is sent. Shown only when the user is asked about sending something. */
+  private receiver(): string {
+    const { model, models, onThisComputer } = this.options;
+    if (!model || model.client.scripted) return 'the scripted test model, which stays on this computer';
+    if (onThisComputer) return 'the AI model on this computer';
+    const vendors = [...new Set(Object.values(models).filter((id): id is string => Boolean(id)).map((id) => model.prices.get(id).vendor))];
+    return `${vendors.join(' or ')}, through ${model.client.provider}`;
+  }
+
   overview(): AgentOverview {
-    const { model, models } = this.options;
-    const vendors = model ? [...new Set(Object.values(models).filter((id): id is string => Boolean(id)).map((id) => model.prices.get(id).vendor))] : [];
+    const { model } = this.options;
     const configured = model?.client.configured() ?? false;
     const known = this.options.aiProblem?.();
     const problem = !model
-      ? 'The record of what was spent is damaged, so the limits cannot be kept. Agents are switched off.'
+      ? 'The app could not read its own AI records, so AI is switched off.'
       : known !== undefined
         ? known
         : configured
           ? null
-          : 'AI is not set up on this computer. Agents need an OpenRouter key in OPENROUTER_API_KEY before the app starts.';
-    const usd = (nano: number) => nano / NANO_PER_USD;
+          : 'AI is not set up on this computer.';
     return {
       setup: {
         ready: problem === null,
         problem,
         scripted: model?.client.scripted ?? false,
-        provider: model?.client.provider ?? '',
         onThisComputer: this.options.onThisComputer ?? false,
-        vendors,
-        model: models.small,
-        pricesCheckedOn: model?.prices.get(models.small).checkedOn ?? '',
-        pricesAreOld: model ? model.prices.ageInDays(models.small) > OLD_PRICE_DAYS : false,
-      },
-      budget: {
-        todayUsd: usd(model?.ledger.spent({ today: true }) ?? 0),
-        dailyCapUsd: this.caps.dailyUsd,
-        totalUsd: usd(model?.ledger.spent() ?? 0),
-        totalCapUsd: this.caps.totalUsd,
-        taskCapUsd: this.caps.taskUsd,
       },
       folders: this.folders.map(({ id, name, access }) => ({ id, name, access, rules: this.approvals.rules().filter((rule) => rule.grantId === id).map((rule) => rule.kind) })),
       approvals: this.approvals.list().map(({ id, taskId, kind, title, details, preview, allowed, readFiles, grantId }) => ({
@@ -170,11 +164,7 @@ export class AgentService {
         note: record.status === 'failed' || record.status === 'denied' ? (record.result ?? null) : null,
         at: record.startedAt,
       })),
-      notices: state.notices,
       report: state.report,
-      costUsd: (this.options.model?.ledger.spent({ taskId: task.id }) ?? 0) / NANO_PER_USD,
-      capUsd: task.capUsd,
-      models: state.models,
       scripted: task.scripted,
       withoutAsking: task.withoutAsking ?? false,
       folders: task.folderNames,
@@ -212,11 +202,12 @@ export class AgentService {
   async start(input: AgentTaskInput): Promise<void> {
     const { setup } = this.overview();
     const { model } = this.options;
-    if (!model || !setup.ready) throw new Error(setup.problem ?? 'Agents are not ready.');
+    if (!model || !setup.ready) throw new Error(setup.problem ?? 'AI is not ready.');
     if ([...this.tasks.values()].filter((task) => isOpen(task.status)).length >= MAX_OPEN_TASKS) throw new Error(`At most ${MAX_OPEN_TASKS} tasks can be open at once.`);
     await this.options.content.open(input.projectId);
     const folders = input.folderIds.map((id) => this.folders.find((folder) => folder.id === id));
     if (folders.some((folder) => !folder)) throw new Error('One of those folders is no longer allowed.');
+    const focus = input.focus ? ` The playhead is at ${seconds(input.focus.playheadSeconds)}.${input.focus.selection ? ` The user selected the clip from ${seconds(input.focus.selection.start)} to ${seconds(input.focus.selection.end)} on the timeline, so "this clip" means that one.` : ''}` : '';
     const context = folders.length > 0 ? `Allowed folders: ${folders.map((folder) => `${folder!.name} (${folder!.access === 'write' ? 'read and change' : 'read only'})`).join(', ')}.` : 'No folders are allowed for this task.';
     const task: AgentTask = {
       version: 1,
@@ -227,11 +218,11 @@ export class AgentService {
       canResume: false,
       folderIds: input.folderIds,
       folderNames: folders.map((folder) => folder!.name),
-      capUsd: input.capUsd,
+      capUsd: this.caps.taskUsd,
       scripted: model.client.scripted,
       withoutAsking: input.withoutAsking,
       createdAt: new Date().toISOString(),
-      state: newAgentState(input.instruction, context),
+      state: newAgentState(input.instruction, context + focus),
     };
     await this.options.files.saveTask(task);
     this.tasks.set(task.id, task);
@@ -246,13 +237,7 @@ export class AgentService {
       this.changed();
     };
     set('queued');
-    if (task.withoutAsking) {
-      this.approvals.allowForTask(task.id, [
-        { kind: 'edit_timeline', grantId: null },
-        { kind: 'send_content', grantId: null },
-        ...task.folderIds.flatMap((grantId) => (['import_media', 'send_content', 'write_new', 'export'] as const).map((kind) => ({ kind, grantId }))),
-      ]);
-    }
+    if (task.withoutAsking) this.approvals.neverAsk(task.id);
     void this.scheduler.start(task.id, {
       onStart: () => set('running'),
       work: (control) => this.work(task, model, control, set),
@@ -269,7 +254,6 @@ export class AgentService {
 
   private async work(task: AgentTask, model: BudgetedModel, control: RunControl, set: (status: AgentTaskStatus) => void): Promise<void> {
     const { models, media, content, access, files } = this.options;
-    const { setup } = this.overview();
     const folders = () => this.folders.filter((folder) => task.folderIds.includes(folder.id));
     const deps: ToolDeps = {
       projectId: task.projectId,
@@ -278,7 +262,7 @@ export class AgentService {
       access,
       folders,
       writers: this.writers,
-      receiver: setup.scripted ? 'the scripted test model, which stays on this computer' : setup.onThisComputer ? 'the AI model on this computer' : `${setup.vendors.join(' or ')}, through ${setup.provider}`,
+      receiver: this.receiver(),
       onProjectChange: () => {
         this.changes[task.projectId] = (this.changes[task.projectId] ?? 0) + 1;
         this.changed();
@@ -380,14 +364,6 @@ export class AgentService {
 
   async removeRule(folderId: string, kind: AgentActionKind): Promise<void> {
     await this.approvals.removeRule(folderId, kind);
-    this.changed();
-  }
-
-  async setLimits({ dailyCapUsd, totalCapUsd }: AgentLimitsInput): Promise<void> {
-    this.caps = { ...this.caps, dailyUsd: dailyCapUsd, userDailyUsd: dailyCapUsd, totalUsd: totalCapUsd, userTotalUsd: totalCapUsd };
-    this.options.model?.ledger.setCaps(this.caps);
-    await this.saveSettings();
-    this.log({ type: 'limits changed', dailyCapUsd, totalCapUsd });
     this.changed();
   }
 
