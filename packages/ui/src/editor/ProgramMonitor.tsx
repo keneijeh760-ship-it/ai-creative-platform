@@ -180,7 +180,9 @@ export function ProgramMonitor({
   }, [clock, effectsOf]);
 
   // A caption drawn before its font arrived has the wrong width and line breaks.
+  const captioned = plan.entries.some((entry) => entry.clip.effects?.captions);
   useEffect(() => {
+    if (!captioned) return;
     let open = true;
     loadCaptionFonts(document.fonts)
       .then(() => {
@@ -192,7 +194,7 @@ export function ProgramMonitor({
     return () => {
       open = false;
     };
-  }, [sync]);
+  }, [captioned, sync]);
 
   const paintLooks = useCallback(() => {
     for (const entry of latest.current.mounted) {
