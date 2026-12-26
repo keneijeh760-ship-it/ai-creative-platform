@@ -30,9 +30,9 @@ export interface Site {
 export const site: Site = {
   name: 'ClipAide',
   /** The final address, such as 'https://example.com'. Adds canonical links, a sitemap and the share picture. */
-  url: null,
+  url: 'https://clipaide.app',
   /** Shown on the support page and in the three legal pages. */
-  supportEmail: null,
+  supportEmail: 'support@clipaide.app',
   /** A promise about answers that you can keep, such as 'within two working days'. */
   replyTime: 'within two working days',
 
@@ -66,7 +66,7 @@ export const site: Site = {
     /** Days in which a customer can ask for the money back for any reason. */
     refundDays: 7,
     paymentCompany: 'Paystack',
-    hostingCompany: null,
+    hostingCompany: 'Cloudflare',
     /** How long each kind of record is kept, such as 'until you close the account, then 30 days'. */
     retention: null,
     /** Set to true after someone has compared the privacy page with what the finished server stores and logs. */

@@ -18,6 +18,10 @@ test('every link on every page leads somewhere, and nothing scrolls sideways on 
     for (const link of await page.locator('a[href]').evaluateAll((all) => all.map((a) => (a as HTMLAnchorElement).href))) links.add(link.split('#')[0]!);
   }
   for (const link of links) {
+    if (link.startsWith('mailto:')) {
+      expect(link).toMatch(/^mailto:support@clipaide\.app(\?|$)/);
+      continue;
+    }
     // Only asked about, not fetched, when it is elsewhere: the installer is 150 MB.
     const response = await (link.startsWith('http://localhost') ? request.get(link) : request.head(link));
     expect(response.status(), link).toBe(200);
