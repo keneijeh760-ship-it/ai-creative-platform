@@ -37,6 +37,21 @@ describe('what is said', () => {
     expect(toClipCaptions(words, { inPointSeconds: 0, durationSeconds: 5.1 }).map((cue) => [cue.text, cue.startSeconds])).toEqual([['First, turn off,', 1], ['now.', 5]]);
   });
 
+  it('keeps every word that was heard inside a silence, in order', () => {
+    // Times that whisper really gave for a recording that starts with 1.13 seconds of silence.
+    const heard = [word('Try', 0, 0.96), word('these', 0.96, 1.13), word('today', 1.13, 1.56), word('and', 1.56, 1.92), word('tell', 1.92, 2.4)];
+    const fitted = fitWordsToSound(heard, [{ startSeconds: 0, endSeconds: 1.130188 }]);
+    expect(fitted.map((one) => one.startSeconds)).toEqual([1.130188, 1.130188, 1.130188, 1.56, 1.92]);
+    expect(toClipCaptions(fitted, { inPointSeconds: 0, durationSeconds: 3 }).map((cue) => cue.text)).toEqual(['Try these today and', 'tell']);
+  });
+
+  it('never leaves out a word because it has no length', () => {
+    const clip = { inPointSeconds: 0, durationSeconds: 5 };
+    expect(toClipCaptions([word('No,', 1, 1.4), word('wait.', 2, 2), word('Again.', 2, 3)], clip).map((cue) => cue.text)).toEqual(['No,', 'wait. Again.']);
+    expect(toClipCaptions([word('Bye.', 1, 1.4), word('Now.', 5, 5)], clip)).toEqual([{ text: 'Bye. Now.', startSeconds: 1, endSeconds: 5 }]);
+    expect(toClipCaptions([word('Now.', 5, 5)], clip)).toEqual([{ text: 'Now.', startSeconds: 4.7, endSeconds: 5 }]);
+  });
+
   it('gives a long clip longer captions, so that one clip can hold them', () => {
     const talk = (count: number) => Array.from({ length: count }, (_, i) => word('word', i * 0.4, i * 0.4 + 0.3));
     const cues = (count: number) => toClipCaptions(talk(count), { inPointSeconds: 0, durationSeconds: count });
