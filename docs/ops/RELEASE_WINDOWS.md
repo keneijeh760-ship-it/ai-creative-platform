@@ -134,7 +134,7 @@ Each new unsigned file starts again without a reputation. Tell testers about thi
 
 Source for the prices and countries: https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options, updated 10 November 2026.
 
-**Recommendation within the budget:** give testers the unsigned installer with clear instructions, and prepare a Store version as MSIX. The MSIX build does not exist yet, and starting FFmpeg from inside such a package is untested.
+**Recommendation within the budget:** give testers the unsigned installer with clear instructions, and put the app in the Microsoft Store as described in [MICROSOFT_STORE.md](MICROSOFT_STORE.md). Starting FFmpeg from inside such a package is untested.
 
 With a certificate file, set `CSC_LINK` and `CSC_KEY_PASSWORD` as secrets for the same build command; electron-builder then signs the app, the installer and the FFmpeg programs. This was not tested, because there is no certificate. A token or cloud key needs its own signing step.
 
