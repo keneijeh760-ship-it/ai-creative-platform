@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import type { CaptionJobInput, CaptionJobView } from '@acp/ui';
-import { parseCaptionId, parseCaptionJobInput, parseSrt } from '../shared/caption-ipc';
+import { parseCaptionId, parseCaptionJobInput, parseRecording, parseSrt } from '../shared/caption-ipc';
 import { CaptionJobs } from './caption-jobs';
 import { type LocalProjectContent, LocalProjectContentStore } from './local-project-content';
 import { LocalProjectStore } from './local-projects';
@@ -131,6 +131,11 @@ describe('making captions from speech', () => {
     for (const input of [null, {}, { clipIds: null, preset: 'other' }, { clipIds: [], preset: 'clean_lower' }, { clipIds: ['x'], preset: 'clean_lower' }])
       assert.throws(() => parseCaptionJobInput(input), /Invalid caption request/);
     assert.deepEqual(parseCaptionJobInput({ ...ALL, more: 1 }), ALL);
+    const recording = new Uint8Array(200);
+    assert.throws(() => parseRecording(recording), /Invalid caption request/);
+    recording.set([0x1a, 0x45, 0xdf, 0xa3]);
+    assert.equal(parseRecording(recording), recording);
+    for (const wrong of [null, 'text', recording.slice(0, 50), new Uint8Array(5_000_000).fill(0x1a)]) assert.throws(() => parseRecording(wrong), /Invalid caption request/);
     assert.throws(() => parseSrt(' '), /Invalid caption request/);
   });
 });

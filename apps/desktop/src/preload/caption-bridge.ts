@@ -1,5 +1,5 @@
 import type { CaptionApi, CaptionJobView, CaptionSpeechApi } from '@acp/ui';
-import { CAPTION_IPC, parseCaptionId, parseCaptionJobInput, parseSrt } from '../shared/caption-ipc';
+import { CAPTION_IPC, parseCaptionId, parseCaptionJobInput, parseRecording, parseSrt } from '../shared/caption-ipc';
 import { parseLocalProjectContentView } from '../shared/local-content-view';
 
 /** Checked here and again in the main process. */
@@ -10,6 +10,7 @@ export function createCaptionBridge(invoke: (channel: string, ...args: unknown[]
       start: async (projectId, input) => (await invoke(CAPTION_IPC.start, parseCaptionId(projectId), parseCaptionJobInput(input))) as CaptionJobView,
       get: async (jobId) => (await invoke(CAPTION_IPC.get, parseCaptionId(jobId))) as CaptionJobView | null,
       cancel: async (jobId) => void (await invoke(CAPTION_IPC.cancel, parseCaptionId(jobId))),
+      hear: (recording) => invoke(CAPTION_IPC.hear, parseRecording(recording)) as Promise<string>,
     },
     set: async (projectId, payload) =>
       parseLocalProjectContentView(await invoke(CAPTION_IPC.set, parseCaptionId(projectId), payload)) as Awaited<ReturnType<CaptionApi['set']>>,

@@ -8,6 +8,7 @@ export const CAPTION_IPC = {
   cancel: 'acp:captions:cancel',
   set: 'acp:captions:set',
   saveSrt: 'acp:captions:save-srt',
+  hear: 'acp:captions:hear',
 } as const;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -30,6 +31,15 @@ export function parseCaptionJobInput(value: unknown): CaptionJobInput {
   if (clipIds === null) return { clipIds: null, preset: style };
   if (!Array.isArray(clipIds) || clipIds.length === 0 || clipIds.length > 200) return invalid();
   return { clipIds: clipIds.map(parseCaptionId), preset: style };
+}
+
+/** A minute of speech is about 1 MB at most. */
+const MAX_RECORDING_BYTES = 4_000_000;
+
+/** Only WebM, which is what the recorder in the window makes. */
+export function parseRecording(value: unknown): Uint8Array {
+  if (!(value instanceof Uint8Array) || value.length < 100 || value.length > MAX_RECORDING_BYTES) return invalid();
+  return [0x1a, 0x45, 0xdf, 0xa3].every((byte, i) => value[i] === byte) ? value : invalid();
 }
 
 export function parseSrt(value: unknown): string {

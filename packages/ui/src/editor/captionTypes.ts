@@ -27,6 +27,8 @@ export interface CaptionSpeechApi {
   start(projectId: string, input: CaptionJobInput): Promise<CaptionJobView>;
   get(jobId: string): Promise<CaptionJobView | null>;
   cancel(jobId: string): Promise<void>;
+  /** Writes down a short recording from the microphone (WebM). It is deleted right after. */
+  hear(recording: Uint8Array): Promise<string>;
 }
 
 export interface CaptionApi {
