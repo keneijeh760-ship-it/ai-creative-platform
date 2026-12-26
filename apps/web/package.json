@@ -2,7 +2,7 @@
   "name": "@acp/web",
   "version": "0.1.0",
   "private": true,
-  "description": "Creative Studio in the browser. All media stays on the user's device.",
+  "description": "ClipAide in the browser. All media stays on the user's device.",
   "type": "module",
   "scripts": {
     "dev": "vite",

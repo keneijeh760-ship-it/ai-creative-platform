@@ -1,6 +1,6 @@
 import { storageError } from './errors';
 
-const NAME = 'creative-studio';
+const NAME = 'clipaide';
 const VERSION = 1;
 /** `files` and `dirs` hold the virtual project files. The others describe imported media. */
 export type StoreName = 'files' | 'dirs' | 'media' | 'analysis' | 'frames';
@@ -28,7 +28,7 @@ export function openDatabase(): Promise<IDBDatabase> {
       done(database);
     };
     request.onerror = () => fail(request.error);
-    request.onblocked = () => fail(new Error('Creative Studio is open in an older tab. Close it and reload this page.'));
+    request.onblocked = () => fail(new Error('ClipAide is open in an older tab. Close it and reload this page.'));
   }).catch((error: unknown) => {
     opening = null;
     throw error;

@@ -144,7 +144,7 @@ export async function addCaptions(
 ): Promise<void> {
   await page.evaluate(async (stored) => {
     const database = await new Promise<IDBDatabase>((done, fail) => {
-      const request = indexedDB.open('creative-studio');
+      const request = indexedDB.open('clipaide');
       request.onsuccess = () => done(request.result);
       request.onerror = () => fail(request.error);
     });

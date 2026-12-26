@@ -13,7 +13,7 @@ const storedComposition = (page: Page, preset: string | null) =>
   page.evaluate(
     async ([style, text]) => {
       const database = await new Promise<IDBDatabase>((done, fail) => {
-        const request = indexedDB.open('creative-studio');
+        const request = indexedDB.open('clipaide');
         request.onsuccess = () => done(request.result);
         request.onerror = () => fail(request.error);
       });
