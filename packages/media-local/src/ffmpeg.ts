@@ -26,7 +26,11 @@ export class FfmpegCancelledError extends Error {
 export class FfmpegMissingError extends Error {
   constructor(binary: FfmpegBinary) {
     const variable = binary === 'ffmpeg' ? 'FFMPEG_PATH' : 'FFPROBE_PATH';
-    super(`${binary} is not available. Install FFmpeg and ensure it is on PATH, or set ${variable} to the program file.`);
+    super(
+      bundledFolder
+        ? `${binary} is missing from the app. An antivirus program may have removed it. Install Creative Studio again.`
+        : `${binary} is not available. Install FFmpeg and ensure it is on PATH, or set ${variable} to the program file.`,
+    );
     this.name = 'FfmpegMissingError';
   }
 }
@@ -35,7 +39,17 @@ const DEFAULT_MAX_BUFFER = 4 * 1024 * 1024;
 const GENERIC_LINE =
   /^(?:did you mean file:.*|conversion failed!?|error (?:opening|initializing|closing) (?:input|output|filters)\b.*(?:files?|streams?)\.?|error opening (?:input|output) files?:.*|error opening (?:input|output) file .*\.|exiting normally.*|\[q\].*|press \[q\].*|frame=.*|size=.*|video:.*muxing overhead.*|last message repeated.*|terminating thread with return code.*|task finished with error code.*|nothing was written into output file.*)$/i;
 
+const WINDOWS_ENCODER_FAILED = /could not find any MFT|MFPlat|mfplat\.dll|could not create MFT|Media ?Foundation/i;
+const WINDOWS_ENCODER_MESSAGE =
+  'Windows could not start its H.264 video encoder. On an N edition of Windows, install the Media Feature Pack in Settings, Optional features, then restart.';
+
 const discovered = new Map<string, string>();
+let bundledFolder: string | null = null;
+
+/** The folder with the FFmpeg that comes with the installed app. Once set, copies elsewhere on the computer are not used. */
+export function setBundledFfmpegFolder(folder: string | null): void {
+  bundledFolder = folder;
+}
 
 async function isFile(path: string): Promise<boolean> {
   return fs.stat(path).then(
@@ -70,10 +84,11 @@ async function unzippedDirectories(): Promise<string[]> {
   return found;
 }
 
-/** Explicit override first, then PATH, then the usual install folders. Falls back to the bare name so spawn reports ENOENT. */
+/** Explicit override first, then the app's own copy. Without one: PATH, then the usual install folders. Falls back to the bare name so spawn reports ENOENT. */
 export async function resolveFfmpegBinary(binary: FfmpegBinary): Promise<string> {
   const override = (binary === 'ffmpeg' ? process.env.FFMPEG_PATH : process.env.FFPROBE_PATH)?.trim();
   if (override) return override;
+  if (bundledFolder) return join(bundledFolder, process.platform === 'win32' ? `${binary}.exe` : binary);
   const cacheKey = `${binary}|${process.env.PATH ?? ''}`;
   const known = discovered.get(cacheKey);
   if (known) return known;
@@ -172,6 +187,7 @@ export async function runBinary(binary: FfmpegBinary, args: string[], opts: RunF
         const text = stderr.buffer().toString('utf8');
         if (opts.signal?.aborted) reject(new FfmpegCancelledError());
         else if (code === 0) resolve({ stdout: stdout.buffer(), stderr: text });
+        else if (args.includes('h264_mf') && WINDOWS_ENCODER_FAILED.test(text)) reject(new Error(WINDOWS_ENCODER_MESSAGE));
         else reject(new Error(summarizeFfmpegError(text, args)));
       });
     });

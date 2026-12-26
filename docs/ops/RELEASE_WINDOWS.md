@@ -1,0 +1,138 @@
+# Windows installer
+
+## Build it
+
+On Windows x64 with Node 22.12 or later and pnpm 10.34.9:
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm --filter @acp/contracts build
+pnpm --filter @acp/desktop package:win
+```
+
+| Result | Place |
+|---|---|
+| Installer | `apps/desktop/dist-installer/Creative-Studio-Setup-<version>-x64.exe` |
+| Its SHA-256 | the same name with `.sha256` |
+| Unpacked app, for a quick look | `apps/desktop/dist-installer/win-unpacked` |
+
+- The version comes from `apps/desktop/package.json`. Raise it for every release.
+- `node scripts/package-win.mjs --dir`, run in `apps/desktop`, stops at the unpacked app.
+- The first build downloads FFmpeg (83 MB), Electron and the NSIS tools. Keep `apps/desktop/.cache`, `%LOCALAPPDATA%\electron\Cache` and the electron-builder cache between builds. `ELECTRON_BUILDER_CACHE` moves the last one to another disk.
+- `ACP_FFMPEG_ZIP` names an FFmpeg zip that is already on the computer. The checksum must still match.
+- The build stops if FFmpeg has another checksum, was built with GPL or non-free parts, or lacks an encoder that the app needs. It also stops if a bundled npm package has a GPL or unknown licence.
+
+Do not run electron-builder directly. The script first prepares FFmpeg, the notices and the app folder.
+
+## Check it
+
+Run this on a computer where Creative Studio is not installed:
+
+```powershell
+pnpm --filter @acp/desktop check:installer <installer.exe> <empty folder> <clip.mp4> [folder with the speech files]
+```
+
+It installs for the current user into that folder, starts the app with only the Windows folders on PATH, imports the clip and exports it through the real windows, and uninstalls. It fails if anything stays behind or if the user's projects are gone. The last argument is a folder with `whisper-bin-x64.zip` and `ggml-base.en.bin`; with it the check also downloads, cancels and continues the speech set-up.
+
+## What gets installed
+
+| | |
+|---|---|
+| Name | Creative Studio |
+| Where | `%LOCALAPPDATA%\Programs`, for the current user, without an administrator. The user can choose another folder or all users |
+| Projects and settings | `%APPDATA%\Creative Studio`. An uninstall leaves them in place, with the speech files |
+| appId | `com.aicreativeplatform.desktop`, unchanged. Users never see it. Windows and the installer use it to find an earlier version, so it must not change after the first release. If the owner wants the new name in it, change it before that release |
+| Sign in | Hidden, because no server is online. Setting `ACP_API_URL` brings it back; a hosted service will need a built-in address |
+
+## FFmpeg
+
+The exact file is pinned in `apps/desktop/scripts/ffmpeg-build.json`.
+
+| | |
+|---|---|
+| Build | `ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip`, made by BtbN on 30 November 2026 |
+| Link | https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45 |
+| SHA-256 | `6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7` |
+| Licence | LGPL version 3 or later. No `--enable-gpl`, no `--enable-nonfree`. The libraries are separate DLL files that a user can replace |
+| Licence text | `resources\ffmpeg\LICENSE.txt` (LGPL 3) and `GPL-3.0.txt`, which the LGPL refers to |
+| Source of FFmpeg | https://github.com/FFmpeg/FFmpeg/commit/b19b76de5528db185d0887a931957afbb16d3194 |
+| Build scripts and versions of all libraries | https://github.com/BtbN/FFmpeg-Builds/archive/refs/tags/autobuild-2026-11-30-12-45.tar.gz |
+
+BtbN deletes daily builds after about two weeks and keeps the last build of a month for longer, so a month-end build is used. **Attach the FFmpeg zip, the FFmpeg source archive and the build scripts to our own GitHub release.** Then the source stays available as long as we offer the installer, whatever others delete.
+
+### Encoders
+
+The app used `libx264`, which is GPL. The LGPL build does not have it. The app now asks FFmpeg what it has: with `libx264` present, as on a developer's computer, it uses that; otherwise it uses `h264_mf`, the H.264 encoder that is part of Windows. Sound uses FFmpeg's own AAC encoder.
+
+@@ENCODER@@
+
+- Windows N editions have no media features until the user installs the Media Feature Pack. The export then says so. This message was not tested on an N edition.
+- `ACP_HW_ENCODE=1` still picks a graphics card encoder. It is off by default.
+
+## Speech recognition
+
+Not in the installer. The user downloads it from **About, Set up speech recognition**, after seeing the size and the source. Any screen can open the same window: `SpeechSetupDialog` in `packages/ui/src/setup`. `useSpeechSetup().ready`, or `platform.speech.status()` with `phase === 'ready'`, answers whether it can run.
+
+| File | Size | SHA-256 |
+|---|---|---|
+| whisper.cpp b5130, `whisper-bin-x64.zip`, from GitHub, MIT | 8,573,270 bytes | `f9ec6c52a2e949b62ab51fa21d0d497958f9e41c3010c157c4e42932d5316f3c` |
+| `ggml-base.en.bin`, from Hugging Face at a fixed commit, MIT | 147,964,211 bytes | `a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002` |
+
+- The files go to `speech` in the app's data folder. An unfinished download stays there and goes on later, also after a restart. A file with a wrong checksum is deleted.
+- The program needs the **Microsoft Visual C++ runtime**, which a new Windows computer may not have. The app starts the program once before it calls it ready. If the runtime is missing, the window says so and opens Microsoft's page. That installer asks for an administrator. We do not ship the runtime files, because Microsoft allows that only under the Visual Studio licence; the owner can decide to accept it and include them.
+
+## Notices
+
+`resources\THIRD_PARTY_NOTICES.txt`, also under **About, Licences**. The build writes it from the packages whose code is really in the app. The licence texts of the libraries inside FFmpeg are in `apps/desktop/licenses/ffmpeg`, taken from the source versions named by the build scripts. When FFmpeg changes, renew that folder.
+
+@@LICGAPS@@
+
+## Crash reports
+
+Off by default. **About** has the switch. When it is on, the time, the app, Electron and Windows versions and the error text go to `diagnostics\crashes.jsonl` in the data folder. File paths are removed. Nothing is sent: the user opens the folder and sends the file. A crash inside Chromium or a driver leaves only its type and exit code, not a memory dump, because a dump can hold private content.
+
+## Signing
+
+The installer is **not signed**. It works, but a user who downloads it with a browser sees this:
+
+1. The browser may say that the file is not commonly downloaded and hide the button to keep it.
+2. Windows shows a blue window, "Windows protected your PC", with "Unknown publisher". The user must choose **More info**, then **Run anyway**. The exact words differ between Windows versions.
+3. Computers with Smart App Control, and managed work computers, can block it with no way to continue.
+
+Each new unsigned file starts again without a reputation. Tell testers about this before they download, and publish the SHA-256 next to the file.
+
+| Option | Cost | For a Nigerian owner | Warning |
+|---|---|---|---|
+| Microsoft Store, as MSIX | free, with free registration | Listed as worldwide | none |
+| SignPath Foundation | free | Only for open source projects under an approved licence, without proprietary parts. Fits only if the product becomes open source. The certificate names SignPath | until the file has a reputation |
+| Standard (OV) certificate | about $150 to $300 a year according to Microsoft | Available worldwide, after an identity check. The key must be on a hardware token or a cloud service | until the publisher has a reputation |
+| Azure Artifact Signing | about $9.99 a month | Not available: organisations in the US, Canada, EU and UK, individuals in the US and Canada | until the publisher has a reputation |
+| EV certificate | from about $400 a year | Not worth it: since 2024 it no longer removes the warning | the same |
+
+Source for the prices and countries: https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options, updated 10 November 2026.
+
+**Recommendation within the budget:** give testers the unsigned installer with clear instructions, and prepare a Store version as MSIX. The MSIX build does not exist yet, and starting FFmpeg from inside such a package is untested.
+
+With a certificate file, set `CSC_LINK` and `CSC_KEY_PASSWORD` as secrets for the same build command; electron-builder then signs the app, the installer and the FFmpeg programs. This was not tested, because there is no certificate. A token or cloud key needs its own signing step.
+
+## Update check (design only, not built)
+
+Nothing in the app looks for updates. The plan:
+
+1. **Ask first.** After the second start the app asks once: "Look for new versions once a day?" No is the default. It can be changed in About, which also has "Check now".
+2. **Request.** The main process, not the window, sends `GET https://api.github.com/repos/<owner>/<repo>/releases/latest` at most once a day, with a general User-Agent and no user or device id. GitHub sees the IP address, and the question says so. The repository with the releases must be public. No token may be in the app.
+3. **Compare.** Accept only a tag of the form `v1.2.3` that is higher than the running version. Skip drafts and test releases. On any error, stay silent and try the next day.
+4. **Show.** A small line on the start screen: version, size, and a button that opens the release page in the browser. Never during an export and never a window in the way.
+5. **No automatic install while the app is unsigned.** With `electron-updater`, whoever controls the GitHub account could put a program on every computer, and nothing would check who made it. After signing starts, `electron-updater` can download and install, with the publisher name checked and the user choosing when.
+6. **Withdraw.** To stop a bad version, mark the release as a pre-release; "latest" then points to the one before it.
+
+The build sets `publish: null` and makes no update files. Turning updates on later needs `nsis.differentialPackage`, `latest.yml` and the `electron-updater` package.
+
+## What a lawyer must confirm before any sale
+
+1. **H.264.** Exports use the encoder in Windows. We found no statement from Microsoft that its patent licence covers another maker's paid product. Does Creative Studio need its own licence from Via LA for encoding, and for the H.264 decoder in FFmpeg and in Electron? Via LA lists no royalty for the first 100,000 units a year; is a signed licence still needed?
+2. **AAC.** Exports use FFmpeg's own AAC encoder, which brings no patent licence. Via LA lists a fee per unit from the first unit. Does it apply to free downloads? Would `aac_mf`, the encoder in Windows, change the answer?
+3. **Other formats in the FFmpeg file.** The build also contains decoders and encoders that the app does not use, such as HEVC, VVC, AC-3 and OpenH264 compiled from source, which Cisco's paid licence does not cover. A smaller build of our own would remove them. Is that needed?
+4. **LGPL.** We ship separate DLLs, the licence texts, the exact source and a way to replace the files. Is that enough, with FFmpeg run as a separate program? Our terms must not forbid changing FFmpeg or studying how it works with the app.
+5. **Notices.** Is the notices file complete, given the gaps listed above?
+6. **Names.** Is "Creative Studio" free to use, and which legal name goes in the copyright line and on a certificate?

@@ -11,6 +11,7 @@ import {
 } from './compile-composition';
 import { FRAME_SHAPES, fillScale } from './frame-layout';
 import { runBinary, runFfmpeg, runFfprobeJson } from './ffmpeg';
+import { softwareH264Args } from './native-engine';
 
 let root = '';
 const paths: Record<string, string> = {};
@@ -103,7 +104,7 @@ describe('compileComposition with real FFmpeg', { timeout: 60_000 }, () => {
       `sine=frequency=${frequency}:duration=2:sample_rate=48000,volume=4`,
     ];
     const colour = (name: string) => ['-f', 'lavfi', '-i', `color=c=${name}:s=160x90:r=30:d=2`];
-    const encode = ['-c:v', 'libx264', '-pix_fmt', 'yuv420p'];
+    const encode = [...(await softwareH264Args()), '-pix_fmt', 'yuv420p'];
     await lavfi('red.mp4', [...colour('red'), ...tone(440), ...encode, '-c:a', 'aac', '-shortest']);
     await lavfi('blue.mp4', [...colour('blue'), ...tone(660), ...encode, '-c:a', 'aac', '-shortest']);
     await lavfi('mute.mp4', [...colour('green'), ...encode]);

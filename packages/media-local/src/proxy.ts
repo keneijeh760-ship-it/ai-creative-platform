@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { runFfmpeg } from './ffmpeg';
+import { softwareH264Args } from './native-engine';
 
 export interface ProxyRequest {
   absolutePath: string;
@@ -38,12 +39,9 @@ export async function ensureProxy(input: ProxyRequest): Promise<ProxyResult> {
     input.absolutePath,
     '-vf',
     `scale='min(${maxEdge},iw)':-2`,
-    '-c:v',
-    'libx264',
-    '-preset',
-    'veryfast',
-    '-crf',
-    '28',
+    ...(await softwareH264Args('proxy')),
+    '-pix_fmt',
+    'yuv420p',
     '-c:a',
     'aac',
     '-b:a',

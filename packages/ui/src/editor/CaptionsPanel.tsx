@@ -5,6 +5,7 @@ import { describeError } from '../errors';
 import { Button } from '../components/primitives';
 import { queryKeys } from '../queryKeys';
 import { useSession } from '../session';
+import { SpeechSetupDialog } from '../setup/SpeechSetupDialog';
 import {
   CAPTION_STYLES,
   joinCues,
@@ -194,6 +195,7 @@ function FromSpeech({
 }) {
   const { platform } = useSession();
   const [scope, setScope] = useState<'all' | 'selected'>('all');
+  const [settingUp, setSettingUp] = useState(false);
   // Asked again whenever the panel opens or the window comes back, because the speech files can arrive in between.
   const status = useQuery({
     queryKey: queryKeys.speechStatus,
@@ -213,11 +215,32 @@ function FromSpeech({
       <header>
         <h4>Make from speech</h4>
       </header>
+      {settingUp ? (
+        <SpeechSetupDialog
+          onClose={() => {
+            setSettingUp(false);
+            void status.refetch();
+          }}
+          onReady={() => {
+            setSettingUp(false);
+            void status.refetch();
+          }}
+        />
+      ) : null}
       {status.data?.ready === false ? (
-        <p className="ed-hint" role="status">
-          Speech recognition is not set up on this computer, so captions cannot be made from speech yet.
-          {hasCaptions ? ' You can still correct the captions below.' : ''}
-        </p>
+        <>
+          <p className="ed-hint" role="status">
+            Speech recognition is not set up on this computer, so captions cannot be made from speech yet.
+            {hasCaptions ? ' You can still correct the captions below.' : ''}
+          </p>
+          {platform.speech ? (
+            <div className="cp-actions">
+              <Button variant="primary" onClick={() => setSettingUp(true)}>
+                Set up speech recognition
+              </Button>
+            </div>
+          ) : null}
+        </>
       ) : (
         <>
           <fieldset className="ed-fieldset cp-scope" disabled={running}>

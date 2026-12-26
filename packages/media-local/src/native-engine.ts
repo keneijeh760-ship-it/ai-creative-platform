@@ -29,22 +29,39 @@ export interface MediaEngine {
   encodeVideoArgs(options?: EncodeVideoOptions): Promise<string[]>;
 }
 
-let cachedEncoders: string[] | null = null;
+const HARDWARE_ENCODERS = ['h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_videotoolbox', 'hevc_nvenc', 'hevc_videotoolbox'];
+let cachedEncoders: Set<string> | null = null;
 
-async function listHardwareEncoders(): Promise<string[]> {
+async function listEncoders(): Promise<Set<string>> {
   if (cachedEncoders) return cachedEncoders;
   try {
-    const { stdout, stderr } = await runFfmpeg(['-encoders']);
-    const text = `${stdout}\n${stderr}`;
-    const candidates = ['h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_videotoolbox', 'hevc_nvenc', 'hevc_videotoolbox'];
-    cachedEncoders = candidates.filter((name) => text.includes(name));
+    const { stdout } = await runFfmpeg(['-encoders']);
+    cachedEncoders = new Set([...stdout.matchAll(/^\s*[VAS][A-Z.]{5}\s+(\S+)/gm)].map((match) => match[1]!));
+    return cachedEncoders;
   } catch {
-    cachedEncoders = [];
+    // Not kept, so a repaired FFmpeg is found on the next try.
+    return new Set();
   }
-  return cachedEncoders;
 }
 
-/** Default desktop engine: software libx264 with optional hardware encoder preference. */
+async function listHardwareEncoders(): Promise<string[]> {
+  const encoders = await listEncoders();
+  return HARDWARE_ENCODERS.filter((name) => encoders.has(name));
+}
+
+/**
+ * H.264 without a graphics card. The installed app has an LGPL FFmpeg without libx264 and uses the encoder that is part
+ * of Windows. An FFmpeg with libx264, as developers have, keeps using that.
+ */
+export async function softwareH264Args(use: 'export' | 'proxy' = 'export'): Promise<string[]> {
+  const encoders = await listEncoders();
+  // Without a quality the Windows encoder aims for 200 kbit/s, which is unusable.
+  if (!encoders.has('libx264') && encoders.has('h264_mf'))
+    return ['-c:v', 'h264_mf', '-rate_control', 'quality', '-quality', use === 'export' ? '75' : '50'];
+  return ['-c:v', 'libx264', '-preset', 'veryfast', ...(use === 'export' ? [] : ['-crf', '28'])];
+}
+
+/** Default desktop engine: a software encoder with optional hardware encoder preference. */
 export class FfmpegMediaEngine implements MediaEngine {
   readonly id = 'ffmpeg-desktop';
 
@@ -70,7 +87,7 @@ export class FfmpegMediaEngine implements MediaEngine {
         return ['-c:v', pick, '-pix_fmt', 'yuv420p', '-movflags', '+faststart'];
       }
     }
-    return ['-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart'];
+    return [...(await softwareH264Args()), '-pix_fmt', 'yuv420p', '-movflags', '+faststart'];
   }
 }
 

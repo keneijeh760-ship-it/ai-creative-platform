@@ -30,14 +30,25 @@ export class TranscriberMissingError extends Error {
 
 const isFile = (path: string): Promise<boolean> => fs.stat(path).then((stat) => stat.isFile(), () => false);
 
+let installed: { program: string; model: string } | null = null;
+
+/** Files that the app downloaded itself. They are used only when no other ones are set in the environment. */
+export function setInstalledTranscriber(files: { program: string; model: string } | null): void {
+  installed = files;
+}
+
 /** whisper.cpp and its model. WHISPER_PATH and WHISPER_MODEL name the two files; the program can also be on PATH. */
 export async function findTranscriber(env: NodeJS.ProcessEnv = process.env): Promise<{ program: string; model: string } | null> {
   const model = env.WHISPER_MODEL?.trim();
-  if (!model || !(await isFile(model))) return null;
+  if (!model || !(await isFile(model))) return findInstalled();
   const name = process.platform === 'win32' ? 'whisper-cli.exe' : 'whisper-cli';
   const candidates = [env.WHISPER_PATH?.trim(), ...(env.PATH ?? '').split(delimiter).filter(Boolean).map((dir) => join(dir, name))];
   for (const program of candidates) if (program && (await isFile(program))) return { program, model };
-  return null;
+  return findInstalled();
+}
+
+async function findInstalled(): Promise<{ program: string; model: string } | null> {
+  return installed && (await isFile(installed.program)) && (await isFile(installed.model)) ? installed : null;
 }
 
 /** Whether speech can be written down on this computer now. Asked again each time, because the files can arrive later. */

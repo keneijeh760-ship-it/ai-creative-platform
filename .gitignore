@@ -21,6 +21,11 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
+# Windows installer
+apps/desktop/dist-package/
+apps/desktop/dist-installer/
+apps/desktop/.cache/
+
 # Playwright
 playwright-report/
 test-results/

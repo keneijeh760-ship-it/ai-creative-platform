@@ -3,3 +3,4 @@ export type { LocalMediaAsset, LocalProjectList, LocalProjectManifest, PlatformA
 export { ApiClient, ApiError, isApiError } from './api/client';
 export type * from './agent/types';
 export type * from './editor/captionTypes';
+export type * from './setup/types';

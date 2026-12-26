@@ -1,6 +1,7 @@
 import { DEFAULT_MODELS } from '@acp/agent-runtime';
 
 export interface MainConfig {
+  /** Empty when there is no server to sign in to, as in an installed app without a hosted service. */
   apiBaseUrl: string;
   /** Origins presigned download URLs may point at (object storage). Anything else is refused. */
   storageOrigins: string[];
@@ -25,14 +26,16 @@ function origin(value: string, name: string): string {
   }
 }
 
-export function loadMainConfig(env: NodeJS.ProcessEnv = process.env): MainConfig {
-  const apiBaseUrl = origin(env.ACP_API_URL ?? 'http://localhost:4000', 'ACP_API_URL');
-  const storageOrigins = (env.ACP_STORAGE_ORIGINS ?? 'http://localhost:19000')
+export function loadMainConfig(env: NodeJS.ProcessEnv = process.env, packaged = false): MainConfig {
+  // The local addresses are for development. An installed app must not offer a sign-in that cannot work.
+  const apiUrl = env.ACP_API_URL ?? (packaged ? '' : 'http://localhost:4000');
+  const apiBaseUrl = apiUrl ? origin(apiUrl, 'ACP_API_URL') : '';
+  const storageOrigins = (env.ACP_STORAGE_ORIGINS ?? (packaged ? '' : 'http://localhost:19000'))
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
     .map((s) => origin(s, 'ACP_STORAGE_ORIGINS'));
-  const rendererDevUrl = env.ACP_RENDERER_URL ? origin(env.ACP_RENDERER_URL, 'ACP_RENDERER_URL') : null;
+  const rendererDevUrl = env.ACP_RENDERER_URL && !packaged ? origin(env.ACP_RENDERER_URL, 'ACP_RENDERER_URL') : null;
   const requestedMode: 'mock' | 'vision' = env.ACP_LOCAL_DIRECTOR_MODE === 'vision' ? 'vision' : 'mock';
   const director: MainConfig['director'] = {
     mode: env.CI === 'true' ? 'mock' : requestedMode,

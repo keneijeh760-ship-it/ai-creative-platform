@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { runFfmpeg } from './ffmpeg';
 import {
   AvFoundationMediaEngine,
   FfmpegMediaEngine,
@@ -15,7 +16,10 @@ describe('M16 media engine boundary', () => {
     expect(caps.supportsProxyGeneration).toBe(true);
     expect(caps.supportsBackgroundExport).toBe(true);
     const args = await engine.encodeVideoArgs({ preferHardware: false });
-    expect(args).toContain('libx264');
+    const { stdout } = await runFfmpeg(['-encoders']);
+    // The installed app has an FFmpeg without libx264. There the encoder of Windows does the work.
+    const expected = stdout.includes(' libx264 ') ? ['-c:v', 'libx264'] : ['-c:v', 'h264_mf', '-rate_control', 'quality'];
+    expect(args.slice(0, expected.length)).toEqual(expected);
   });
 
   it('exposes mobile adapter contracts without implementing encode on desktop', async () => {
