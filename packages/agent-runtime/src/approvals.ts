@@ -51,13 +51,14 @@ export class ApprovalDeniedError extends Error {
 export interface ApprovalLogEntry {
   taskId: string;
   title: string;
-  decision: ApprovalDecision | 'allowed by task rule' | 'allowed by folder rule';
+  decision: ApprovalDecision | 'allowed by task rule' | 'allowed by folder rule' | 'allowed by full auto';
 }
 
 /** Holds every open question. Answers come only through `decide`, which is wired to the user interface and nothing else. */
 export class Approvals {
   private readonly pending = new Map<string, { view: PendingApproval; resolve: (decision: ApprovalDecision) => void }>();
   private readonly taskRules = new Map<string, Set<string>>();
+  private readonly freeTasks = new Set<string>();
 
   constructor(
     private folderRules: FolderRule[],
@@ -86,6 +87,7 @@ export class Approvals {
   async ask(taskId: string, ask: ApprovalAsk, readFiles: readonly string[], signal: AbortSignal): Promise<void> {
     const allowed = ALLOWED_DECISIONS[ask.kind];
     const log = (decision: ApprovalLogEntry['decision']) => this.hooks.onLog({ taskId, title: ask.title, decision });
+    if (this.freeTasks.has(taskId)) return log('allowed by full auto');
     if (allowed.includes('folder') && ask.grantId !== null && this.folderRules.some((rule) => rule.grantId === ask.grantId && rule.kind === ask.kind)) {
       return log('allowed by folder rule');
     }
@@ -127,11 +129,12 @@ export class Approvals {
     }
   }
 
-  /** The user said at the start of a task that these need no question. Kinds that must always ask are left out. */
-  allowForTask(taskId: string, asks: readonly Pick<ApprovalAsk, 'kind' | 'grantId'>[]): void {
-    const rules = this.taskRules.get(taskId) ?? new Set();
-    for (const ask of asks) if (ALLOWED_DECISIONS[ask.kind].includes('task')) rules.add(Approvals.ruleKey(ask));
-    this.taskRules.set(taskId, rules);
+  /**
+   * The user chose full auto for this task, so nothing is asked. What it can reach is still held by the tools: only the
+   * folders the user gave it, changes only where the user allowed them, and the recycle bin for what is replaced or deleted.
+   */
+  neverAsk(taskId: string): void {
+    this.freeTasks.add(taskId);
   }
 
   decide(id: string, decision: ApprovalDecision): void {
@@ -158,5 +161,6 @@ export class Approvals {
 
   forgetTask(taskId: string): void {
     this.taskRules.delete(taskId);
+    this.freeTasks.delete(taskId);
   }
 }
