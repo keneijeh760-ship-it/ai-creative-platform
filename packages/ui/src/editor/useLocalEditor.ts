@@ -2,6 +2,7 @@ import type { ClipCaptions, ClipEffects, RationalTime, TimelineEditAction } from
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useState } from 'react';
 import type { FrameShapeId } from '../../../media-local/src/frame-layout';
+import type { SoundEffectId } from '../../../media-local/src/sound-effects';
 import { describeError } from '../errors';
 import type { LocalMediaAsset, LocalProjectContentView } from '../platform';
 import { queryKeys } from '../queryKeys';
@@ -130,6 +131,15 @@ export function useLocalEditor(projectId: string) {
       setTrackState: (trackId: string, state: { muted?: boolean; locked?: boolean }) =>
         edit(() => platform.setLocalTrackState!(projectId, { trackId, ...state })),
       addTrack: (kind: 'VIDEO' | 'AUDIO') => edit(() => platform.addLocalTrack!(projectId, { kind })),
+      addEffectsTrack: () =>
+        edit(() => platform.addLocalTrack!(projectId, { kind: 'AUDIO', role: 'SFX', name: 'Sound effects' })),
+      /** Brings a sound of the app into the project, not onto the timeline yet. */
+      addSound: (soundId: SoundEffectId) =>
+        attempt(async () => {
+          const asset = await platform.addLocalSound!(projectId, soundId);
+          await refresh();
+          return asset;
+        }),
       renameTrack: (trackId: string, name: string) =>
         edit(() => platform.renameLocalTrack!(projectId, { trackId, name })),
       reorderTracks: (trackIds: string[]) =>

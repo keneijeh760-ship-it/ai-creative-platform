@@ -78,6 +78,8 @@ const bridge: DesktopBridge = {
     parseLocalProjectContentView(await invoke(IPC.localProjectContentGet, parseLocalProjectId(projectId))) as LocalProjectContentView,
   importLocalProjectMedia: async (projectId) =>
     invoke(IPC.localProjectMediaImport, parseLocalProjectId(projectId)) as Promise<LocalMediaAsset[]>,
+  addLocalSound: async (projectId, soundId) =>
+    invoke(IPC.localProjectSoundAdd, parseLocalProjectId(projectId), soundId) as Promise<LocalMediaAsset>,
   addLocalClip: async (projectId, payload) =>
     parseLocalAddClipResult(
       await invoke(IPC.localProjectAddClip, parseLocalProjectId(projectId), parseAddClipInput(payload)),

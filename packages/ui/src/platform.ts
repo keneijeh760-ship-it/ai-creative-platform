@@ -196,6 +196,8 @@ export interface PlatformAdapter {
   deleteLocalProject?(projectId: string): Promise<void>;
   getLocalProjectContent?(projectId: string): Promise<LocalProjectContentView>;
   importLocalProjectMedia?(projectId: string): Promise<LocalMediaAsset[]>;
+  /** Puts a sound that ships with the app among the media of a project. Adding it again gives the same item. */
+  addLocalSound?(projectId: string, soundId: string): Promise<LocalMediaAsset>;
   addLocalClip?(
     projectId: string,
     payload: {
@@ -232,7 +234,7 @@ export interface PlatformAdapter {
     | { status: 'needs_confirmation'; fileName: string; reason: string }
   >;
   confirmLocalProjectRelink?(projectId: string, assetId: string, confirmed: boolean): Promise<LocalMediaAsset | null>;
-  addLocalTrack?(projectId: string, payload: { kind: 'VIDEO' | 'AUDIO'; name?: string }): Promise<LocalProjectContentView>;
+  addLocalTrack?(projectId: string, payload: { kind: 'VIDEO' | 'AUDIO'; name?: string; role?: 'SFX' }): Promise<LocalProjectContentView>;
   renameLocalTrack?(projectId: string, payload: { trackId: string; name: string }): Promise<LocalProjectContentView>;
   reorderLocalTracks?(projectId: string, payload: { trackIds: string[] }): Promise<LocalProjectContentView>;
   removeLocalTrack?(projectId: string, payload: { trackId: string; relocateToTrackId?: string }): Promise<LocalProjectContentView>;

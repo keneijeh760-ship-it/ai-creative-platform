@@ -1,10 +1,12 @@
 import { memo, type PointerEvent, useDeferredValue, useMemo, useRef, useState } from 'react';
 import { Icon } from '../components/icons';
 import { Button, Spinner } from '../components/primitives';
+import type { SoundEffect } from '../../../media-local/src/sound-effects';
 import type { LocalMediaAsset, LocalMediaKind } from '../platform';
 import { useSession } from '../session';
 import { fileSize, kindLabel, shortDuration } from './composition';
 import { IconButton, MenuButton, Tabs } from './controls';
+import { SoundShelf } from './SoundShelf';
 import { frameAt, useFilmFrames, useWaveform } from './mediaArtwork';
 import { peakBetween } from './timelineArt';
 
@@ -49,6 +51,7 @@ export const MediaPool = memo(function MediaPool({
   onRelink,
   onImport,
   onDragAsset,
+  onAddSound,
 }: {
   assets: LocalMediaAsset[];
   usedAssetIds: ReadonlySet<string>;
@@ -59,8 +62,10 @@ export const MediaPool = memo(function MediaPool({
   onRelink: (assetId: string) => void;
   onImport: () => void;
   onDragAsset: (asset: LocalMediaAsset | null) => void;
+  onAddSound: (sound: SoundEffect) => Promise<void>;
 }) {
   const { platform } = useSession();
+  const [shelf, setShelf] = useState<'files' | 'sounds'>('files');
   const [filter, setFilter] = useState<Filter>('ALL');
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<Sort>('recent');
@@ -72,13 +77,27 @@ export const MediaPool = memo(function MediaPool({
   return (
     <section className="ed-panel ed-media" aria-label="Media">
       <header className="ed-panel-head">
-        <h2>Media</h2>
-        <Button variant="secondary" busy={importing} onClick={onImport}>
-          {importing ? null : <Icon name="import" size={14} />}
-          Import media
-        </Button>
+        {platform.addLocalSound ? (
+          <div className="ed-choice" role="group" aria-label="Show">
+            <button type="button" aria-pressed={shelf === 'files'} onClick={() => setShelf('files')}>
+              Files
+            </button>
+            <button type="button" aria-pressed={shelf === 'sounds'} onClick={() => setShelf('sounds')}>
+              Sounds
+            </button>
+          </div>
+        ) : (
+          <h2>Media</h2>
+        )}
+        {shelf === 'files' ? (
+          <Button variant="secondary" busy={importing} onClick={onImport}>
+            {importing ? null : <Icon name="import" size={14} />}
+            Import media
+          </Button>
+        ) : null}
       </header>
-      {assets.length > 0 ? (
+      {shelf === 'sounds' ? <SoundShelf onAdd={onAddSound} /> : null}
+      {assets.length > 0 && shelf === 'files' ? (
         <>
           <Tabs
             label="Media type"
@@ -127,6 +146,7 @@ export const MediaPool = memo(function MediaPool({
       ) : null}
       <div
         className="ed-media-scroll"
+        hidden={shelf !== 'files'}
         id="media-items"
         role={assets.length > 0 ? 'tabpanel' : undefined}
         aria-label={assets.length > 0 ? 'Imported files' : undefined}

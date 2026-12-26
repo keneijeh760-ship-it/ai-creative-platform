@@ -178,6 +178,7 @@ export interface DesktopBridge {
   getLocalProject(projectId: string): Promise<LocalProjectManifest>;
   getLocalProjectContent(projectId: string): Promise<LocalProjectContentView>;
   importLocalProjectMedia(projectId: string): Promise<LocalMediaAsset[]>;
+  addLocalSound(projectId: string, soundId: string): Promise<LocalMediaAsset>;
   addLocalClip(projectId: string, payload: unknown): Promise<LocalAddClipResultView>;
   moveLocalClip(projectId: string, payload: unknown): Promise<LocalProjectContentView>;
   trimLocalClip(projectId: string, payload: unknown): Promise<LocalProjectContentView>;
@@ -246,6 +247,7 @@ export const IPC = {
   localProjectsGet: 'acp:local-projects:get',
   localProjectContentGet: 'acp:local-projects:content-get',
   localProjectMediaImport: 'acp:local-projects:media-import',
+  localProjectSoundAdd: 'acp:local-projects:sound-add',
   localProjectAddClip: 'acp:local-projects:add-clip',
   localProjectMoveClip: 'acp:local-projects:move-clip',
   localProjectTrimClip: 'acp:local-projects:trim-clip',

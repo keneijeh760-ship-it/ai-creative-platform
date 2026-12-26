@@ -1,7 +1,9 @@
 import type { ClipEffects } from '@acp/contracts';
 import { LocalProjectContentStore } from '../../../desktop/src/main/local-project-content';
 import { LocalProjectStore } from '../../../desktop/src/main/local-projects';
+import { soundEffect } from '../../../../packages/media-local/src/sound-effects';
 import type { PlatformAdapter } from '../../../../packages/ui/src/platform';
+import { loadSound } from '../../../../packages/ui/src/sounds';
 import { Exporter } from './exports';
 import { exportName, saveFile } from './files';
 import { MediaStore } from './media-store';
@@ -12,7 +14,7 @@ const ROOT = '/projects';
 
 /**
  * The shared UI's host for browsers. Projects run on the desktop store, timeline rules and undo journal, over a file
- * system kept in this browser. Nothing here makes a network request.
+ * system kept in this browser. The only thing fetched here is a sound effect, from the site itself.
  */
 export function createWebPlatform(onProblem: (message: string) => void): PlatformAdapter {
   const projects = new LocalProjectStore(ROOT, projectFs);
@@ -104,6 +106,16 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
       if (added.length > 0) await locked(projectId, () => contents.recordImportedAssets(projectId, added.map(contentAsset)));
       if (problem) onProblem(problem);
       return added;
+    },
+    async addLocalSound(projectId, soundId) {
+      const sound = soundEffect(soundId);
+      if (!sound) throw new Error('That sound is not in this version.');
+      const file = await loadSound(sound).catch(() => {
+        throw new Error('That sound could not be loaded. Check the connection and try again.');
+      });
+      const asset = await media.adoptSound(projectId, file);
+      await locked(projectId, () => contents.recordImportedAssets(projectId, [contentAsset(asset)]));
+      return asset;
     },
     async relinkLocalProjectMedia(projectId, assetId) {
       const asset = (await open(projectId)).assets.find((item) => item.id === assetId);

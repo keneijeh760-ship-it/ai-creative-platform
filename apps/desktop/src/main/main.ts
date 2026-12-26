@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { soundEffect } from '@acp/media-local';
 import { BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent, app, dialog, ipcMain, net, protocol, safeStorage, session, shell } from 'electron';
 import { type DesktopConfig, IPC } from '../shared/bridge';
 import { parseAddClipInput, parseConfirmFlag, parseLocalAddClipResult, parseLocalAssetId, parseLocalCheckpointResult, parseLocalEditInput, parseLocalHistoryView, parseLocalProjectContentView } from '../shared/local-content-view';
@@ -15,8 +16,9 @@ import { LicenceFile } from './licence/licence-file';
 import { registerLicenceIpc } from './licence/licence-ipc';
 import { LicenceService } from './licence/licence-service';
 import { LocalMediaStore } from './local-media';
-import { LocalProjectContentStore } from './local-project-content';
+import { type LocalContentAsset, LocalProjectContentStore } from './local-project-content';
 import { LocalProjectStore } from './local-projects';
+import { keepSound } from './local-sounds';
 import { decodeUrlPath, localMediaError, parseFrameRequest, resolveInside, serveMediaFile } from './media-protocol';
 import { hardenSessions, hasOrigin } from './session-permissions';
 import { SessionStore } from './session-store';
@@ -54,6 +56,11 @@ let localProjects: LocalProjectStore | null = null;
 let localContent: LocalProjectContentStore | null = null;
 let agents: AgentSetup | null = null;
 let speech: SpeechSetup | null = null;
+
+/** What the project file keeps of a media item. The path on this computer is not part of it. */
+const contentAsset = ({ id, kind, fileName, mimeType, sha256, durationSeconds, width, height }: LocalContentAsset): LocalContentAsset => ({
+  id, kind, fileName, mimeType, sha256, durationSeconds, width, height,
+});
 
 const isRendererUrl = (url: string): boolean => hasOrigin(url, rendererOrigin);
 
@@ -253,19 +260,26 @@ function registerIpc(): void {
       if (imported.length > 0) {
         await localContent.recordImportedAssets(
           id,
-          imported.map((asset) => ({
-            id: asset.id,
-            kind: asset.kind,
-            fileName: asset.fileName,
-            mimeType: asset.mimeType,
-            sha256: asset.sha256,
-            durationSeconds: asset.durationSeconds,
-            width: asset.width,
-            height: asset.height,
-          })),
+          imported.map(contentAsset),
         );
       }
       return localMedia.list(id);
+    } catch (error) {
+      throw userFacingError(error);
+    }
+  });
+
+  handle(IPC.localProjectSoundAdd, async (event, projectId: unknown, soundId: unknown) => {
+    assertTrustedSender(event);
+    if (!localMedia || !localContent) throw new Error('Local project content store not ready');
+    const id = parseLocalProjectId(projectId);
+    const sound = soundEffect(soundId);
+    if (!sound) throw new Error('That sound is not in this version.');
+    try {
+      const file = await keepSound(sound, join(__dirname, '../sounds'), join(app.getPath('userData'), 'sounds'));
+      const [asset] = await localMedia.importPaths(id, [file]);
+      await localContent.recordImportedAssets(id, [contentAsset(asset!)]);
+      return asset;
     } catch (error) {
       throw userFacingError(error);
     }

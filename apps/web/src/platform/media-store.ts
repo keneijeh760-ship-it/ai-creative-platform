@@ -65,6 +65,15 @@ export class MediaStore {
     return { added, problem: failures.length > 0 ? `Some files were not imported. ${failures.join(' ')}` : null };
   }
 
+  /** A sound that ships with the app. One copy per project, however often it is used. */
+  async adoptSound(projectId: string, file: File): Promise<LocalMediaAsset> {
+    const { sha256 } = await runTask({ type: 'store', file, target: null });
+    const same = (await readAll<MediaRecord>('media')).find((record) => record.projectId === projectId && record.sha256 === sha256);
+    const kept = same && (await this.view(same));
+    if (kept?.bindingStatus === 'available') return kept;
+    return this.adopt(projectId, same?.id ?? crypto.randomUUID(), { file, handle: null }, await inspect(file));
+  }
+
   /** Asks to reopen the original first. Only when that is refused or it is gone does the person have to find it. */
   async relink(projectId: string, asset: LocalContentAsset): Promise<RelinkResult> {
     const record = (await readValue<MediaRecord>('media', asset.id)) ?? missingRecord(projectId, asset);

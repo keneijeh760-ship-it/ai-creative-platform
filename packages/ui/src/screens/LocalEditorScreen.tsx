@@ -1,3 +1,5 @@
+import type { TrackView } from '@acp/contracts';
+import type { SoundEffect } from '../../../media-local/src/sound-effects';
 import type { LocalMediaAsset } from '../platform';
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAgents } from '../agent/useAgents';
@@ -186,6 +188,24 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
     },
     [clock, composition, place],
   );
+  /** At the playhead, on a sound effects or music track that is free there. Speech never has to move for it. */
+  const addSound = useCallback(
+    async (sound: SoundEffect) => {
+      const at = clock.getTime();
+      const asset = await commands.addSound(sound.id);
+      if (!asset) return;
+      const length = asset.durationSeconds ?? sound.seconds;
+      const free = (tracks: readonly TrackView[]) =>
+        tracks
+          .filter((track) => track.kind === 'AUDIO' && track.role !== 'PRIMARY_AUDIO' && !track.locked)
+          .sort((a, b) => Number(b.role === 'SFX') - Number(a.role === 'SFX') || a.sortIndex - b.sortIndex)
+          .find((track) => Math.abs(nearestFreeStart(trackSpans(track, new Set()), at, length) - at) < 0.5 / fps);
+      const track =
+        free(composition?.tracks ?? []) ?? free((await commands.addEffectsTrack())?.composition.tracks ?? []);
+      if (track) await place(asset, null, { trackId: track.id, start: at });
+    },
+    [clock, commands, composition, fps, place],
+  );
   const dropAsset = useCallback(
     (asset: LocalMediaAsset, trackId: string, start: number) => void place(asset, null, { trackId, start }),
     [place],
@@ -338,6 +358,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
                 onRelink={relink}
                 onImport={importMedia}
                 onDragAsset={onDrag}
+                onAddSound={addSound}
               />
               <Resizer
                 label="Resize media panel"

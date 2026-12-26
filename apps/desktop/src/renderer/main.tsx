@@ -44,6 +44,7 @@ const platform: PlatformAdapter = {
   getLocalProject: (projectId) => bridge.getLocalProject(projectId),
   getLocalProjectContent: (projectId) => bridge.getLocalProjectContent(projectId),
   importLocalProjectMedia: (projectId) => bridge.importLocalProjectMedia(projectId),
+  addLocalSound: (projectId, soundId) => bridge.addLocalSound(projectId, soundId),
   addLocalClip: (projectId, payload) => bridge.addLocalClip(projectId, payload),
   moveLocalClip: (projectId, payload) => bridge.moveLocalClip(projectId, payload),
   trimLocalClip: (projectId, payload) => bridge.trimLocalClip(projectId, payload),
