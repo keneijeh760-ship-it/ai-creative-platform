@@ -27,7 +27,7 @@ const Seller = ({ site: { legal, name } }: { site: Site }) =>
 function legalPage(id: LegalId, title: string, description: string, intro: string, body: (site: Site) => ReactNode): Page {
   return {
     id,
-    title: `${title} | Creative Studio`,
+    title: `${title} | ClipAide`,
     description,
     script: 'plain',
     body: ({ site, drafts }) => {
@@ -64,7 +64,7 @@ function legalPage(id: LegalId, title: string, description: string, intro: strin
 export const terms = legalPage(
   'terms',
   'Terms',
-  'The terms for using Creative Studio and for the paid plan with AI.',
+  'The terms for using ClipAide and for the paid plan with AI.',
   'What you can expect from us, and what we expect from you.',
   (site) => (
     <>
@@ -136,7 +136,7 @@ export const terms = legalPage(
 export const refunds = legalPage(
   'refunds',
   'Refund policy',
-  'When you can get your money back for the Creative Studio paid plan, and how to ask.',
+  'When you can get your money back for the ClipAide paid plan, and how to ask.',
   'The editor is free, so this page is about the paid plan with AI.',
   (site) => {
     const { refundDays, paymentCompany } = site.legal;
@@ -200,7 +200,7 @@ const PURPOSES: [string, string, string][] = [
 export const privacy = legalPage(
   'privacy',
   'Privacy policy',
-  'What Creative Studio keeps on your computer, what it sends when you use AI, who receives it, and your rights.',
+  'What ClipAide keeps on your computer, what it sends when you use AI, who receives it, and your rights.',
   'Your video files stay on your computer. When you use AI, some text and small still pictures go to other companies. This page says exactly which.',
   (site) => {
     const { legal, aiCompanies } = site;

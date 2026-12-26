@@ -2,7 +2,7 @@
   "name": "@acp/site",
   "version": "0.1.0",
   "private": true,
-  "description": "The public website for Creative Studio. Static pages, plus the browser editor at /app/.",
+  "description": "The public website for ClipAide. Static pages, plus the browser editor at /app/.",
   "type": "module",
   "scripts": {
     "dev": "vite",

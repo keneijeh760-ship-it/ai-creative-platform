@@ -34,8 +34,8 @@ const questions = (site: Site): [string, ReactNode][] => [
 
 export const support: Page = {
   id: 'support',
-  title: 'Support | Creative Studio',
-  description: 'How to report a problem with Creative Studio, what the beta cannot do, and answers about uploads, browsers, files and projects.',
+  title: 'Support | ClipAide',
+  description: 'How to report a problem with ClipAide, what the beta cannot do, and answers about uploads, browsers, files and projects.',
   script: 'plain',
   body: ({ site }) => {
     const mail = site.supportEmail;
@@ -48,7 +48,7 @@ export const support: Page = {
                 Write to <a href={`mailto:${mail}`}>{mail}</a>. A person reads it{site.replyTime ? ` and answers ${site.replyTime}` : ''}.
               </p>
               <div className="actions">
-                <a className="button" href={`mailto:${mail}?subject=${encodeURIComponent('Problem with Creative Studio')}&body=${encodeURIComponent(REPORT)}`}>
+                <a className="button" href={`mailto:${mail}?subject=${encodeURIComponent('Problem with ClipAide')}&body=${encodeURIComponent(REPORT)}`}>
                   Report a problem
                 </a>
               </div>

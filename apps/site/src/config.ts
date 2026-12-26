@@ -28,7 +28,7 @@ export interface Site {
 }
 
 export const site: Site = {
-  name: 'Creative Studio',
+  name: 'ClipAide',
   /** The final address, such as 'https://example.com'. Adds canonical links, a sitemap and the share picture. */
   url: null,
   /** Shown on the support page and in the three legal pages. */

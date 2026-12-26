@@ -13,7 +13,7 @@ const CLIP_MB = 60;
 
 const home: Page = {
   id: 'home',
-  title: 'Creative Studio: edit video without uploading it',
+  title: 'ClipAide: edit video without uploading it',
   description: 'A timeline video editor that runs in your browser. Import, cut and export an MP4 on your own computer. No upload and no account.',
   script: 'main',
   body: ({ editor }) => (
@@ -21,7 +21,7 @@ const home: Page = {
       <section className="hero" aria-labelledby="hero-title">
         <div className="hero-copy">
           <h1 id="hero-title">Edit video without uploading it</h1>
-          <p>Creative Studio is a timeline editor that runs in your browser. Import, cut and export on your own computer.</p>
+          <p>ClipAide is a timeline editor that runs in your browser. Import, cut and export on your own computer.</p>
           <div className="actions">
             <Open to={editor} />
             <a className="button is-quiet" href="/download/">
@@ -49,7 +49,7 @@ const home: Page = {
           </div>
           <div className="scale-row is-ours">
             <span>
-              Opening Creative Studio <strong>{EDITOR_DOWNLOAD_MB} MB</strong>
+              Opening ClipAide <strong>{EDITOR_DOWNLOAD_MB} MB</strong>
             </span>
             <i style={{ width: `${(EDITOR_DOWNLOAD_MB / CLIP_MB) * 100}%` }} />
           </div>
@@ -117,8 +117,8 @@ const NEW_FEATURES: [string, string[]] = ['Shape and captions', ['Wide, vertical
 
 const features: Page = {
   id: 'features',
-  title: 'Features | Creative Studio',
-  description: 'What the Creative Studio video editor can do today, what it cannot do yet, and which files and browsers it works with.',
+  title: 'Features | ClipAide',
+  description: 'What the ClipAide video editor can do today, what it cannot do yet, and which files and browsers it works with.',
   script: 'plain',
   body: ({ site, editor }) => (
     <>
@@ -170,8 +170,8 @@ const features: Page = {
 
 const editorPage: Page = {
   id: 'editor',
-  title: 'Web editor | Creative Studio',
-  description: 'Open the Creative Studio video editor in Edge, Chrome or Firefox. What you need, where your projects are kept and how to keep them safe.',
+  title: 'Web editor | ClipAide',
+  description: 'Open the ClipAide video editor in Edge, Chrome or Firefox. What you need, where your projects are kept and how to keep them safe.',
   script: 'plain',
   body: ({ editor }) => (
     <>
@@ -207,7 +207,7 @@ const editorPage: Page = {
 
 const missing: Page = {
   id: 'missing',
-  title: 'Page not found | Creative Studio',
+  title: 'Page not found | ClipAide',
   description: 'This page does not exist.',
   script: 'plain',
   body: ({ editor }) => (
@@ -286,7 +286,7 @@ function Document({ path, page, editor, kind, site }: { path: string; page: Page
             <meta property="og:image" content={`${site.url}/img/share.jpg`} />
             <meta property="og:image:width" content="1200" />
             <meta property="og:image:height" content="630" />
-            <meta property="og:image:alt" content="Creative Studio: edit video without uploading it, above a picture of the editor's timeline" />
+            <meta property="og:image:alt" content="ClipAide: edit video without uploading it, above a picture of the editor's timeline" />
             <meta name="twitter:card" content="summary_large_image" />
           </>
         ) : null}

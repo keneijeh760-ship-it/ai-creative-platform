@@ -3,15 +3,15 @@ import { List, Open, type Page, PageHead } from './parts';
 
 export const download: Page = {
   id: 'download',
-  title: 'Download for Windows | Creative Studio',
-  description: 'The Creative Studio app for Windows: whether you can download it, what your computer needs, and how to check the file.',
+  title: 'Download for Windows | ClipAide',
+  description: 'The ClipAide app for Windows: whether you can download it, what your computer needs, and how to check the file.',
   script: 'plain',
   body: ({ site, editor }) => {
     const release = site.windows;
     const file = decodeURIComponent(release?.installerUrl.split('/').pop() || 'installer.exe');
     return (
       <>
-        <PageHead title={release ? 'Creative Studio for Windows' : 'The Windows app is not ready to download'}>
+        <PageHead title={release ? 'ClipAide for Windows' : 'The Windows app is not ready to download'}>
           {release ? (
             <>
               <p>This is a beta. Keep your original files, and read what it cannot do before you use it for paid work.</p>

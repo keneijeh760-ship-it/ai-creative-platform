@@ -14,7 +14,7 @@ await page.setContent(`<style>
   p img { width: 44px }
   h1 { margin: 22px 64px 34px; font-size: 76px; line-height: .98; letter-spacing: -.035em; font-weight: 750; font-stretch: 116% }
   .shot { display: block; width: 1072px; margin: 0 64px; border-radius: 10px 10px 0 0 }
-</style><p><img src="${data('favicon.svg', 'image/svg+xml')}">Creative Studio</p><h1>Edit video without<br>uploading it</h1><img class="shot" src="${data('img/editor-1440.webp', 'image/webp')}">`);
+</style><p><img src="${data('favicon.svg', 'image/svg+xml')}">ClipAide</p><h1>Edit video without<br>uploading it</h1><img class="shot" src="${data('img/editor-1440.webp', 'image/webp')}">`);
 await page.evaluate(async () => {
   await document.fonts.ready;
   await Promise.all([...document.images].map((image) => image.decode()));

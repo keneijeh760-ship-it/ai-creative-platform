@@ -3,8 +3,8 @@ import { List, Open, type Page, PageHead } from './parts';
 
 export const pricing: Page = {
   id: 'pricing',
-  title: 'Pricing | Creative Studio',
-  description: 'The Creative Studio editor is free, with no watermark. One paid plan adds AI, because AI costs money each time it runs.',
+  title: 'Pricing | ClipAide',
+  description: 'The ClipAide editor is free, with no watermark. One paid plan adds AI, because AI costs money each time it runs.',
   script: 'plain',
   body: ({ site, editor }) => {
     const open = checkoutOpen(site);

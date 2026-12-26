@@ -30,7 +30,7 @@ defaults:
 
 env:
   WRANGLER: wrangler@4.177.0
-  PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'creative-studio' }}
+  PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'clipaide' }}
 
 jobs:
   build:

@@ -4,7 +4,7 @@ import { Closing, List, type Page, PageHead, Shot } from './parts';
 /** Every picture on this page is a capture of the real app. The captions say which model was running. */
 export const how: Page = {
   id: 'how',
-  title: 'How it works | Creative Studio',
+  title: 'How it works | ClipAide',
   description: 'Cut on a timeline yourself, or give the job to an agent that writes a plan, asks before it changes things and reports what it did.',
   script: 'plain',
   body: ({ site, editor }) => (
