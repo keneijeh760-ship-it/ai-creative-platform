@@ -2,8 +2,8 @@
 /**
  * Installs the finished installer for the current user, uses the app as a person would, and uninstalls it:
  *   node scripts/check-installer.mjs <installer.exe> <empty work folder> <clip.mp4> [folder with the two speech files]
- * PATH has only the folders of Windows, and FFmpeg variables are removed. File dialogs are filled in by
- * accessibility calls. The app stays installed only while this runs. Nothing outside the work folder is touched,
+ * PATH has only the folders of Windows, and FFmpeg variables are removed. File dialogs are filled in with
+ * window messages. The app stays installed only while this runs. Nothing outside the work folder is touched,
  * apart from the uninstall entry and the shortcuts that the installer itself makes and removes.
  */
 import assert from 'node:assert/strict';
