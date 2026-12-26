@@ -20,6 +20,7 @@ import { cleanIpcErrorMessage } from '../shared/ipc-error';
 import { createAgentBridge } from './agent-bridge';
 import { createCaptionBridge } from './caption-bridge';
 import { createAppInfoBridge, createSpeechBridge } from './setup-bridge';
+import { createLicenceBridge } from './licence-bridge';
 import { parseAddClipInput, parseConfirmFlag, parseLocalAddClipResult, parseLocalAssetId, parseLocalCheckpointResult, parseLocalEditInput, parseLocalHistoryView, parseLocalProjectContentView } from '../shared/local-content-view';
 import { parseLocalProjectId, parseLocalProjectList, parseLocalProjectName, parseLocalProjectView } from '../shared/local-project-view';
 
@@ -40,6 +41,7 @@ const bridge: DesktopBridge = {
   captions: createCaptionBridge(invoke),
   speech: process.platform === 'win32' ? createSpeechBridge(invoke) : null,
   appInfo: createAppInfoBridge(invoke),
+  licence: createLicenceBridge(invoke),
   getRefreshToken: () => invoke(IPC.sessionGet) as Promise<string | null>,
   setRefreshToken: (token) => invoke(IPC.sessionSet, token) as Promise<void>,
   clearRefreshToken: () => invoke(IPC.sessionClear) as Promise<void>,

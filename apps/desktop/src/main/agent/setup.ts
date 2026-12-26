@@ -6,22 +6,27 @@ import {
   BudgetLedger,
   DEFAULT_MODELS,
   differenceHash,
-  GatewayModelClient,
+  createRemoteClient,
   localPrice,
   MemoryLedgerStore,
   MODEL_PRICES,
   type ModelClient,
+  type ModelReply,
+  type ModelRequest,
   OllamaModelClient,
   PriceTable,
+  providerKeyPresent,
   SCRIPTED_MODEL,
   SCRIPTED_PRICE,
   ScriptedModelClient,
   type ScriptedTurn,
+  ServerModelClient,
 } from '@acp/agent-runtime';
 import type { PreparedFrame } from '@acp/media-local';
 import { app, type BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, nativeImage, shell } from 'electron';
 import { AGENT_IPC, parseDecision, parseId, parseKind, parseLimits, parseOneOf, parseTaskInput } from '../../shared/agent-ipc';
 import { userFacingError } from '../ipc-validation';
+import type { LicenceService } from '../licence/licence-service';
 import type { LocalMediaStore } from '../local-media';
 import type { LocalProjectContentStore } from '../local-project-content';
 import { AgentFiles, FileLedgerStore } from './agent-files';
@@ -56,6 +61,29 @@ function scriptedClient(): ModelClient | null {
   return new ScriptedModelClient((text) => scripts.find((script) => text.includes(script.match))?.turns ?? []);
 }
 
+/** With a licence, calls go to our server. Without one, a developer's own key in the environment is used. */
+class LicensedModelClient implements ModelClient {
+  readonly scripted = false;
+  private readonly own = createRemoteClient();
+  private readonly server: ServerModelClient;
+
+  constructor(private readonly licence: LicenceService, serverUrl: string) {
+    this.server = new ServerModelClient({ baseURL: serverUrl, key: () => licence.keyForAi() });
+  }
+  private get current(): ModelClient {
+    return this.licence.keyForAi() ? this.server : this.own;
+  }
+  get provider(): string {
+    return this.current.provider;
+  }
+  configured(): boolean {
+    return this.current.configured();
+  }
+  generate(request: ModelRequest): Promise<ModelReply> {
+    return this.current.generate(request);
+  }
+}
+
 /** The name of a model in Ollama on this computer, for work that costs nothing and sends nothing. */
 function localModel(): string | null {
   return process.env.ACP_AGENT_LOCAL_MODEL?.trim() || null;
@@ -83,8 +111,10 @@ export async function createAgentService(options: {
   media: LocalMediaStore;
   content: LocalProjectContentStore;
   window: () => BrowserWindow | null;
+  licence: LicenceService;
+  aiServerUrl: string | null;
 }): Promise<AgentSetup> {
-  const { userData, media, content, window } = options;
+  const { userData, media, content, window, licence, aiServerUrl } = options;
   const files = new AgentFiles(join(userData, 'agents'));
   const settings = await files.loadSettings();
   const scripted = scriptedClient();
@@ -93,7 +123,8 @@ export async function createAgentService(options: {
   const ledger = await BudgetLedger.open(new FileLedgerStore(files.ledgerPath), settings.caps).catch(() => null);
   let service: AgentService | null = null;
   const budgeted = (client: ModelClient) => ledger && new BudgetedModel(client, prices, ledger, { onCall: (record) => service?.logCall(record) });
-  const real = budgeted(new GatewayModelClient());
+  const realClient = aiServerUrl ? new LicensedModelClient(licence, aiServerUrl) : createRemoteClient();
+  const real = budgeted(realClient);
 
   const ask = <T>(show: (parent: BrowserWindow | null) => Promise<T>): Promise<T> => show(window());
   service = new AgentService({
@@ -103,6 +134,7 @@ export async function createAgentService(options: {
     model: scripted ? budgeted(scripted) : local ? budgeted(new OllamaModelClient({ baseURL: process.env.ACP_AGENT_OLLAMA_URL?.trim() || undefined, contextTokens: 4_096 })) : real,
     models: scripted ? { small: SCRIPTED_MODEL } : local ? { small: local } : DEFAULT_MODELS,
     onThisComputer: Boolean(local),
+    aiProblem: scripted || local || !aiServerUrl ? undefined : () => (licence.keyForAi() || !providerKeyPresent() ? licence.view().problem : null),
     // A model on an ordinary computer needs minutes for a long answer, and its memory is small.
     limits: local ? { callTimeoutMs: 300_000, maxOutputTokens: 600, maxHistoryTokens: 2_200 } : undefined,
     media,
@@ -137,7 +169,7 @@ export async function createAgentService(options: {
   await service.load();
   // Without a readable record nothing may be spent, by the assistant either.
   const closed = await BudgetLedger.open(new MemoryLedgerStore(), { totalUsd: 0, dailyUsd: 0, userTotalUsd: 0, userDailyUsd: 0, taskUsd: 0 });
-  return { service, directorModel: real ?? new BudgetedModel(new GatewayModelClient(), prices, closed) };
+  return { service, directorModel: real ?? new BudgetedModel(realClient, prices, closed) };
 }
 
 export function registerAgentIpc(service: AgentService, assertTrustedSender: (event: IpcMainInvokeEvent) => void): void {

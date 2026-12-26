@@ -214,7 +214,7 @@ test('stopping a task and taking a folder away work at once', async () => {
 
 test('without a key the window says that AI is not set up', async () => {
   await app.close();
-  ({ app, page } = await launchApp(userData, { env: { ACP_LOCAL_DIRECTOR_MODE: 'mock', ACP_AGENT_SCRIPTED_MODEL: '', AI_GATEWAY_API_KEY: '', VERCEL_OIDC_TOKEN: '' } }));
+  ({ app, page } = await launchApp(userData, { env: { ACP_LOCAL_DIRECTOR_MODE: 'mock', ACP_AGENT_SCRIPTED_MODEL: '', OPENROUTER_API_KEY: '', AI_GATEWAY_API_KEY: '', VERCEL_OIDC_TOKEN: '' } }));
   await openProject(page, 'Talk');
   await page.getByRole('button', { name: 'Agents', exact: true }).click();
   await expect(drawer().getByText(/AI is not set up on this computer/)).toBeVisible();
@@ -225,7 +225,7 @@ test('without a key the window says that AI is not set up', async () => {
 test('the assistant tries rules first, then the small model with few small frames, and records the cost', async () => {
   await app.close();
   // The key is made up and the network is replaced below, so nothing is sent or charged.
-  ({ app, page } = await launchApp(userData, { env: { ACP_LOCAL_DIRECTOR_MODE: 'vision', ACP_AGENT_SCRIPTED_MODEL: '', AI_GATEWAY_API_KEY: 'made-up-for-tests' } }));
+  ({ app, page } = await launchApp(userData, { env: { ACP_LOCAL_DIRECTOR_MODE: 'vision', ACP_AGENT_SCRIPTED_MODEL: '', OPENROUTER_API_KEY: 'made-up-for-tests' } }));
   await app.evaluate(() => {
     const sent: string[] = [];
     (globalThis as unknown as { sent: string[] }).sent = sent;

@@ -52,7 +52,7 @@ export const site: Site = {
   newFeatures: false,
 
   /** Who receives what is sent when AI is on. Keep it equal to the models the app and the server really use. */
-  aiCompanies: ['Vercel (AI Gateway)', 'OpenAI', 'Anthropic'],
+  aiCompanies: ['OpenRouter', 'OpenAI', 'Anthropic'],
 
   legal: {
     approved: { terms: null, refunds: null, privacy: null },

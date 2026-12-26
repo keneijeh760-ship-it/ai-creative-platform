@@ -68,7 +68,7 @@ Put these in GitHub under Settings, Secrets and variables, Actions. Until they e
 | `AI_SERVER_URL` | variable | built into the Windows app, and used to check the server after a deploy | when the AI server runs |
 | `WINDOWS_CSC_LINK`, `WINDOWS_CSC_KEY_PASSWORD` | secret | signing the installer. Without them Windows warns people | no |
 
-The AI server's own secrets (`AI_GATEWAY_API_KEY`, `LICENCE_SECRET`, `OWNER_TOKEN` and others) go to Cloudflare, never to GitHub. The large cloud system reads its secrets from `infra/production/.env` on the server; the names are in `infra/production/.env.example`.
+The AI server's own secrets (`OPENROUTER_API_KEY`, `LICENCE_SECRET`, `OWNER_TOKEN` and others) go to Cloudflare, never to GitHub. The large cloud system reads its secrets from `infra/production/.env` on the server; the names are in `infra/production/.env.example`.
 
 ## Steps, in order
 

@@ -2,9 +2,10 @@
  * Live-provider acceptance for the local multimodal director.
  *
  * Default / CI: mock privacy + fallback regressions only (no network).
- * Live path: requires AI_GATEWAY_API_KEY and ACP_RUN_LIVE_DIRECTOR=1.
+ * Live path: requires OPENROUTER_API_KEY or AI_GATEWAY_API_KEY, and ACP_RUN_LIVE_DIRECTOR=1.
  * Never weakens mock defaults — live is opt-in and skipped otherwise.
  */
+import { providerKeyPresent } from '@acp/agent-runtime';
 import { promises as fs } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +21,7 @@ import { createEvalWorkspace, makeTalkingHeadFixture } from './fixtures.js';
 import { allPassed, finish, summarize, type ScorecardResult } from './scorecards.js';
 
 function liveEnabled(): boolean {
-  return process.env.ACP_RUN_LIVE_DIRECTOR === '1' && !!process.env.AI_GATEWAY_API_KEY?.trim();
+  return process.env.ACP_RUN_LIVE_DIRECTOR === '1' && providerKeyPresent();
 }
 
 async function mockGates(map: ProjectMediaMap): Promise<ScorecardResult> {
@@ -94,7 +95,7 @@ export async function runLiveAcceptance(): Promise<{
     return {
       results,
       liveSkipped: true,
-      skipReason: 'Set ACP_RUN_LIVE_DIRECTOR=1 and AI_GATEWAY_API_KEY to exercise the live Gateway director',
+      skipReason: 'Set ACP_RUN_LIVE_DIRECTOR=1 and OPENROUTER_API_KEY to exercise the live Gateway director',
     };
   }
   results.push(await liveGate(map));

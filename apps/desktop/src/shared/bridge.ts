@@ -1,6 +1,6 @@
 import type { ClipEffects, CompositionView, MediaIndex, TimelineEditAction } from '@acp/contracts';
 import type { FrameShapeId } from '@acp/media-local';
-import type { AgentApi, AppInfoApi, CaptionApi, CaptionSpeechApi, SpeechSetupApi } from '@acp/ui';
+import type { AgentApi, AppInfoApi, CaptionApi, CaptionSpeechApi, LicenceApi, SpeechSetupApi } from '@acp/ui';
 
 /** Shape of `window.acp`, the only API the renderer gets from the preload script. */
 
@@ -74,6 +74,8 @@ export interface LocalDirectorStatus {
   modelKey: string;
   credentialsConfigured: boolean;
   fallbackToMock: boolean;
+  /** Why the user's plan gives no AI now. Missing when there is nothing to say. */
+  problem?: string;
 }
 
 /** Peak amplitudes (0..1) for drawing waveforms, evenly spaced over the whole source. */
@@ -201,6 +203,8 @@ export interface DesktopBridge {
   /** Null where the app has no speech program to offer. */
   speech: SpeechSetupApi | null;
   appInfo: AppInfoApi;
+  /** The licence for AI. The key itself never comes back to the window. */
+  licence: LicenceApi;
   /** Aborts the in-flight director run for this project; that run rejects with "Edit request cancelled". */
   cancelLocalEditAgent(projectId: string): Promise<void>;
   /** Null when the source has no audio stream. */

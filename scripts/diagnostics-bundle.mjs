@@ -36,7 +36,7 @@ const report = {
     ACP_LOCAL_DIRECTOR_MODE: process.env.ACP_LOCAL_DIRECTOR_MODE ?? null,
     ACP_HW_ENCODE: process.env.ACP_HW_ENCODE ?? null,
     CI: process.env.CI ?? null,
-    hasGatewayKey: Boolean(process.env.AI_GATEWAY_API_KEY),
+    hasGatewayKey: Boolean(process.env.OPENROUTER_API_KEY || process.env.AI_GATEWAY_API_KEY),
     hasOpenAiKey: Boolean(process.env.OPENAI_API_KEY),
   },
 };

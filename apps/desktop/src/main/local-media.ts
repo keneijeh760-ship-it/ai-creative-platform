@@ -209,6 +209,7 @@ interface TranscriptRun {
 export class LocalMediaStore {
   private projectContext: LocalMediaProjectContext | null = null;
   private directorOptions: AiSdkDirectorOptions = {};
+  private licence: { wantsAi(): boolean; problem(): string | null } | null = null;
   private readonly answers = new ResultCache<CachedAnswer>();
   private readonly byProject = new Map<string, DeviceMediaBinding[]>();
   private readonly byId = new Map<string, DeviceMediaBinding>();
@@ -243,8 +244,17 @@ export class LocalMediaStore {
   ) {}
 
   /** One budget for the assistant and the agents. Wired once in main.ts. */
-  setDirectorOptions(options: AiSdkDirectorOptions): void {
+  setDirectorOptions(options: AiSdkDirectorOptions, licence: { wantsAi(): boolean; problem(): string | null } | null = null): void {
     this.directorOptions = options;
+    this.licence = licence;
+  }
+
+  private directorMode(): 'mock' | 'vision' {
+    return this.licence?.wantsAi() ? 'vision' : this.directorConfig.mode;
+  }
+
+  private modelReady(): boolean {
+    return this.directorOptions.model?.client.configured() ?? gatewayCredentialsConfigured();
   }
 
   /** Gives the director the real timeline and names exported files. Wired once in main.ts. */
@@ -266,8 +276,9 @@ export class LocalMediaStore {
   }
 
   directorStatus(): LocalDirectorStatus {
-    const { mode, modelKey, fallbackToMock } = this.directorConfig;
-    return { mode, modelKey, credentialsConfigured: gatewayCredentialsConfigured(), fallbackToMock };
+    const { modelKey, fallbackToMock } = this.directorConfig;
+    const problem = this.licence?.problem() ?? null;
+    return { mode: this.directorMode(), modelKey, credentialsConfigured: this.modelReady(), fallbackToMock, ...(problem === null ? {} : { problem }) };
   }
 
   get(id: string): DeviceMediaBinding | undefined {
@@ -776,11 +787,12 @@ export class LocalMediaStore {
       compositionSummary: timeline ? `${clipCount} clips on ${timeline.tracks.length} tracks` : `${assets.length} local assets on device`,
       timeline,
     };
-    const { mode, modelKey, strongModelKey, fallbackToMock } = this.directorConfig;
+    const { modelKey, strongModelKey, fallbackToMock } = this.directorConfig;
+    const mode = this.directorMode();
     const director = (key: string) => new AiSdkVisionDirector(key, this.directorOptions);
     const provider = mode === 'vision' ? director(modelKey) : undefined;
     // Cheapest first: built-in rules, an earlier answer, the small model, and the strong one only after failed checks.
-    const saving = gatewayCredentialsConfigured() ? { rulesFirst: true, cache: this.answers, standIn: director(DEFAULT_MODELS.fallback), escalateTo: strongModelKey ? director(strongModelKey) : undefined } : {};
+    const saving = this.modelReady() ? { rulesFirst: true, cache: this.answers, standIn: director(DEFAULT_MODELS.fallback), escalateTo: strongModelKey ? director(strongModelKey) : undefined } : {};
     const proposal = await runDirector({ instruction, map, range }, { mode, provider, ...saving, fallbackToMock, signal });
     const actions = toTimelineEditActions(proposal.actions, content);
     if (signal.aborted) throw new Error(EDIT_CANCELLED);

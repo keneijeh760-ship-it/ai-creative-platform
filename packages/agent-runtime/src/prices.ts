@@ -37,7 +37,7 @@ const ANTHROPIC = 'https://platform.claude.com/docs/en/about-claude/pricing';
 const GATEWAY = 'https://ai-gateway.vercel.sh/v1/models';
 const CHECKED = '2026-12-25';
 
-/** Vercel AI Gateway ids. The gateway charges the vendor's list price without a markup. */
+/** The ids are the same at OpenRouter and Vercel AI Gateway. Both charge the vendor's list price; OpenRouter adds a fee when credit is bought. */
 export const MODEL_PRICES: readonly ModelPrice[] = [
   { model: 'openai/gpt-6-luna', vendor: 'OpenAI', input: 0.1, cachedInput: 0.01, cacheWrite: 0.125, output: 0.5, maxInputTokens: 272_000, batchFactor: 0.5, vision: true, source: OPENAI, checkedOn: CHECKED },
   { model: 'anthropic/claude-haiku-5.5', vendor: 'Anthropic', input: 0.1, cachedInput: 0.01, cacheWrite: 0.125, output: 0.5, maxInputTokens: 100_000, batchFactor: 0.5, vision: true, source: ANTHROPIC, checkedOn: CHECKED },

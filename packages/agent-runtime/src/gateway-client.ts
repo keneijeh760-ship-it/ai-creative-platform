@@ -1,9 +1,11 @@
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import {
   APICallError,
   type AssistantModelMessage,
   createGateway,
   generateText,
   jsonSchema,
+  type LanguageModel,
   type ModelMessage,
   NoObjectGeneratedError,
   NoOutputGeneratedError,
@@ -14,9 +16,22 @@ import {
 import { type ChatMessage, ModelCallError, type ModelClient, type ModelReply, type ModelRequest } from './model';
 import type { Usage } from './prices';
 
-/** Presence only: the value is read by the AI SDK itself and never leaves it. */
-export function gatewayKeyPresent(env: NodeJS.ProcessEnv = process.env): boolean {
-  return Boolean(env.AI_GATEWAY_API_KEY?.trim() || env.VERCEL_OIDC_TOKEN?.trim());
+const isOpenRouterKey = (key: string) => key.startsWith('sk-or-');
+
+/** An OpenRouter key saved under the older name still goes to OpenRouter, never to another company. */
+function openRouterKey(env: NodeJS.ProcessEnv): string | null {
+  const older = env.AI_GATEWAY_API_KEY?.trim() ?? '';
+  return env.OPENROUTER_API_KEY?.trim() || (isOpenRouterKey(older) ? older : null);
+}
+
+function gatewayKey(env: NodeJS.ProcessEnv): string | null {
+  const key = env.AI_GATEWAY_API_KEY?.trim() || env.VERCEL_OIDC_TOKEN?.trim() || '';
+  return key && !isOpenRouterKey(key) ? key : null;
+}
+
+/** Whether the environment holds a key for one of the companies we can reach models through. */
+export function providerKeyPresent(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(openRouterKey(env) ?? gatewayKey(env));
 }
 
 function toUsage(usage: LanguageModelUsage | undefined): Usage | undefined {
@@ -83,20 +98,24 @@ function retryAfter(error: unknown): number | undefined {
   return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
 }
 
-/** Reaches every vendor through the gateway the product already uses. Never retries by itself: each attempt is budgeted. */
-export class GatewayModelClient implements ModelClient {
-  readonly provider = 'Vercel AI Gateway';
+export interface RemoteClientOptions {
+  fetch?: typeof fetch;
+  apiKey?: string;
+  baseURL?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+/** Never retries by itself: each attempt is budgeted. */
+abstract class RemoteModelClient implements ModelClient {
+  abstract readonly provider: string;
   readonly scripted = false;
 
-  constructor(private readonly options: { fetch?: typeof fetch; apiKey?: string; baseURL?: string; env?: NodeJS.ProcessEnv } = {}) {}
+  constructor(protected readonly options: RemoteClientOptions = {}) {}
 
-  configured(): boolean {
-    return Boolean(this.options.apiKey) || gatewayKeyPresent(this.options.env);
-  }
+  abstract configured(): boolean;
+  protected abstract connect(model: string): { model: LanguageModel; providerOptions?: Record<string, Record<string, string | boolean>> };
 
   async generate(request: ModelRequest): Promise<ModelReply> {
-    const { apiKey, baseURL, fetch } = this.options;
-    const gateway = createGateway({ apiKey, baseURL, fetch });
     const timeout = AbortSignal.timeout(request.timeoutMs);
     const abortSignal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
     const tools = request.tools
@@ -105,19 +124,17 @@ export class GatewayModelClient implements ModelClient {
         )
       : undefined;
     const common = {
-      model: gateway(request.model),
+      ...this.connect(request.model),
       instructions: request.system,
       messages: request.messages.flatMap((message) => toModelMessages(message, request.model)),
       maxOutputTokens: request.maxOutputTokens,
       maxRetries: 0,
       reasoning: 'low' as const,
       abortSignal,
-      // Pay for a repeated prefix once, and only use vendors that do not train on what users send.
-      providerOptions: { gateway: { caching: 'auto' as const, disallowPromptTraining: true } },
     };
     try {
       if (request.output) {
-        const result = await generateText({ ...common, output: Output.object({ schema: request.output.schema }) });
+        const result = await generateText({ ...common, output: Output.object({ schema: request.output.schema ?? jsonSchema<unknown>(request.output.jsonSchema as Record<string, unknown>) }) });
         return { text: result.text, object: result.output, toolCalls: [], usage: this.usageOrFail(result.usage) };
       }
       const result = await generateText({ ...common, tools, ...(request.mustCall ? { toolChoice: { type: 'tool' as const, toolName: request.mustCall } } : {}) });
@@ -150,4 +167,58 @@ export class GatewayModelClient implements ModelClient {
     if (!known) throw new ModelCallError('The AI provider did not report usage, so the answer was not used.', { retryable: false, billable: true });
     return known;
   }
+}
+
+export class GatewayModelClient extends RemoteModelClient {
+  readonly provider = 'Vercel AI Gateway';
+
+  configured(): boolean {
+    return Boolean(this.options.apiKey ?? gatewayKey(this.options.env ?? process.env));
+  }
+
+  protected connect(model: string) {
+    const { apiKey, baseURL, fetch } = this.options;
+    return {
+      model: createGateway({ apiKey, baseURL, fetch })(model),
+      // Pay for a repeated prefix once, and only use vendors that do not train on what users send.
+      providerOptions: { gateway: { caching: 'auto', disallowPromptTraining: true } },
+    };
+  }
+}
+
+/** The model ids and list prices are the same as at the gateway. OpenRouter earns its share when credit is bought. */
+export class OpenRouterModelClient extends RemoteModelClient {
+  readonly provider = 'OpenRouter';
+
+  private key(): string | null {
+    return this.options.apiKey ?? openRouterKey(this.options.env ?? process.env);
+  }
+
+  configured(): boolean {
+    return Boolean(this.key());
+  }
+
+  protected connect(model: string) {
+    const { baseURL = 'https://openrouter.ai/api/v1', fetch } = this.options;
+    const openRouter = createOpenAICompatible({
+      name: 'openrouter',
+      baseURL,
+      apiKey: this.key() ?? '',
+      fetch,
+      supportsStructuredOutputs: true,
+      transformRequestBody: ({ reasoning_effort: _dropped, ...body }) => ({
+        ...body,
+        reasoning: { effort: 'low' },
+        // Straight to the company that made the model, so the app can name who gets the data, and never one that trains on it.
+        // `require_parameters` is left out: it refuses Claude when one tool is demanded, although Claude supports that.
+        provider: { data_collection: 'deny', only: [model.split('/')[0]] },
+      }),
+    });
+    return { model: openRouter(model) };
+  }
+}
+
+/** The client for whichever key is there. OpenRouter comes first when both are. */
+export function createRemoteClient(options: { fetch?: typeof fetch; env?: NodeJS.ProcessEnv } = {}): ModelClient {
+  return openRouterKey(options.env ?? process.env) ? new OpenRouterModelClient(options) : new GatewayModelClient(options);
 }

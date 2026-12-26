@@ -192,7 +192,8 @@ describe('M14 local director', () => {
     });
 
     it('reports missing credentials without contacting the provider', async () => {
-      const saved = { key: process.env.AI_GATEWAY_API_KEY, token: process.env.VERCEL_OIDC_TOKEN };
+      const saved = { key: process.env.AI_GATEWAY_API_KEY, token: process.env.VERCEL_OIDC_TOKEN, router: process.env.OPENROUTER_API_KEY };
+      delete process.env.OPENROUTER_API_KEY;
       delete process.env.AI_GATEWAY_API_KEY;
       delete process.env.VERCEL_OIDC_TOKEN;
       try {
@@ -204,9 +205,10 @@ describe('M14 local director', () => {
         );
         expect(proposal).toMatchObject({
           isMock: true,
-          fallbackReason: 'AI_GATEWAY_API_KEY is not set in the app environment',
+          fallbackReason: 'OPENROUTER_API_KEY is not set in the app environment',
         });
       } finally {
+        if (saved.router !== undefined) process.env.OPENROUTER_API_KEY = saved.router;
         if (saved.key !== undefined) process.env.AI_GATEWAY_API_KEY = saved.key;
         if (saved.token !== undefined) process.env.VERCEL_OIDC_TOKEN = saved.token;
       }

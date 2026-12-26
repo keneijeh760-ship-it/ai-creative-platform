@@ -55,6 +55,8 @@ export interface AgentServiceOptions {
   content: ToolDeps['content'];
   /** Set when the model runs on this computer. */
   onThisComputer?: boolean;
+  /** Says why AI cannot be used now, for example because the plan ended. Undefined leaves it to the model client. */
+  aiProblem?: () => string | null | undefined;
   limits?: Partial<AgentLimits>;
   dialogs: { pickFolder(): Promise<string | null>; confirmChanges(folderName: string): Promise<boolean> };
   onChange(overview: AgentOverview): void;
@@ -114,11 +116,14 @@ export class AgentService {
     const { model, models } = this.options;
     const vendors = model ? [...new Set(Object.values(models).filter((id): id is string => Boolean(id)).map((id) => model.prices.get(id).vendor))] : [];
     const configured = model?.client.configured() ?? false;
+    const known = this.options.aiProblem?.();
     const problem = !model
       ? 'The record of what was spent is damaged, so the limits cannot be kept. Agents are switched off.'
-      : configured
-        ? null
-        : 'AI is not set up on this computer. Agents need a key for Vercel AI Gateway in AI_GATEWAY_API_KEY before the app starts.';
+      : known !== undefined
+        ? known
+        : configured
+          ? null
+          : 'AI is not set up on this computer. Agents need an OpenRouter key in OPENROUTER_API_KEY before the app starts.';
     const usd = (nano: number) => nano / NANO_PER_USD;
     return {
       setup: {
@@ -187,6 +192,11 @@ export class AgentService {
 
   private log(entry: Record<string, unknown>): void {
     this.options.files.activity.append({ at: new Date().toISOString(), ...entry }).catch((error: unknown) => console.error('Agent activity could not be saved', userFacingError(error).message));
+  }
+
+  /** Something outside changed what the window shows, such as the licence. */
+  refreshView(): void {
+    this.changed();
   }
 
   /** Called for every model call, so the log shows what was sent where and what it cost. */

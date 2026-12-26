@@ -21,6 +21,7 @@ const platform: PlatformAdapter = {
   captions: bridge.captions,
   speech: bridge.speech ?? undefined,
   appInfo: bridge.appInfo,
+  licence: bridge.licence,
   getRefreshToken: () => bridge.getRefreshToken(),
   setRefreshToken: (token) => bridge.setRefreshToken(token),
   clearRefreshToken: () => bridge.clearRefreshToken(),

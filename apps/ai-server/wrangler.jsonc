@@ -1,0 +1,36 @@
+{
+  "$schema": "https://unpkg.com/wrangler@4.177.0/config-schema.json",
+  "name": "creative-studio-ai",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  // Request logs stay off. The code itself logs only error names, never requests, answers or keys.
+  "observability": { "enabled": false },
+  "triggers": { "crons": ["*/15 * * * *"] },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "creative-studio-ai",
+      // Replace with the id that "wrangler d1 create creative-studio-ai" prints.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Settings, not secrets. The list of secrets is in docs/ops/AI_SERVER.md.
+  "vars": {
+    "AI_ENABLED": "false",
+    "PUBLIC_URL": "",
+    "SITE_ORIGIN": "",
+    "USER_MONTH_USD": "1",
+    "USER_DAY_USD": "0.25",
+    "USER_CALLS_PER_MINUTE": "20",
+    "SERVICE_DAY_USD": "1",
+    "SERVICE_MONTH_USD": "10",
+    // The price in kobo, for example 520000 for N5,200. Empty means nothing is on sale.
+    "PRICE_MINOR": "",
+    "CURRENCY": "NGN",
+    "PAYSTACK_PLAN_CODE": "",
+    "MAIL_FROM": ""
+  }
+}

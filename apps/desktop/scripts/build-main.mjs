@@ -11,6 +11,8 @@ export const mainBuildOptions = {
   format: 'cjs',
   target: 'node22',
   external: ['electron'],
+  // The public address of our AI server. Not a secret. Empty means this build has no AI service.
+  define: { 'process.env.ACP_BUILD_AI_SERVER_URL': JSON.stringify(process.env.ACP_AI_SERVER_URL ?? '') },
   sourcemap: true,
   logLevel: 'info',
 };

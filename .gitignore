@@ -41,3 +41,7 @@ reference/picasso/
 
 # Database backups made on a server
 infra/production/backups/
+# Local test data of the AI server
+apps/ai-server/.data/
+apps/ai-server/.wrangler/
+apps/ai-server/.dev.vars

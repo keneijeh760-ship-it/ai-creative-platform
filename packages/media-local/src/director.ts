@@ -9,8 +9,7 @@ import {
   compactTimeline,
   contentHash,
   formatUsd,
-  gatewayKeyPresent,
-  GatewayModelClient,
+  createRemoteClient,
   type ImagePart,
   jpegSize,
   MemoryLedgerStore,
@@ -100,7 +99,7 @@ export class InvalidProposalError extends Error {}
 
 class ModelDeclinedError extends EditRequestError {}
 
-export const gatewayCredentialsConfigured = gatewayKeyPresent;
+export const gatewayCredentialsConfigured = providerKeyPresent;
 
 export class FrameInspectionBudget {
   inspectCalls = 0;
@@ -244,7 +243,7 @@ export interface AiSdkDirectorOptions {
 
 let standaloneModel: Promise<BudgetedModel> | null = null;
 const defaultModel = (): Promise<BudgetedModel> =>
-  (standaloneModel ??= BudgetLedger.open(new MemoryLedgerStore()).then((ledger) => new BudgetedModel(new GatewayModelClient(), new PriceTable(), ledger)));
+  (standaloneModel ??= BudgetLedger.open(new MemoryLedgerStore()).then((ledger) => new BudgetedModel(createRemoteClient(), new PriceTable(), ledger)));
 
 /** The stretch the request is clearly about, or null when it may need the whole timeline. */
 export function relevantWindow(input: Pick<VisionDirectorInput, 'instruction' | 'timeline' | 'range'>): { startSeconds: number; endSeconds: number } | null {
@@ -261,7 +260,7 @@ export function relevantWindow(input: Pick<VisionDirectorInput, 'instruction' | 
 }
 
 export class AiSdkVisionDirector implements VisionDirectorProvider {
-  readonly provider = 'vercel-ai-gateway';
+  readonly provider = 'ai-model';
 
   constructor(
     readonly modelKey: string,
@@ -314,7 +313,7 @@ export class AiSdkVisionDirector implements VisionDirectorProvider {
 
   async propose(input: VisionDirectorInput): Promise<DirectorAnswer> {
     const model = this.options.model ?? (await defaultModel());
-    if (!model.client.configured()) throw new Error('AI_GATEWAY_API_KEY is not set in the app environment');
+    if (!model.client.configured()) throw new Error('OPENROUTER_API_KEY is not set in the app environment');
     const { aliases, request } = this.request(input);
     try {
       const reply = await model.call(request, { userId: 'local', taskId: `edit-${randomUUID()}`, ...this.options.spend, purpose: 'edit proposal' });

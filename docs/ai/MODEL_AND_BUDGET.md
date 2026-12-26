@@ -8,7 +8,7 @@ Read on 2026-12-25. Prices change, so check them again before buying anything. N
 - Use `openai/gpt-6.1-terra` only after the small model has given answers that the app rejected.
 - Buy one-off credit with automatic top-up switched off. The app stops at $15 in total and $0.50 a day by default.
 - $15 pays for about 7,500 assistant requests, or 1,350 ordinary agent tasks, or about 28 user-months of typical use. These are estimates. The arithmetic is below.
-- Do not ship our key inside the desktop app. Anyone can take it out. Until there is a small server that holds the key, only we or people with their own key can use the AI features.
+- Do not ship our key inside the desktop app. Anyone can take it out. The small server that holds the key is written but not deployed: see [`docs/ops/AI_SERVER.md`](../ops/AI_SERVER.md). Until it runs, only we or people with their own key can use the AI features.
 
 ## Naira and dollars
 
@@ -138,11 +138,11 @@ The editor itself costs us nothing per user because it runs on their computer, s
 
 ## Users bringing their own key
 
-Sensible as an option for skilled users: we pay nothing for their AI, and they set their own limit with the provider. It is a poor main plan, because most creators have no API account and buying one needs a foreign card payment. Today the app reads a key from `AI_GATEWAY_API_KEY` at start. Before release it needs a settings screen that stores the key with the operating system's encryption. That screen is not built.
+Sensible as an option for skilled users: we pay nothing for their AI, and they set their own limit with the provider. It is a poor main plan, because most creators have no API account and buying one needs a foreign card payment. Today the app reads a key from `OPENROUTER_API_KEY` at start. Before release it needs a settings screen that stores the key with the operating system's encryption. That screen is not built.
 
 ## Before going live
 
 1. Buy one-off credit and leave automatic top-up off.
-2. Set a budget on the key itself in Vercel as well. The app's limit protects one computer, not a key used on several.
+2. Set a credit limit on the key itself in OpenRouter as well. The app's limit protects one computer, not a key used on several.
 3. Run 20 to 30 real requests on both small models. At $0.002 each, 60 requests cost about $0.12.
-4. Change `ACP_LOCAL_DIRECTOR_MODEL` in `.env.example`. It still names Claude Opus 5.5, and copying it would bring back about $0.09 a request.
+4. Keep `ACP_LOCAL_DIRECTOR_MODEL` on the small model. Claude Opus 5.5, which `.env.example` named before, costs about $0.09 a request.

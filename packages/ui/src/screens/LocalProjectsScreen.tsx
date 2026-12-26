@@ -10,6 +10,7 @@ import { type LocalProjectManifest, type PlatformAdapter, storagePlace } from '.
 import { queryKeys } from '../queryKeys';
 import { useSession } from '../session';
 import { AboutDialog } from '../setup/AboutDialog';
+import { LicenceDialog } from '../licence/LicenceDialog';
 import { Icon } from '../components/icons';
 import { Button, Field, Modal, Notice, Spinner, TextInput, formatDate } from '../components/primitives';
 
@@ -56,6 +57,7 @@ export function LocalProjectsScreen({
   const queryClient = useQueryClient();
   const [creating, setCreating] = useState(false);
   const [about, setAbout] = useState(false);
+  const [licenceOpen, setLicenceOpen] = useState(false);
   const [renaming, setRenaming] = useState<LocalProjectManifest | null>(null);
   const [deleting, setDeleting] = useState<LocalProjectManifest | null>(null);
   const projects = useQuery({
@@ -71,6 +73,11 @@ export function LocalProjectsScreen({
           <span>Creative Studio</span>
         </div>
         <div className="header-spacer" />
+        {platform.licence ? (
+          <Button variant="ghost" onClick={() => setLicenceOpen(true)}>
+            AI and licence
+          </Button>
+        ) : null}
         {onBack ? (
           <Button variant="ghost" onClick={onBack}>
             Cloud projects
@@ -132,6 +139,7 @@ export function LocalProjectsScreen({
           </ul>
         ) : null}
         {about && platform.appInfo ? <AboutDialog info={platform.appInfo} onClose={() => setAbout(false)} /> : null}
+        {licenceOpen && platform.licence ? <LicenceDialog api={platform.licence} onClose={() => setLicenceOpen(false)} /> : null}
         {creating ? (
           <CreateLocalProjectDialog
             onClose={() => setCreating(false)}

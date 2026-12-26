@@ -59,7 +59,7 @@ export function suggestionsFor(
 }
 
 const SETUP_HINT =
-  'To use an AI model, set AI_GATEWAY_API_KEY and ACP_LOCAL_DIRECTOR_MODE=vision before starting the app.';
+  'To use an AI model, set OPENROUTER_API_KEY and ACP_LOCAL_DIRECTOR_MODE=vision before starting the app.';
 
 /** Plain words for what will answer. The rule-based planner must never pass for an AI model. */
 export function describeDirector(
@@ -71,6 +71,7 @@ export function describeDirector(
   model: boolean;
 } {
   if (!status) return { label: 'Checking planner', detail: '', model: false };
+  if (status.problem) return { label: 'Built-in rules', detail: `${status.problem} Built-in rules, which are not AI, answer simple requests.`, model: false };
   if (status.mode === 'mock') {
     return {
       label: 'Mock planner',
