@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 import { buildAssDocument, type AssCaptionTrack } from './captions-ass';
+import { copyCaptionFonts } from './caption-fonts';
 import { FfmpegCancelledError, runFfmpeg } from './ffmpeg';
 import { getMediaEngine } from './native-engine';
 import { probeMedia } from './probe';
@@ -361,6 +362,7 @@ export async function compileComposition(input: CompileCompositionInput): Promis
   // Everything is written here and moved into place at the end, so an interrupted render never looks finished.
   const workDir = join(outDir, `.render-${randomUUID()}`);
   await fs.mkdir(workDir);
+  let fontsReady = false;
   let reported = -1;
   const report = (percent: number) => {
     const next = Math.floor(clamp(percent, 0, 100));
@@ -408,8 +410,12 @@ export async function compileComposition(input: CompileCompositionInput): Promis
       const captions = captionTracks(active, section, rate);
       if (captions.length > 0) {
         // Relative name plus cwd: no drive colons or quotes from the user's folders to escape inside the graph.
+        if (!fontsReady) {
+          await copyCaptionFonts(join(workDir, 'fonts'));
+          fontsReady = true;
+        }
         await fs.writeFile(join(workDir, `captions-${index}.ass`), buildAssDocument(captions, { width, height }), 'utf8');
-        filters.push(`[${picture}]ass=captions-${index}.ass[captioned]`);
+        filters.push(`[${picture}]ass=captions-${index}.ass:fontsdir=fonts[captioned]`);
         picture = 'captioned';
       }
       filters.push(`[${picture}]format=yuv420p[vout]`);

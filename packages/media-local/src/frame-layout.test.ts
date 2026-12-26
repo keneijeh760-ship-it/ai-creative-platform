@@ -27,8 +27,8 @@ describe('frame layout', () => {
     expect(styles()).toEqual([
       'PlayResX: 1920',
       'PlayResY: 1080',
-      'Style: Hormozi,Arial Black,72,&H00FFFFFF,&H000000FF,&H00000000,&H96000000,1,0,0,0,100,100,0,0,1,4,2,2,80,80,120,1',
-      'Style: CleanLower,Arial,42,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,40,40,60,1',
+      'Style: Hormozi,Montserrat Black,80,&H00FFFFFF,&H000000FF,&H00000000,&H96000000,1,0,0,0,100,100,0,0,1,4,2,2,80,80,120,1',
+      'Style: CleanLower,Inter,45,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,40,40,60,1',
     ]);
     expect(styles({ width: 160, height: 90 })).toEqual(styles());
     expect(styles(vertical).slice(0, 2)).toEqual(['PlayResX: 1080', 'PlayResY: 1920']);

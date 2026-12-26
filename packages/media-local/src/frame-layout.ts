@@ -11,6 +11,7 @@ export interface FrameSize {
 export const FRAME_SHAPES = [
   { id: '16:9', label: 'Wide', width: 1920, height: 1080, use: 'YouTube, TV and websites' },
   { id: '9:16', label: 'Vertical', width: 1080, height: 1920, use: 'TikTok, Reels and Shorts' },
+  { id: '4:5', label: 'Portrait', width: 1080, height: 1350, use: 'Instagram and Facebook feeds' },
   { id: '1:1', label: 'Square', width: 1080, height: 1080, use: 'Feed posts' },
 ] as const;
 
@@ -62,10 +63,14 @@ export interface CaptionLayout {
   bottom: number;
 }
 
-/** Ascent and descent come from the font files, in units of 1/2048 of the font size. */
+/**
+ * Ascent and descent come from the font files, in units of 1/2048 of the font size. Both fonts ship with the app, in
+ * `packages/media-local/fonts`: they have the naira sign and every letter of Yoruba, Igbo and Hausa, and each platform
+ * draws the same text. The family is the name inside the file, which is how FFmpeg finds it.
+ */
 const CAPTION_STYLES = {
-  hormozi_pop: { family: 'Arial Black', weight: 900, lineHeight: 72, ascent: 2254, descent: 634, outline: 4, shadow: 2, shadowOpacity: 105 / 255, side: 80, bottom: 120 },
-  clean_lower: { family: 'Arial', weight: 400, lineHeight: 42, ascent: 1854, descent: 434, outline: 2, shadow: 1, shadowOpacity: 127 / 255, side: 40, bottom: 60 },
+  hormozi_pop: { family: 'Montserrat Black', weight: 900, lineHeight: 80, ascent: 2271, descent: 928, outline: 4, shadow: 2, shadowOpacity: 105 / 255, side: 80, bottom: 120 },
+  clean_lower: { family: 'Inter', weight: 400, lineHeight: 45, ascent: 1984, descent: 494, outline: 2, shadow: 1, shadowOpacity: 127 / 255, side: 40, bottom: 60 },
 } as const;
 
 /**

@@ -230,8 +230,8 @@ describe('compileComposition with real FFmpeg', { timeout: 60_000 }, () => {
       ...['-pix_fmt', 'yuv420p'],
     ]);
     for (const shape of FRAME_SHAPES) {
-      const width = shape.width / 6;
-      const height = shape.height / 6;
+      const width = shape.width / 5;
+      const height = shape.height / 5;
       const fill = fillScale({ width: 160, height: 90 }, shape);
       const at = async (name: string, transform: CompositionClipSnapshot['transform'], x: number, y: number) => {
         const outFile = join(root, `shape-${width}-${height}-${name}`, 'out.mp4');

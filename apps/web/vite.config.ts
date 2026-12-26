@@ -15,6 +15,7 @@ const CONTENT_SECURITY_POLICY = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' blob: data:",
   "media-src 'self' blob:",
+  "font-src 'self'",
   "connect-src 'self' blob:",
   "base-uri 'none'",
   "form-action 'none'",

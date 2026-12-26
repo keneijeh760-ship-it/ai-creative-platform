@@ -13,6 +13,7 @@ import {
   VideoSampleSink,
   VideoSampleSource,
 } from 'mediabunny';
+import { loadCaptionFonts } from '../../../../packages/ui/src/captionFonts';
 import { Limiter, OUTPUT_RATE, Resampler, toStereo } from './audio-dsp';
 import { Compositor, type Picture } from './compositor';
 import { openMedia, pictureTrack } from './media-file';
@@ -199,6 +200,8 @@ export async function render(task: RenderTask, onProgress: (percent: number) => 
 
   try {
     await output.start();
+    // The types of a worker are not loaded here, so its own font list is unknown to them.
+    await loadCaptionFonts((self as unknown as { fonts: FontFaceSet }).fonts);
     const compositor = new Compositor(width, height);
     let reported = -1;
     for (const run of plan.pictures) {

@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { loadCaptionFonts } from '../captionFonts';
 import { Icon } from '../components/icons';
 import { captionLayout, type CaptionStyle, wrapCaption } from '../../../media-local/src/frame-layout';
 import { connectGain, disconnectGain, setElementGain, wakeAudio } from './audioOutput';
@@ -177,6 +178,21 @@ export function ProgramMonitor({
       else caption.current.textContent = '';
     }
   }, [clock, effectsOf]);
+
+  // A caption drawn before its font arrived has the wrong width and line breaks.
+  useEffect(() => {
+    let open = true;
+    loadCaptionFonts(document.fonts)
+      .then(() => {
+        if (!open) return;
+        shownCaption.current = '';
+        sync();
+      })
+      .catch(() => undefined);
+    return () => {
+      open = false;
+    };
+  }, [sync]);
 
   const paintLooks = useCallback(() => {
     for (const entry of latest.current.mounted) {
