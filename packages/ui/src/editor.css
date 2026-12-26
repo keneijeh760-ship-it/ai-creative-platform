@@ -1030,10 +1030,11 @@ kbd {
   gap: 0 8px;
 }
 .cp-times .ed-row {
-  gap: 6px;
+  gap: 4px;
 }
 .cp-times .ed-time-input {
-  width: 78px;
+  width: 72px;
+  padding: 0 4px;
 }
 .ed-times {
   gap: 4px;

@@ -137,10 +137,24 @@ export function toCaptions(words: readonly TranscriptWord[], clip: { inPointSeco
 const MAX_CUES = 500;
 const MAX_CUE_CHARACTERS = 200;
 
+const FLASH_SECONDS = 0.3;
+
+/** A word such as "First," can be over before anyone has read it, so it is shown with the words after it. */
+function joinFlashes(cues: readonly CaptionLine[]): CaptionLine[] {
+  const joined: CaptionLine[] = [];
+  for (const cue of cues) {
+    const last = joined.at(-1);
+    if (last && last.endSeconds - last.startSeconds < FLASH_SECONDS && cue.startSeconds - last.endSeconds < 0.05)
+      Object.assign(last, { text: `${last.text} ${cue.text}`, endSeconds: cue.endSeconds });
+    else joined.push({ ...cue });
+  }
+  return joined;
+}
+
 /** Captions that a clip can store. A long clip gets longer captions, so that they stay under the limit of one clip. */
 export function toClipCaptions(words: readonly TranscriptWord[], clip: { inPointSeconds: number; durationSeconds: number }): CaptionLine[] {
   for (const [maxWords, maxCharacters] of [[4, 26], [8, 48], [14, 84], [28, 168]] as const) {
-    const cues = toCaptions(words, clip, maxWords, maxCharacters);
+    const cues = joinFlashes(toCaptions(words, clip, maxWords, maxCharacters));
     if (cues.length <= MAX_CUES) return cues.map((cue) => ({ ...cue, text: cue.text.slice(0, MAX_CUE_CHARACTERS) }));
   }
   throw new Error('A clip has too much speech for its captions. Split it into shorter clips first.');

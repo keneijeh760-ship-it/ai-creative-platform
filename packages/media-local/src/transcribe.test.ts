@@ -32,6 +32,11 @@ describe('what is said', () => {
     expect(cues[1]!.endSeconds).toBeLessThanOrEqual(2.5);
   });
 
+  it('shows a word that is over in a flash together with the words after it', () => {
+    const words = [word('First,', 1, 1.05), word('turn', 1.05, 1.5), word('off,', 1.5, 2), word('now.', 5, 5.1)];
+    expect(toClipCaptions(words, { inPointSeconds: 0, durationSeconds: 5.1 }).map((cue) => [cue.text, cue.startSeconds])).toEqual([['First, turn off,', 1], ['now.', 5]]);
+  });
+
   it('gives a long clip longer captions, so that one clip can hold them', () => {
     const talk = (count: number) => Array.from({ length: count }, (_, i) => word('word', i * 0.4, i * 0.4 + 0.3));
     const cues = (count: number) => toClipCaptions(talk(count), { inPointSeconds: 0, durationSeconds: count });
