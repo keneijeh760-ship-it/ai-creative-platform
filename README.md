@@ -1,74 +1,71 @@
 # ClipAide
 
-Foundation for an AI-native creative production platform: a desktop-first Electron app on a shared backend, with a Creative Project Graph, a single command bus with risk and approval, a reserve-and-settle credit ledger, model routing, durable AI workflows and private asset storage.
+A video editor that does the first cut for you. Tell it what you want, by typing or by voice, and it cuts, trims and captions your clips. You see every change by the assistant before it touches the timeline, and one undo takes it back. Your videos stay on your computer.
 
-What works today, end to end: register → verify email → create a project → write a brief → the Creative Director proposes directions → approve one → generate images (with cost confirmation) → watch progress → review, download and delete assets. AI output currently comes from **clearly labelled mock providers**; an OpenAI adapter exists but is unverified and switched off. See [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md) for exactly what is working, mocked or missing.
+**Status:** test version, not on sale yet. Payments run in Paystack's test mode only.
 
-## Layout
+| Part | Where it runs | State |
+|---|---|---|
+| Windows app: timeline, captions, voice, assistant and agents | the user's computer | installer built and checked on one computer, not signed |
+| Browser editor: the same timeline, without AI | the user's browser | tested in Edge, Chrome and Firefox on Windows |
+| AI server: licence keys, spending limits, payments, model calls | Cloudflare Workers | running at a test address |
+| Website | static pages | built, not published |
+
+## How the AI works
+
+- The app sends text and sometimes small still pictures, never whole videos. An agent asks before it sends what is said in a clip or the text of a file.
+- Requests go to the AI server, which holds the provider key, counts the cost and stops at a limit for each user.
+- GPT-6 Luna does almost everything. Claude Haiku 5.5 steps in when it fails, and Claude Sonnet 5.6 after rejected answers. Scores and costs: [MODEL_AND_BUDGET.md](docs/ai/MODEL_AND_BUDGET.md).
+- Speech, for captions and for voice, is written down on the computer by whisper.cpp. It understands English only.
+- Without a plan, built-in rules answer simple requests. The app says that they are not AI.
+
+## Code
 
 | Path | What it is |
 |---|---|
-| `apps/api` | NestJS API (`dist/main.js`) and control-plane worker (`dist/worker.js`: Temporal workflows, database activities, outbox dispatcher). Prisma schema and migrations |
-| `apps/desktop` | Electron shell (sandboxed renderer, `app://acp` protocol, secure IPC, safeStorage session) and Playwright E2E tests |
-| `packages/ui` | All product screens, the API client and hooks, shared with a future web client |
-| `packages/contracts` | zod schemas and types shared by every TypeScript package; JSON Schemas generated for the Python worker |
-| `services/ai-worker` | Python 3.12 Temporal worker running provider adapters (mock LLM, mock image, OpenAI) |
-| `infra/local` | Docker Compose for Postgres, Redis, Temporal, RustFS (S3) and Mailpit |
-| `infra/production` | The large cloud system on one server. Not needed for the first release: see [`docs/ops/DEPLOYMENT.md`](docs/ops/DEPLOYMENT.md) |
-| `docs` | Architecture decisions, implementation plan and status, specs |
+| `apps/desktop` | Windows app (Electron), its installer and its real-app tests |
+| `apps/web` | browser editor |
+| `apps/site` | website |
+| `apps/ai-server` | AI server |
+| `packages/ui` | screens shared by the app and the browser editor |
+| `packages/media-local` | FFmpeg export, captions, speech, and the assistant's planning |
+| `packages/agent-runtime` | agents, model clients, prices and budgets |
+| `packages/contracts` | types and schemas shared by all of them |
+| `apps/api`, `services/ai-worker`, `infra` | an earlier cloud system that ClipAide does not need: [CLOUD_SYSTEM.md](docs/engineering/CLOUD_SYSTEM.md) |
 
-## Boundaries
+## Run it
 
-1. The API owns users, organisations, projects, permissions, credits and all state changes. Every project mutation goes through the command bus (validation, authorisation, edit lease, revision check, risk and confirmation, operation log, outbox) in one transaction.
-2. Temporal owns durable execution, retries and timeouts. Workflows never write to the database directly; they call control-plane activities, and agent results are recorded through the command bus as an agent actor.
-3. The Python worker owns provider-specific AI execution and writes output bytes to object storage at a key chosen by the control plane.
-4. Object storage owns media bytes; Postgres stores metadata and keys. Clients only ever receive short-lived presigned URLs.
-5. Credits are reserved before work starts and settled for delivered outputs only; the ledger is append-only and idempotent.
-
-## Local setup (Windows, PowerShell)
-
-Prerequisites: Node.js 22.12+, pnpm 10 (`corepack enable`), Docker Desktop, and [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 for the worker).
+You need Windows 11, Node.js 22.12 or later, pnpm 10.34.9 and [FFmpeg](https://ffmpeg.org/download.html) on PATH.
 
 ```powershell
-Copy-Item .env.example .env
 pnpm install
-pnpm services:up          # Postgres, Redis, Temporal, RustFS, Mailpit
-pnpm db:deploy            # apply migrations
-pnpm db:seed              # plans, roles and the model registry (idempotent)
-pnpm build
-cd services/ai-worker; uv sync; cd ../..
+pnpm --filter @acp/contracts build
+pnpm --filter @acp/desktop build
+pnpm --filter @acp/desktop dev     # Windows app
+pnpm --filter @acp/web dev         # browser editor
+pnpm --filter @acp/site dev        # website
+pnpm --filter @acp/ai-server dev   # AI server with made-up AI and payments
 ```
 
-After changing `apps/api/prisma/schema.prisma`, run `pnpm --filter @acp/api db:generate` (or `pnpm build`). On Windows, stop the API and worker first: the Prisma query engine DLL is locked while they run.
+To use real AI without the server, set `OPENROUTER_API_KEY` and `ACP_LOCAL_DIRECTOR_MODE=vision` before starting the app. This spends your own credit. [`.env.example`](.env.example) lists the other settings.
 
-If installs fail with certificate errors (antivirus or a corporate proxy intercepting TLS), use the system certificate store: `$env:NODE_OPTIONS = '--use-system-ca'` for Node, and `uv sync --native-tls` for Python.
-
-Run each process in its own terminal:
+## Test it
 
 ```powershell
-pnpm dev:api              # API on http://localhost:4000
-pnpm dev:worker           # control-plane Temporal worker + outbox dispatcher
-pnpm dev:ai-worker        # Python AI worker
-pnpm dev:desktop          # Electron app with Vite hot reload
+pnpm lint; pnpm typecheck; pnpm test
+pnpm --filter @acp/desktop exec playwright test local-   # the real app; build it first
+pnpm --filter @acp/web exec playwright test --project=edge
+pnpm --filter @acp/site exec playwright test
 ```
 
-Local tools: Mailpit (verification emails) at http://localhost:18025, Temporal UI at http://localhost:18233, RustFS console at http://localhost:19001. Local dependency ports stay below Windows' dynamic port range so Docker Desktop restarts cannot reserve them.
+`local-first.spec.ts` and one test in `local-projects.spec.ts` also need the cloud system. The voice and speech tests need `WHISPER_PATH` and `WHISPER_MODEL`, and are skipped without them.
 
-## Tests
+## Release it
 
-```powershell
-pnpm lint; pnpm typecheck
-pnpm test                 # unit tests (API, UI client)
-pnpm test:integration     # API against Postgres and Temporal, including the real workflows with injected provider failures
-pnpm test:ai-worker       # Python worker: contracts, activities, OpenAI adapter error mapping
-pnpm smoke                # full journey over HTTP against the running API and both workers
-pnpm test:e2e             # full journey through the Electron UI (build first; API and both workers must be running)
-```
+- [DEPLOYMENT.md](docs/ops/DEPLOYMENT.md): website and AI server
+- [RELEASE_WINDOWS.md](docs/ops/RELEASE_WINDOWS.md): installer, signing and licences
+- [AI_SERVER.md](docs/ops/AI_SERVER.md): secrets, payments and daily work
+- [LAUNCH_CHECKLIST.md](docs/web/LAUNCH_CHECKLIST.md): what is still missing before the website goes public
+- [TESTER_GUIDE.md](docs/ops/TESTER_GUIDE.md): text to send with the installer
 
-## Real providers
-
-Nothing real is called unless configured. To try the OpenAI adapter locally, set `OPENAI_API_KEY` and `ALLOW_UNVERIFIED_MODELS=true` in `.env` (the API refuses the latter in production). It has only been tested against recorded response shapes, not the live API, and no provider prices are modelled: credit weights are placeholders.
-
-## Before production
-
-Deployment, packaging and signing of the desktop app, provider selection and commercial review, plan pricing, moderation, data deletion, backups and observability are not done. See [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) and the open decisions in [`docs/ARCHITECTURE_DECISIONS.md`](docs/ARCHITECTURE_DECISIONS.md).
+Merging into `main` runs the checks, and then the deploy workflows start. They do nothing until the owner has stored the Cloudflare settings in GitHub.
