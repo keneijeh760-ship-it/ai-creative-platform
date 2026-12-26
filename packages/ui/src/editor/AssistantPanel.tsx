@@ -6,6 +6,11 @@ import { Button, Spinner } from '../components/primitives';
 import { useSpeechInput } from '../hooks/useSpeechInput';
 import type { LocalDirectorStatus, PlatformAdapter } from '../platform';
 import { useSession } from '../session';
+import { SpeechSetupDialog } from '../setup/SpeechSetupDialog';
+import { useAutoSend } from '../voice/useAutoSend';
+import { useVoice } from '../voice/useVoice';
+import { voiceCommand } from '../voice/voiceCommand';
+import { VoiceStatus } from '../voice/VoiceStatus';
 import type { ReplyEntry, ThreadEntry } from './assistantThread';
 import { clipEnd, clipStart, fileSize, timecode } from './composition';
 import { IconButton, LiveText } from './controls';
@@ -71,7 +76,12 @@ export function describeDirector(
   model: boolean;
 } {
   if (!status) return { label: 'Checking planner', detail: '', model: false };
-  if (status.problem) return { label: 'Built-in rules', detail: `${status.problem} Built-in rules, which are not AI, answer simple requests.`, model: false };
+  if (status.problem)
+    return {
+      label: 'Built-in rules',
+      detail: `${status.problem} Built-in rules, which are not AI, answer simple requests.`,
+      model: false,
+    };
   if (status.mode === 'mock') {
     return {
       label: 'Mock planner',
@@ -153,6 +163,8 @@ export function AssistantPanel({
   const count = thread.length;
   const last = thread[count - 1];
   const lastStatus = last?.kind === 'reply' ? last.status : null;
+  const proposalOpen = lastStatus === 'proposed';
+  const canUndo = last?.kind === 'reply' && last.status === 'applied' && last.appliedRevision === revision;
 
   useLayoutEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
@@ -221,8 +233,13 @@ export function AssistantPanel({
         clock={clock}
         fps={fps}
         working={working}
+        proposalOpen={proposalOpen}
+        canUndo={canUndo}
         onSend={onSend}
         onStop={onStop}
+        onApply={onApply}
+        onReject={onReject}
+        onUndo={onUndo}
       />
       <p className={`as-model${director.model ? ' is-model' : ''}`}>
         <strong>{director.label}</strong>
@@ -396,16 +413,26 @@ function Composer({
   clock,
   fps,
   working,
+  proposalOpen,
+  canUndo,
   onSend,
   onStop,
+  onApply,
+  onReject,
+  onUndo,
 }: {
   projectName: string;
   selected: SelectedClipContext | null;
   clock: PlaybackClock;
   fps: number;
   working: boolean;
+  proposalOpen: boolean;
+  canUndo: boolean;
   onSend: (request: AssistantRequest) => void;
   onStop: () => void;
+  onApply: () => void;
+  onReject: () => void;
+  onUndo: () => void;
 }) {
   const [draft, setDraft] = useState('');
   const [useClip, setUseClip] = useState(true);
@@ -413,7 +440,7 @@ function Composer({
   const input = useRef<HTMLTextAreaElement>(null);
   const speech = useSpeechInput();
   const heard = useRef('');
-  // The transcript grows as phrases are finalised, so only the new part joins the draft. Nothing is sent by voice.
+  // Only for hosts without their own speech recognition. The transcript grows as phrases are finalised, so only the new part joins the draft.
   useEffect(() => {
     const added = newSpeech(heard.current, speech.transcript);
     heard.current = speech.transcript;
@@ -433,6 +460,45 @@ function Composer({
     if (speech.isListening) speech.abort();
     onSend(requestFor(text, useClip ? selected : null, clock, fps, projectName, usePlayhead));
     setDraft('');
+  };
+
+  /** A spoken conversation: after each answer it listens again, until nobody speaks or the user ends it. */
+  const [talking, setTalking] = useState(false);
+  const autoSend = useAutoSend(send);
+  const voice = useVoice((text) => {
+    const command = voiceCommand(text, { proposalOpen, canUndo });
+    if (command === 'apply') onApply();
+    else if (command === 'reject') onReject();
+    else if (command === 'undo') onUndo();
+    else if (command === 'end') setTalking(false);
+    else {
+      setDraft((current) => (current.trim() ? `${current.trimEnd()} ${text}` : text));
+      autoSend.begin();
+    }
+  });
+  const { start: listen, cancel: stopListening } = voice;
+  const quiet = voice.state === 'idle' && autoSend.left === null;
+  const heardOnce = useRef(false);
+  useEffect(() => {
+    if (!talking || working || !quiet) return;
+    // A moment for the last answer to arrive, so that the microphone does not open and close again.
+    const timer = setTimeout(
+      () =>
+        void listen(heardOnce.current).then((heard) =>
+          heard ? (heardOnce.current = true) : setTalking(false),
+        ),
+      heardOnce.current ? 500 : 0,
+    );
+    return () => clearTimeout(timer);
+  }, [talking, working, quiet, listen]);
+  const endTalk = () => {
+    setTalking(false);
+    autoSend.stop();
+    stopListening();
+  };
+  const write = (text: string) => {
+    if (talking) endTalk();
+    setDraft(text);
   };
 
   return (
@@ -483,7 +549,7 @@ function Composer({
         rows={2}
         maxLength={2000}
         value={draft}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => write(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
@@ -491,6 +557,16 @@ function Composer({
           }
         }}
       />
+      <VoiceStatus
+        voice={voice}
+        left={autoSend.left}
+        hint={proposalOpen ? 'Say "apply" or "no"' : undefined}
+        onCancelSend={() => {
+          endTalk();
+          setDraft('');
+        }}
+      />
+      {voice.needsSetup ? <SpeechSetupDialog onClose={voice.closeSetup} /> : null}
       {speech.isListening || speech.interimTranscript ? (
         <p className="as-hearing" role="status">
           {speech.interimTranscript || 'Listening'}
@@ -502,14 +578,28 @@ function Composer({
         </p>
       ) : null}
       <div className="as-composer-row">
-        <IconButton
-          icon="mic"
-          label={speech.isListening ? 'Stop voice input' : 'Start voice input'}
-          tip={speech.isSupported ? undefined : 'Voice input is not available here'}
-          pressed={speech.isListening}
-          disabled={!speech.isSupported}
-          onClick={() => void speech.toggle()}
-        />
+        {voice.available ? (
+          <IconButton
+            icon="mic"
+            label={talking ? 'End voice mode' : 'Talk to the assistant'}
+            pressed={talking}
+            onClick={() => {
+              if (talking) return endTalk();
+              heardOnce.current = false;
+              voice.clearError();
+              setTalking(true);
+            }}
+          />
+        ) : (
+          <IconButton
+            icon="mic"
+            label={speech.isListening ? 'Stop voice input' : 'Start voice input'}
+            tip={speech.isSupported ? undefined : 'Voice input is not available here'}
+            pressed={speech.isListening}
+            disabled={!speech.isSupported}
+            onClick={() => void speech.toggle()}
+          />
+        )}
         <span className="ed-spacer" />
         {working ? (
           <button

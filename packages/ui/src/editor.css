@@ -1780,6 +1780,29 @@ button.as-chip:hover {
 .as-hearing.is-bad {
   color: var(--danger);
 }
+.voice-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.voice-status.is-bad {
+  color: var(--danger);
+}
+.voice-status > span:last-of-type {
+  flex: 1;
+}
+.voice-level {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  transform: scale(0.6);
+  transition: transform 100ms linear;
+}
 .as-model {
   flex: none;
   display: grid;
