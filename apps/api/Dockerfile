@@ -11,31 +11,45 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates openssl \
   && rm -rf /var/lib/apt/lists/*
 
-FROM base AS build
+FROM base AS packages
 ENV CI=1 npm_config_store_dir=/pnpm/store
-WORKDIR /repo
+WORKDIR /app
 # Corepack installs the pnpm version named in package.json.
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY apps/api/package.json apps/api/
 COPY packages/contracts/package.json packages/contracts/
+
+FROM packages AS build
 RUN --mount=type=cache,id=pnpm-api,target=/pnpm/store \
   pnpm install --frozen-lockfile --filter "@acp/api..."
 COPY packages/contracts packages/contracts
 COPY apps/api apps/api
 RUN pnpm --filter @acp/contracts build && pnpm --filter @acp/api build
-# A folder with the built API and its production packages, without the rest of the repository.
+
+# The same locked versions, without the development packages.
+FROM packages AS production
 RUN --mount=type=cache,id=pnpm-api,target=/pnpm/store \
-  pnpm --filter @acp/api --prod --legacy deploy /out \
-  && apps/api/node_modules/.bin/prisma generate --schema /out/prisma/schema.prisma \
-  && rm -rf /out/src /out/scripts /out/jest.config.js /out/tsconfig*.json /out/prisma.config.ts \
-  && find /out/node_modules/.pnpm -path '*core-bridge/releases/*' -prune -type d \
+  pnpm install --frozen-lockfile --prod --filter "@acp/api..."
+COPY apps/api/prisma/schema.prisma apps/api/prisma/
+COPY apps/api/docker/migrate.cjs apps/api/docker/
+# Writes the database client into the production packages. The unused system builds of Temporal are large.
+RUN node apps/api/docker/migrate.cjs generate \
+  && find node_modules/.pnpm -path '*core-bridge/releases/*' -prune -type d \
     \( -name '*darwin*' -o -name '*windows*' \) -exec rm -rf {} +
 
 FROM base AS runtime
 ENV NODE_ENV=production
-WORKDIR /app
-COPY --from=build /out ./
+WORKDIR /app/apps/api
+COPY --from=production /app/node_modules /app/node_modules
+COPY --from=production /app/apps/api/node_modules node_modules
+COPY --from=production /app/packages/contracts/node_modules /app/packages/contracts/node_modules
+COPY --from=build /app/packages/contracts/package.json /app/packages/contracts/
+COPY --from=build /app/packages/contracts/dist /app/packages/contracts/dist
+COPY --from=build /app/apps/api/dist dist
+COPY apps/api/package.json ./
+COPY apps/api/prisma prisma
+COPY apps/api/docker docker
 USER 1000
 EXPOSE 4000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
