@@ -1,5 +1,5 @@
-import { execFile } from 'node:child_process';
-import { mkdtemp } from 'node:fs/promises';
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -225,3 +225,32 @@ export async function peakDb(path: string, from = 0, duration = 60): Promise<num
   if (value === undefined) throw new Error('volumedetect gave no reading');
   return value === '-inf' ? -91 : Number(value);
 }
+
+/** Every time the app opens the microphone it hears the next phrase, and then silence. */
+export async function speak(page: Page, dir: string, phrases: string[]): Promise<void> {
+  const sounds: string[] = [];
+  for (const [i, phrase] of phrases.entries()) {
+    const file = join(dir, `phrase-${i}.wav`);
+    execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile('${file}'); $s.Speak('${phrase}'); $s.Dispose()`]);
+    sounds.push((await readFile(file)).toString('base64'));
+  }
+  await page.evaluate((files) => {
+    const waiting = [...files];
+    const tracks: MediaStreamTrack[] = [];
+    (window as unknown as { tracks: MediaStreamTrack[] }).tracks = tracks;
+    navigator.mediaDevices.getUserMedia = async () => {
+      const context = new AudioContext();
+      const out = context.createMediaStreamDestination();
+      const next = waiting.shift();
+      if (next) {
+        const source = context.createBufferSource();
+        source.buffer = await context.decodeAudioData(Uint8Array.from(atob(next), (c) => c.charCodeAt(0)).buffer);
+        source.connect(out);
+        source.start(context.currentTime + 0.4);
+      }
+      tracks.push(...out.stream.getTracks());
+      return out.stream;
+    };
+  }, sounds);
+}
+export const openMicrophones = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { tracks: MediaStreamTrack[] }).tracks.filter((track) => track.readyState === 'live').length);

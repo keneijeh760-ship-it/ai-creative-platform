@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { type ElectronApplication, type Page, expect, test } from '@playwright/test';
-import { allClips, bridge, createProject, ffmpeg, launchApp, newUserDataDir, openProject, probe, seconds } from './support';
+import { allClips, bridge, createProject, ffmpeg, launchApp, newUserDataDir, openMicrophones, openProject, probe, seconds, speak } from './support';
 
 /**
  * Agents in the real app: main process, files, approvals and export. The model is a script that is labelled as not AI and
@@ -50,6 +50,7 @@ const drawer = () => page.getByRole('region', { name: 'Agents', exact: true });
 const questions = () => drawer().getByRole('region', { name: 'Questions from agents' });
 const question = (title: RegExp) => questions().getByRole('article', { name: title });
 const task = (name: RegExp) => drawer().getByRole('article', { name });
+const tasks = () => drawer().getByRole('article', { name: /^Task: / });
 const shot = async (name: string) => {
   if (process.env.ACP_E2E_SHOTS) await page.screenshot({ path: join(process.env.ACP_E2E_SHOTS, `${name}.png`) });
 };
@@ -210,6 +211,18 @@ test('stopping a task and taking a folder away work at once', async () => {
   await drawer().getByRole('button', { name: 'Allow a folder' }).click();
   await drawer().getByRole('combobox', { name: 'Access to Client work' }).selectOption('write');
   await expect(drawer().getByRole('combobox', { name: 'Access to Client work' })).toHaveValue('read');
+});
+
+test('a task can be spoken, and it starts by itself after a moment to cancel', async () => {
+  test.skip(!process.env.WHISPER_MODEL, 'Set WHISPER_PATH and WHISPER_MODEL.');
+  test.setTimeout(120_000);
+  await speak(page, userData, ['Write a description from my notes.']);
+  await page.getByRole('button', { name: 'Agents', exact: true }).click();
+  await drawer().getByRole('button', { name: 'Say the task' }).click();
+  await expect(drawer().getByText(/Sending in \d/)).toBeVisible({ timeout: 40_000 });
+  await expect(tasks()).toHaveCount(0);
+  await expect(task(/Write a description/)).toBeVisible();
+  expect(await openMicrophones(page)).toBe(0);
 });
 
 test('without a key the window says that AI is not set up', async () => {
