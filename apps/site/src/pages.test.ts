@@ -16,7 +16,7 @@ const finished: Site = {
   legal: {
     ...site.legal,
     approved: { terms: '1 January 2030', refunds: '1 January 2030', privacy: '1 January 2030' },
-    seller: { legalName: 'Example Ltd', registration: 'RC 0', address: '1 Example Road' },
+    seller: { legalName: 'Example Ltd', address: '1 Example Road' },
     refundDays: 7,
     hostingCompany: 'Example Hosting',
     retention: { account: 'a', payments: 'b', aiUse: 'c', support: 'd' },

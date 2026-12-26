@@ -18,7 +18,7 @@ export interface Site {
   legal: {
     /** The date a lawyer approved the page, such as '10 January 2027'. `null` is a draft, which a normal build leaves out. */
     approved: { terms: string | null; refunds: string | null; privacy: string | null };
-    seller: { legalName: string; registration: string | null; address: string } | null;
+    seller: { legalName: string; address: string } | null;
     refundDays: number | null;
     paymentCompany: string;
     hostingCompany: string | null;
@@ -56,7 +56,7 @@ export const site: Site = {
 
   legal: {
     approved: { terms: null, refunds: null, privacy: null },
-    seller: { legalName: 'LIPAID', registration: null, address: 'Lagos, Nigeria' },
+    seller: { legalName: 'LIPAID', address: 'Lagos, Nigeria' },
     /** Days in which a customer can ask for the money back for any reason. */
     refundDays: 7,
     paymentCompany: 'Paystack',

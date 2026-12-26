@@ -16,11 +16,11 @@ const Contact = ({ site }: { site: Site }) => (site.supportEmail ? <a href={`mai
 const Seller = ({ site: { legal, name } }: { site: Site }) =>
   legal.seller ? (
     <>
-      {name} is sold by {legal.seller.legalName}, {legal.seller.registration ?? <Missing>registration number</Missing>}, {legal.seller.address}.
+      {name} is sold by {legal.seller.legalName}, {legal.seller.address}.
     </>
   ) : (
     <>
-      {name} is sold by <Missing>legal name</Missing>, <Missing>registration number</Missing>, <Missing>business address</Missing>.
+      {name} is sold by <Missing>legal name</Missing>, <Missing>business address</Missing>.
     </>
   );
 

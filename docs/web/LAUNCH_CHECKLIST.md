@@ -20,7 +20,7 @@ All three need `pnpm --filter @acp/web build` first.
 |---|---|
 | Final web address. Projects in the browser belong to the address, so it cannot change later without people losing sight of them. | `url` |
 | Support email that someone reads | `supportEmail` |
-| Legal name, registration number and address of the seller | `legal.seller` |
+| Legal name and address of the seller | `legal.seller` |
 | Price and period, as customers should read it | `price` |
 | Does the plan renew by itself? | `renewal` |
 | Limit on AI use, the same as on the server | `aiAllowance` |
