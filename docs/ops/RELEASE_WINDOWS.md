@@ -36,7 +36,14 @@ It installs for the current user into that folder, starts the app with only the 
 
 ### Last result
 
-@@RESULT@@
+26 December 2026, version 0.1.0, on the development computer (Windows 11 Pro, build 26300): passed twice in a row.
+
+- Installer: 147,448,755 bytes, not signed, SHA-256 `8b1a80b7f5c764695387079f7826dcd17d6479801d1146d498071ea61fc373a2`. A new build has a different checksum.
+- Export of a clip of 9.8 s: H.264 1920x1080 with 295 frames and AAC sound, made with the FFmpeg in the app.
+- The speech files came from a server on the same computer, not from the internet.
+- After the uninstall the program folder, the uninstall entry and the shortcuts were gone. The projects stayed.
+
+Not tested: a clean computer, a computer without the Visual C++ runtime, a Windows N edition, the SmartScreen window, a signed build, and the speech download from the internet inside the installed app.
 
 ## What gets installed
 
