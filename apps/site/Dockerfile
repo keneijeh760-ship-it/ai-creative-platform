@@ -20,6 +20,8 @@ COPY packages/agent-runtime packages/agent-runtime
 COPY packages/contracts packages/contracts
 COPY packages/media-local packages/media-local
 COPY packages/ui packages/ui
+# The editor in the browser shares the project store of the desktop app.
+COPY apps/desktop/src apps/desktop/src
 COPY apps/web apps/web
 COPY apps/site apps/site
 RUN pnpm --filter @acp/contracts build && pnpm --filter @acp/web build && pnpm --filter @acp/site build

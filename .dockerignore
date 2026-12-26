@@ -5,7 +5,8 @@
 !pnpm-workspace.yaml
 !tsconfig.base.json
 !apps
-apps/desktop
+apps/desktop/*
+!apps/desktop/src
 !packages
 !services
 

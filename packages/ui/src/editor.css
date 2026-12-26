@@ -847,6 +847,8 @@ kbd {
 }
 /* Size, place and line breaks are set in ProgramMonitor, from the layout the export uses. */
 .ed-caption {
+  /* Without it, small text gets letter widths rounded to whole pixels on some systems, unlike the export. */
+  text-rendering: geometricPrecision;
   position: absolute;
   inset-inline: 0;
   color: #fff;
