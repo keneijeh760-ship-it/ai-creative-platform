@@ -12,6 +12,7 @@ public static class FileDialog {
   [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Each each, IntPtr data);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
   [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
   [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr window);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
@@ -38,7 +39,9 @@ public static class FileDialog {
     SendMessage(edit, 0x000C, IntPtr.Zero, path); // WM_SETTEXT
     System.Threading.Thread.Sleep(400);
     PostMessage(button, 0x00F5, IntPtr.Zero, IntPtr.Zero); // BM_CLICK
-    return true;
+    // A dialog that is still filling itself can ignore the click. Then the caller tries again.
+    for (int i = 0; i < 25 && IsWindow(dialog); i++) System.Threading.Thread.Sleep(200);
+    return !IsWindow(dialog);
   }
 }
 '@

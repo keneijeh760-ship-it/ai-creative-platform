@@ -187,6 +187,12 @@ function visibleRange(source: FrameWindow, window: FrameWindow): FrameWindow {
   return { startFrame: Math.max(source.startFrame, window.startFrame), endFrame: Math.min(source.endFrame, window.endFrame) };
 }
 
+/** Nearly the same result as FFmpeg's `eq` filter. That one is GPL and is missing from the FFmpeg in the installer. */
+export function colorFilter({ brightness, contrast, saturation }: { brightness: number; contrast: number; saturation: number }): string {
+  const chroma = `'(val-128)*${saturation}+128.5'`;
+  return `lutyuv=y='(val-128)*${contrast}+128.5+${brightness}*255':u=${chroma}:v=${chroma}`;
+}
+
 function pictureChain(input: number, source: PlannedSource, window: FrameWindow, width: number, height: number, rate: FrameRate): string {
   const { clip } = source;
   const range = visibleRange(source, window);
@@ -214,9 +220,7 @@ function pictureChain(input: number, source: PlannedSource, window: FrameWindow,
     const cropY = Math.round((zoomedH - height) * clamp(transform.y, 0, 1));
     steps.push(`scale=${zoomedW}:${zoomedH}`, `crop=${width}:${height}:${cropX}:${cropY}`);
   }
-  if (clip.color) {
-    steps.push(`eq=brightness=${clip.color.brightness}:contrast=${clip.color.contrast}:saturation=${clip.color.saturation}`);
-  }
+  if (clip.color) steps.push(colorFilter(clip.color));
   // The fps filter leaves a time base of one frame, so timestamps are frame numbers.
   steps.push('setsar=1', `setpts=N+${range.startFrame - window.startFrame}`);
   return `[${input}:v:0]${steps.join(',')}[v${input}]`;

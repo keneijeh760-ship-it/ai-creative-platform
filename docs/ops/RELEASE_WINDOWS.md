@@ -78,6 +78,8 @@ Measured on 25 and 26 December 2026 on the owner's Windows 11 computer, 1920 x 1
 
 So exports look about the same and the files are about half as large again. Every frame arrived and the length was right. 128 x 72, 640 x 360, 1280 x 534, 1080 x 1080, 1080 x 1920, 3840 x 2160 and 2160 x 3840 all worked. The same encoder in graphics card mode failed on this computer, so it is not used.
 
+- **FFmpeg filters.** Some FFmpeg filters are GPL as well and are missing here. The colour correction used one of them, `eq`, and would have failed in the installed app; it now uses `lutyuv` with nearly the same result (38 dB PSNR or better against `eq` in five settings). Do not use `boxblur`, `eq`, `hqdn3d`, `cropdetect`, `delogo`, `perspective`, `smartblur`, `pullup`, `vidstabdetect` or `rubberband`. For a blur, `gblur` works.
+- After every change to an FFmpeg command, run the media tests with the FFmpeg that is shipped: set `FFMPEG_PATH` and `FFPROBE_PATH` to the files in `apps/desktop/dist-package/ffmpeg/bin`, then `pnpm --filter @acp/media-local test`.
 - Windows N editions have no media features until the user installs the Media Feature Pack. The export then says so. This message was not tested on an N edition.
 - `ACP_HW_ENCODE=1` still picks a graphics card encoder. It is off by default.
 

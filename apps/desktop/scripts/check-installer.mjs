@@ -157,6 +157,9 @@ try {
   console.log(JSON.stringify(probe));
   assert.deepEqual(probe.streams.map((stream) => stream.codec_name).sort(), ['aac', 'h264']);
   writeFileSync(join(work, 'probe.json'), JSON.stringify(probe, null, 2));
+} catch (error) {
+  await browser?.contexts()[0]?.pages()[0]?.screenshot({ path: join(work, 'failed.png') }).catch(() => undefined);
+  throw error;
 } finally {
   speechServer?.closeAllConnections();
   speechServer?.close();

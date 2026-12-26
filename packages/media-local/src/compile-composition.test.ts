@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  colorFilter,
   compileComposition,
   planRenderSections,
   type CompileCompositionInput,
@@ -259,6 +260,21 @@ describe('compileComposition with real FFmpeg', { timeout: 60_000 }, () => {
     ]);
     await expect(broken).rejects.toThrow(/^(?!.*(not available|acp compile)).+/);
     expect(await fs.readdir(join(root, 'broken-out'))).toEqual([]);
+  });
+
+  it('corrects colour like the eq filter did', async () => {
+    const pixel = async (filter: string) => {
+      const source = 'color=c=0x8060a0:s=16x16,format=yuv420p';
+      const { stdout } = await runBinary('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `${source},${filter}`, '-frames:v', '1', '-f', 'rawvideo', '-']);
+      return [stdout[0]!, stdout[256]!, stdout[320]!];
+    };
+    const plain = await pixel('null');
+    expect(await pixel(colorFilter({ brightness: 0, contrast: 1, saturation: 1 }))).toEqual(plain);
+    expect((await pixel(colorFilter({ brightness: 0, contrast: 1, saturation: 0 }))).slice(1)).toEqual([128, 128]);
+    const [y, u, v] = await pixel(colorFilter({ brightness: -0.1, contrast: 1.5, saturation: 2 }));
+    expect(Math.abs(y! - ((plain[0]! - 128) * 1.5 + 128 - 25.5))).toBeLessThanOrEqual(1);
+    expect([u, v]).toEqual([(plain[1]! - 128) * 2 + 128, (plain[2]! - 128) * 2 + 128]);
+    expect(await pixel(colorFilter({ brightness: 1, contrast: 2, saturation: 3 }))).toEqual([255, 255, 255].map((max, i) => (i === 0 ? max : expect.any(Number))));
   });
 
   it('plans sections only at clip edges and never above the limit', () => {
