@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
-import { money } from '../agent/agentText';
 import { Button, Field, Modal, Notice, Spinner, TextInput } from '../components/primitives';
 import { describeError } from '../errors';
+import { resetText } from './LimitDialog';
 import type { LicenceApi, LicenceView } from './types';
 
 export const LICENCE_QUERY = ['licence'];
@@ -57,7 +57,6 @@ export function LicenceSettings({ api, view }: { api: LicenceApi; view: LicenceV
       return next;
     });
   };
-  const { usage } = view;
   return (
     <>
       <p>Projects, editing and export work without a plan and without a connection. Only AI needs one.</p>
@@ -76,15 +75,12 @@ export function LicenceSettings({ api, view }: { api: LicenceApi; view: LicenceV
               ? 'Your requests, the timeline, names of clips and files, and small still frames go through our server to the AI provider. Our server keeps no copy of requests. It keeps each answer, locked with your key, for less than half an hour in case the connection drops.'
               : 'Nothing is sent to an AI provider. Built-in rules answer simple requests.'}
           </p>
-          {usage ? (
-            <p>
-              AI used this month: {money(usage.month.usedUsd)} of {money(usage.month.limitUsd)}. Today: {money(usage.day.usedUsd)} of {money(usage.day.limitUsd)}. The month starts again on {day(usage.month.resetsAt)} if your plan is running.
-            </p>
-          ) : null}
+          {view.limit ? <p>AI starts again {resetText(view.limit)}.</p> : null}
           <p>Licence key ending in {view.keyEnding}</p>
           <div className="agent-actions">
             {view.canManage ? <Button onClick={() => change.mutate(() => api.open('manage'))}>Change card or cancel</Button> : null}
             {view.state === 'ended' ? <Button onClick={() => change.mutate(() => api.open('buy'))}>Renew</Button> : null}
+            {view.credits && view.state !== 'ended' ? <Button onClick={() => change.mutate(() => api.open('credits'))}>Buy more credits</Button> : null}
             <Button variant="ghost" busy={change.isPending} onClick={() => change.mutate(() => api.removeKey())}>
               Remove key from this app
             </Button>
