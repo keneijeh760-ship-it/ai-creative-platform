@@ -238,7 +238,9 @@ export const privacy = legalPage(
           The receivers are {aiCompanies.join(', ')}. We ask for them only with a setting that shuts out companies that train their AI on what customers send. They may keep requests for a time under their own policies, for example to look for abuse.
         </p>
         {legal.serverChecked ? (
-          <p>Requests pass through our server, which counts your use and does not keep their content.</p>
+          <p>
+            Requests pass through our server. It counts your use and does not keep what you sent. It keeps the answer of the AI for up to 25 minutes, encrypted with your own licence key, so that it can be sent again when a connection drops. Then the answer is deleted.
+          </p>
         ) : (
           <p>
             <Missing>what our own server keeps, once it is finished and checked</Missing>

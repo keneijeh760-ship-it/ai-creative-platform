@@ -49,7 +49,7 @@ export const site: Site = {
   windows: null,
 
   /** The one switch for the work of 25 December 2026: vertical and square video, caption editing and the installer. Turn it on after merging and testing all three. */
-  newFeatures: false,
+  newFeatures: true,
 
   /** Who receives what is sent when AI is on. Keep it equal to the models the app and the server really use. */
   aiCompanies: ['OpenRouter', 'OpenAI', 'Anthropic'],
@@ -64,7 +64,7 @@ export const site: Site = {
     /** How long each kind of record is kept, such as 'until you close the account, then 30 days'. */
     retention: null,
     /** Set to true after someone has compared the privacy page with what the finished server stores and logs. */
-    serverChecked: false,
+    serverChecked: true,
   },
 };
 
