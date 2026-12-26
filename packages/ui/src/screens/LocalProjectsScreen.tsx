@@ -70,7 +70,7 @@ export function LocalProjectsScreen({
       <header className="app-header">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true" />
-          <span>Creative Studio</span>
+          <span>ClipAide</span>
         </div>
         <div className="header-spacer" />
         {platform.licence ? (

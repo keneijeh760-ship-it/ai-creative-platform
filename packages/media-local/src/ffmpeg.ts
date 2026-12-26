@@ -28,7 +28,7 @@ export class FfmpegMissingError extends Error {
     const variable = binary === 'ffmpeg' ? 'FFMPEG_PATH' : 'FFPROBE_PATH';
     super(
       bundledFolder
-        ? `${binary} is missing from the app. An antivirus program may have removed it. Install Creative Studio again.`
+        ? `${binary} is missing from the app. An antivirus program may have removed it. Install ClipAide again.`
         : `${binary} is not available. Install FFmpeg and ensure it is on PATH, or set ${variable} to the program file.`,
     );
     this.name = 'FfmpegMissingError';

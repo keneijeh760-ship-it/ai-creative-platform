@@ -34,7 +34,7 @@ export function AboutDialog({ info, onClose }: { info: AppInfoApi; onClose: () =
   if (settingUp) return <SpeechSetupDialog onClose={() => setSettingUp(false)} />;
   return (
     <Modal
-      title="About Creative Studio"
+      title="About ClipAide"
       onClose={onClose}
       footer={
         <>

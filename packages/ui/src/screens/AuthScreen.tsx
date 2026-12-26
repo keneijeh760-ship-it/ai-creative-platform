@@ -41,7 +41,7 @@ export function AuthScreen({ notice, onBack }: { notice: string | null; onBack?:
       <form className="auth-card" onSubmit={(e) => void submit(e)} noValidate>
         <div className="brand brand-large">
           <span className="brand-mark" aria-hidden="true" />
-          <span>Creative Studio</span>
+          <span>ClipAide</span>
         </div>
         {onBack ? (
           <Button variant="ghost" onClick={onBack}>

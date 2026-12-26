@@ -16,7 +16,7 @@ export function LocalProjectScreen({ projectId, onClose }: { projectId: string; 
       <header className="app-header">
         <button type="button" className="brand" onClick={onClose} aria-label="All local projects">
           <span className="brand-mark" aria-hidden="true" />
-          <span>Creative Studio</span>
+          <span>ClipAide</span>
         </button>
         <div className="header-spacer" />
         <Button variant="ghost" onClick={onClose}>
