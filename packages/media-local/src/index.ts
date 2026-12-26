@@ -8,6 +8,7 @@ export * from './timeline-planner';
 export * from './compile';
 export * from './compile-composition';
 export * from './captions-ass';
+export * from './frame-layout';
 export * from './edit-range';
 export * from './native-engine';
 export * from './proxy';

@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 import { Icon } from '../components/icons';
+import { captionLayout, type CaptionStyle, wrapCaption } from '../../../media-local/src/frame-layout';
 import { connectGain, disconnectGain, setElementGain, wakeAudio } from './audioOutput';
 import {
   colorMatrix,
@@ -43,6 +44,34 @@ function hasPicture(node: HTMLElement): boolean {
   return !(node instanceof HTMLVideoElement) || node.dataset.shown === 'true';
 }
 
+const MEASURE_SIZE = 100;
+let ruler: CanvasRenderingContext2D | null = null;
+
+/** Draws a caption with the size, place and line breaks the export uses, scaled to the width of the stage. */
+function paintCaption(node: HTMLElement, preset: CaptionStyle, text: string, frame: CompositionView): void {
+  const layout = captionLayout(preset, frame);
+  const font = `"${layout.family}", Arial, sans-serif`;
+  const at = (length: number) => `${(length / layout.frameWidth) * 100}cqw`;
+  ruler ??= document.createElement('canvas').getContext('2d');
+  const measure = (line: string) => {
+    if (!ruler) return 0;
+    ruler.font = `${layout.weight} ${MEASURE_SIZE}px ${font}`;
+    ruler.fontKerning = 'none';
+    return (ruler.measureText(line).width * layout.fontSize) / MEASURE_SIZE;
+  };
+  node.textContent = wrapCaption(text, layout.frameWidth - 2 * layout.side, measure).join('\n');
+  Object.assign(node.style, {
+    bottom: at(layout.bottom),
+    fontFamily: font,
+    fontWeight: String(layout.weight),
+    fontSize: at(layout.fontSize),
+    lineHeight: at(layout.lineHeight),
+    // Half of the stroke is hidden behind the letters.
+    webkitTextStroke: `${at(layout.outline * 2)} #000`,
+    textShadow: `${at(layout.shadow)} ${at(layout.shadow)} 0 rgb(0 0 0 / ${layout.shadowOpacity})`,
+  });
+}
+
 function mountedAt(plan: PlaybackPlan, seconds: number): PlanEntry[] {
   return plan.entries.filter(
     (entry) => entry.media !== 'offline' && (entry.hasPicture || entry.hasSound) && near(entry, seconds),
@@ -74,9 +103,10 @@ export function ProgramMonitor({
   const matrices = useRef(new Map<string, SVGFEColorMatrixElement>());
   const failed = useRef(new Set<string>());
   const caption = useRef<HTMLDivElement>(null);
+  const shownCaption = useRef('');
   const stalledSince = useRef<number | null>(null);
-  const latest = useRef({ plan, volume, muted, mounted });
-  latest.current = { plan, volume, muted, mounted };
+  const latest = useRef({ composition, plan, volume, muted, mounted });
+  latest.current = { composition, plan, volume, muted, mounted };
 
   const effectsOf = useCallback(
     (entry: PlanEntry) => {
@@ -135,13 +165,17 @@ export function ProgramMonitor({
       }
     }
 
-    const cue = visible
-      ? effectsOf(visible)?.captions?.cues.find((item) =>
-          covers({ start: item.startSeconds, end: item.endSeconds }, seconds - visible.start),
-        )
-      : undefined;
-    if (caption.current && caption.current.textContent !== (cue?.text ?? ''))
-      caption.current.textContent = cue?.text ?? '';
+    const captions = visible ? effectsOf(visible)?.captions : undefined;
+    const cue = captions?.cues.find((item) =>
+      covers({ start: item.startSeconds, end: item.endSeconds }, seconds - visible!.start),
+    );
+    const { composition: frame } = latest.current;
+    const wantedCaption = cue ? `${captions!.preset} ${frame.width}x${frame.height} ${cue.text}` : '';
+    if (caption.current && shownCaption.current !== wantedCaption) {
+      shownCaption.current = wantedCaption;
+      if (cue) paintCaption(caption.current, captions!.preset, cue.text, frame);
+      else caption.current.textContent = '';
+    }
   }, [clock, effectsOf]);
 
   const paintLooks = useCallback(() => {
@@ -164,7 +198,7 @@ export function ProgramMonitor({
   useLayoutEffect(() => {
     paintLooks();
     sync();
-  }, [mounted, plan, volume, muted, paintLooks, sync]);
+  }, [composition, mounted, plan, volume, muted, paintLooks, sync]);
 
   useEffect(() => clock.subscribeTime(sync), [clock, sync]);
   useEffect(

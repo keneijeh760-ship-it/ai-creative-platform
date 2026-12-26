@@ -684,6 +684,12 @@ kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ed-viewer-frame {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 .ed-viewer-body {
   flex: 1;
   min-height: 0;
@@ -709,6 +715,8 @@ kbd {
   width: min(100cqw, calc(100cqh * var(--ratio)));
   aspect-ratio: var(--ratio);
   background: #000;
+  /* Caption lengths are a share of the frame width, so they scale with the picture. */
+  container-type: inline-size;
 }
 .ed-monitor.is-zoomed .ed-stage {
   aspect-ratio: auto;
@@ -727,16 +735,16 @@ kbd {
   height: 100%;
   object-fit: contain;
 }
+/* Size, place and line breaks are set in ProgramMonitor, from the layout the export uses. */
 .ed-caption {
   position: absolute;
-  inset: auto 8% 8%;
+  inset-inline: 0;
   color: #fff;
-  font-size: clamp(12px, 3.4cqw, 34px);
-  font-weight: 600;
+  font-kerning: none;
+  letter-spacing: 0;
   text-align: center;
-  text-shadow:
-    0 0 4px #000,
-    0 1px 2px #000;
+  white-space: pre;
+  paint-order: stroke fill;
 }
 .ed-stage-message {
   position: absolute;
@@ -969,6 +977,24 @@ kbd {
 }
 .ed-row > :first-child {
   color: var(--text-muted);
+}
+.ed-choice {
+  display: flex;
+  gap: 2px;
+}
+.ed-choice button {
+  height: 24px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.ed-choice button:hover,
+.ed-choice button[aria-pressed='true'] {
+  background: var(--hover);
+  color: var(--text);
 }
 .ed-row output {
   padding-right: 7px;
@@ -1771,6 +1797,60 @@ button.as-chip:hover {
 /* Local projects */
 .home {
   min-height: 100vh;
+}
+.shape-choice {
+  margin: 16px 0 8px;
+  padding: 0;
+  border: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.shape-choice legend {
+  margin-bottom: 4px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.shape-choice label {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 12px 8px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  text-align: center;
+  cursor: pointer;
+}
+.shape-choice label:has(:checked) {
+  border-color: var(--text);
+}
+.shape-choice label:has(:focus-visible) {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+.shape-choice input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.shape-choice small {
+  color: var(--text-muted);
+}
+.shape-frame {
+  display: grid;
+  place-items: center;
+  height: 44px;
+  margin-bottom: 6px;
+}
+.shape-frame > span {
+  max-width: 64px;
+  height: 36px;
+  border: 1.5px solid currentcolor;
+  border-radius: 2px;
 }
 .home-main {
   width: min(1240px, 100%);

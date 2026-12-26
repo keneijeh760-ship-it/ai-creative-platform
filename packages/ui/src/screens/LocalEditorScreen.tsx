@@ -30,7 +30,7 @@ import { useAssistant } from '../editor/useAssistant';
 import { useExport } from '../editor/useExport';
 import { useLocalEditor } from '../editor/useLocalEditor';
 import { useTimelineActions } from '../editor/useTimelineActions';
-import { Viewer, type ViewerMode } from '../editor/Viewer';
+import { type FrameChange, Viewer, type ViewerMode } from '../editor/Viewer';
 import { describeError } from '../errors';
 
 const STILL_FALLBACK_SECONDS = 3;
@@ -182,6 +182,8 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
   );
   const relink = useCallback((assetId: string) => void commands.relink(assetId), [commands]);
   const showProgram = useCallback(() => setMode('program'), []);
+
+  const setFrame = useCallback((change: FrameChange) => void commands.setFrame(change), [commands]);
 
   const checkpoint = useCallback(() => {
     void commands.checkpoint().then((saved) => saved && setNotice('Checkpoint saved.'));
@@ -343,6 +345,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
             live={live}
             source={mediaAsset}
             onMode={setMode}
+            onFrame={setFrame}
             onRelink={relink}
             onAppend={append}
             onInsertAtPlayhead={insertAtPlayhead}

@@ -35,7 +35,7 @@ const platform: PlatformAdapter = {
   cancelLocalRender: (jobId) => bridge.cancelLocalRender(jobId),
   exportLocalRender: (jobId) => bridge.exportLocalRender(jobId),
   listLocalProjects: () => bridge.listLocalProjects(),
-  createLocalProject: (name) => bridge.createLocalProject(name),
+  createLocalProject: (name, shape) => bridge.createLocalProject(name, shape),
   renameLocalProject: (projectId, name) => bridge.renameLocalProject(projectId, name),
   getLocalProject: (projectId) => bridge.getLocalProject(projectId),
   getLocalProjectContent: (projectId) => bridge.getLocalProjectContent(projectId),
@@ -63,6 +63,7 @@ const platform: PlatformAdapter = {
   getLocalWaveform: (projectId, assetId) => bridge.getLocalWaveform(projectId, assetId),
   setLocalClipEffects: (projectId, payload) => bridge.setLocalClipEffects(projectId, payload),
   setLocalTrackState: (projectId, payload) => bridge.setLocalTrackState(projectId, payload),
+  setLocalFrame: (projectId, payload) => bridge.setLocalFrame(projectId, payload),
   applyLocalEditBatch: (projectId, payload) => bridge.applyLocalEditBatch(projectId, payload),
 };
 

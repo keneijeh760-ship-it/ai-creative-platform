@@ -2,12 +2,29 @@ import type { CompositionView } from '@acp/contracts';
 import { memo, useState } from 'react';
 import type { LocalMediaAsset } from '../platform';
 import { framesPerSecond, type PlaybackPlan } from './composition';
-import { Tabs } from './controls';
+import { Icon } from '../components/icons';
+import { FRAME_SHAPES, type FrameShapeId, shapeOf } from '../../../media-local/src/frame-layout';
+import { type MenuItem, MenuButton, Tabs } from './controls';
 import type { LiveValue, PlaybackClock } from './playback';
 import { type LiveEffects, ProgramMonitor, ProgramTransport } from './ProgramMonitor';
 import { SourceMonitor, type SourceRange } from './SourceMonitor';
 
 export type ViewerMode = 'program' | 'source';
+export type FrameChange = { shape?: FrameShapeId; framing?: 'fit' | 'fill' };
+
+/** Shape of the video, and how all clips fill it. One clip at a time is changed in the inspector. */
+function frameMenu(composition: CompositionView, onFrame: (change: FrameChange) => void): MenuItem[] {
+  const current = shapeOf(composition)?.id;
+  return [
+    ...FRAME_SHAPES.map((shape) => ({
+      label: `${shape.label} ${shape.id}`,
+      checked: shape.id === current,
+      onSelect: () => onFrame({ shape: shape.id }),
+    })),
+    { label: 'Fit all clips', separated: true, onSelect: () => onFrame({ framing: 'fit' }) },
+    { label: 'Fill frame with all clips', onSelect: () => onFrame({ framing: 'fill' }) },
+  ];
+}
 
 export const Viewer = memo(function Viewer({
   mode,
@@ -17,6 +34,7 @@ export const Viewer = memo(function Viewer({
   live,
   source,
   onMode,
+  onFrame,
   onRelink,
   onAppend,
   onInsertAtPlayhead,
@@ -28,6 +46,7 @@ export const Viewer = memo(function Viewer({
   live: LiveValue<LiveEffects>;
   source: LocalMediaAsset | null;
   onMode: (mode: ViewerMode) => void;
+  onFrame: (change: FrameChange) => void;
   onRelink: (assetId: string) => void;
   onAppend: (asset: LocalMediaAsset, range: SourceRange | null) => void;
   onInsertAtPlayhead: (asset: LocalMediaAsset, range: SourceRange | null) => void;
@@ -51,11 +70,24 @@ export const Viewer = memo(function Viewer({
             { id: 'source', label: 'Source' },
           ]}
         />
-        <span className="ed-viewer-name">
-          {mode === 'source'
-            ? source?.fileName
-            : `${composition.width} x ${composition.height}, ${Number(framesPerSecond(composition).toFixed(2))} fps`}
-        </span>
+        {mode === 'source' ? (
+          <span className="ed-viewer-name">{source?.fileName}</span>
+        ) : (
+          <div className="ed-viewer-frame">
+            <span className="ed-viewer-name">
+              {`${composition.width} x ${composition.height}, ${Number(framesPerSecond(composition).toFixed(2))} fps`}
+            </span>
+            <MenuButton
+              label="Video shape"
+              className="ed-select"
+              align="end"
+              items={frameMenu(composition, onFrame)}
+            >
+              {shapeOf(composition)?.id ?? 'Custom'}
+              <Icon name="chevronDown" size={12} />
+            </MenuButton>
+          </div>
+        )}
       </header>
       <div
         className="ed-viewer-body"
