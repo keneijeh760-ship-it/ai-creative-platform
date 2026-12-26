@@ -58,6 +58,9 @@ function textBox(pixels: Buffer, width: number): { left: number; right: number; 
   return box;
 }
 
+// The preview is small, so its letters are a few pixels high. Twice the pixels make the edges of the text measurable.
+test.use({ deviceScaleFactor: 2 });
+
 for (const shape of FRAME_SHAPES) {
   for (const preset of ['hormozi_pop', 'clean_lower'] as const) {
     test(`${shape.id} with ${preset} captions looks the same in the preview, the browser export and the FFmpeg export`, async ({ page }) => {
