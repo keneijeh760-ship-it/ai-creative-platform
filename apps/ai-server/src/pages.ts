@@ -28,7 +28,7 @@ function page(title: string, body: string, options: { status?: number; headers?:
 }
 
 const TEST_NOTE = '<p><strong>This is a test shop.</strong> No real money is taken, and only Paystack test cards work.</p>';
-const closed = () => page('Not on sale yet', '<p>Creative Studio plans cannot be bought yet. The editor works without one.</p>', { status: 503 });
+const closed = () => page('Not on sale yet', '<p>ClipAide plans cannot be bought yet. The editor works without one.</p>', { status: 503 });
 
 function price(sale: NonNullable<Config['sale']>): string {
   return new Intl.NumberFormat('en-NG', { style: 'currency', currency: sale.currency }).format(sale.amount / 100);
@@ -37,7 +37,7 @@ function price(sale: NonNullable<Config['sale']>): string {
 export function buyPage(config: Config, problem?: string): Response {
   if (!config.sale) return closed();
   return page(
-    'Creative Studio with AI',
+    'ClipAide with AI',
     `${TEST_NOTE}${problem ? `<p role="alert"><strong>${escape(problem)}</strong></p>` : ''}
 <p>${escape(price(config.sale))} each month, paid by card through Paystack. It renews each month until you cancel. The plan includes a fixed amount of AI each month. When that is used up, AI stops until the next month and the editor keeps working.</p>
 <form method="post" action="/buy"><label for="email">Email, for the licence key and receipts</label><input id="email" name="email" type="email" required maxlength="200" autocomplete="email">
@@ -96,5 +96,5 @@ export async function paidPage(request: Request, options: { db: Database; config
   if (paid.refunded_at !== null) return page('Payment returned', '<p>This payment was refunded, so its licence time has ended.</p>');
   if (checkout.licence_id) return page('Your plan is renewed', '<p>The licence key you have goes on working. There is nothing to change in the app.</p>');
   const key = await licenceKey(config.licenceSecret, paid.licence_id, paid.key_version);
-  return page('Your licence key', `<code>${key}</code><p>Copy it now and keep it safe. In Creative Studio, choose "AI and licence" on the start page and paste it.</p>${config.mail ? '<p>We also send it to your email address.</p>' : '<p>It is not sent by email, so save it before you close this page.</p>'}`);
+  return page('Your licence key', `<code>${key}</code><p>Copy it now and keep it safe. In ClipAide, choose "AI and licence" on the start page and paste it.</p>${config.mail ? '<p>We also send it to your email address.</p>' : '<p>It is not sent by email, so save it before you close this page.</p>'}`);
 }

@@ -23,8 +23,8 @@ export async function sendWaitingMails(db: Database, config: Config, fetcher: ty
         body: JSON.stringify({
           from: mail.from,
           to: [row.email],
-          subject: 'Your Creative Studio licence key',
-          text: `Your licence key is:\n\n${key}\n\nOpen Creative Studio, choose "AI and licence" on the start page and paste the key.\n\nKeep this message. Anyone who has the key can use your AI allowance. If AI is ever off or used up, your projects, editing and export keep working.\n`,
+          subject: 'Your ClipAide licence key',
+          text: `Your licence key is:\n\n${key}\n\nOpen ClipAide, choose "AI and licence" on the start page and paste the key.\n\nKeep this message. Anyone who has the key can use your AI allowance. If AI is ever off or used up, your projects, editing and export keep working.\n`,
         }),
       });
       sent = response.ok;
