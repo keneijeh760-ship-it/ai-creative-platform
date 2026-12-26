@@ -12,3 +12,8 @@ onlyBuiltDependencies:
   - "@swc/core"
   - "@nestjs/core"
   - protobufjs
+
+# Only our build tools use these. The versions they ask for have known holes.
+overrides:
+  tar@7: ^8.0.2
+  semver@7.7.4: ^7.8.6
