@@ -102,7 +102,9 @@ Run these in `apps/ai-server`. Nothing here costs money.
 5. Publish, open `<address>/buy` and pay with a Paystack test card.
 6. In the dashboard, try a refund and a cancellation, and look at the summary after each.
 
-Tried on 26 December 2026 with Paystack in test mode, through the running server: a payment made a licence within seconds, a subscription was linked to it, a cancellation stopped the renewal and left the paid time, and Paystack refused a declined card. The card was charged through Paystack's API, not by hand on its page. A monthly renewal has not been seen yet, because the first one falls a month later. Paystack accepted two refunds but had not finished them the same day, so what a finished refund does is only covered by our automatic tests.
+Tried on 26 December 2026 with Paystack in test mode, through the running server: a payment made a licence within seconds, a subscription was linked to it, a cancellation stopped the renewal and left the paid time, and Paystack refused a declined card. The card was charged through Paystack's API, not by hand on its page. A monthly renewal has not been seen yet, because the first one falls a month later. A finished refund took the paid month back at once.
+
+Extra credits are on sale when `CREDITS_PRICE_MINOR` is set. The test server sells them for N3,000 (`300000`). They give as much AI as `CREDITS_USD`, which is 1 dollar. At N1,403 for a dollar, with the fees of OpenRouter, the bank and Paystack, about N1,300 of that is left, before tax and hosting. Check that sum when the rate moves.
 
 Subscriptions are offered by card only. Real payments need a decision by you and a change in `src/config.ts`, `src/payments.ts` and the text of the buy page, which all refuse or mark anything that is not a test.
 
