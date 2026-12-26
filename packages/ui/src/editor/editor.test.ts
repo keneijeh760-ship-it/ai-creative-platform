@@ -1,6 +1,7 @@
 import type { CompositionView, TimelineEditAction } from '@acp/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import type { LocalMediaAsset } from '../platform';
+import { modesFor } from './assistantMode';
 import { describeDirector, newSpeech, suggestionsFor } from './AssistantPanel';
 import { assistantThreads } from './assistantThread';
 import { describeAction } from './describeAction';
@@ -94,18 +95,13 @@ describe('describeAction', () => {
 describe('assistant', () => {
   it('never presents the rule-based planner as a model', () => {
     const base = { modelKey: 'vendor/model', credentialsConfigured: true, fallbackToMock: true };
-    expect(describeDirector({ ...base, mode: 'mock' })).toMatchObject({
-      model: false,
-      detail: expect.stringContaining('not an AI model'),
-    });
-    expect(describeDirector({ ...base, mode: 'vision', credentialsConfigured: false })).toMatchObject({
-      model: false,
-      label: 'Mock planner',
-    });
-    expect(describeDirector({ ...base, mode: 'vision' })).toMatchObject({
-      model: true,
-      label: 'vendor/model',
-    });
+    expect(describeDirector({ ...base, mode: 'mock' })).toEqual({ ai: false, note: expect.stringContaining('not AI') });
+    expect(describeDirector({ ...base, mode: 'vision', credentialsConfigured: false }).ai).toBe(false);
+    expect(describeDirector({ ...base, mode: 'vision' }).ai).toBe(true);
+  });
+  it('offers whole jobs only where there is an agent', () => {
+    expect(modesFor(true)).toEqual(['agent', 'auto', 'edit']);
+    expect(modesFor(false)).toEqual(['edit', 'auto']);
   });
   it('adds only newly spoken words to the draft', () => {
     expect(newSpeech('', 'cut here')).toBe('cut here');

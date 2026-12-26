@@ -25,7 +25,7 @@ export const TopBar = memo(function TopBar({
   onToggle,
   onExport,
   captions,
-  agents,
+  questions,
 }: {
   name: string;
   saving: boolean;
@@ -44,8 +44,8 @@ export const TopBar = memo(function TopBar({
   onToggle: (panel: 'media' | 'inspector' | 'assistant') => void;
   onExport: () => void;
   captions?: { open: boolean; onToggle: () => void } | undefined;
-  /** Absent on hosts that cannot run agents. */
-  agents?: { open: boolean; questions: number; working: number; onToggle: () => void } | undefined;
+  /** How many answers the assistant waits for. */
+  questions: number;
 }) {
   const { platform } = useSession();
   const [renaming, setRenaming] = useState(false);
@@ -112,14 +112,9 @@ export const TopBar = memo(function TopBar({
             onClick={() => onToggle('assistant')}
           />
         </div>
-        {agents ? (
-          <Button variant="ghost" aria-pressed={agents.open} onClick={agents.onToggle}>
-            Agents
-            {agents.questions > 0 ? (
-              <Badge tone="warning">{agents.questions === 1 ? '1 question' : `${agents.questions} questions`}</Badge>
-            ) : agents.working > 0 ? (
-              <Badge>{agents.working} working</Badge>
-            ) : null}
+        {questions > 0 && !layout.assistant ? (
+          <Button variant="ghost" onClick={() => onToggle('assistant')}>
+            <Badge tone="warning">{questions === 1 ? '1 question' : `${questions} questions`}</Badge>
           </Button>
         ) : null}
         <MenuButton

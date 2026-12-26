@@ -1,21 +1,31 @@
 import type { CompositionView } from '@acp/contracts';
-import { useQuery } from '@tanstack/react-query';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { isOpenTask } from '../agent/agentText';
+import { AgentTurn, ApprovalCard, FolderChip } from '../agent/AgentTurn';
+import type { AgentApprovalView } from '../agent/types';
+import type { AgentsState } from '../agent/useAgents';
 import { Icon } from '../components/icons';
-import { Button, Spinner } from '../components/primitives';
+import { Badge, Button, Modal, Notice, Spinner } from '../components/primitives';
 import { useSpeechInput } from '../hooks/useSpeechInput';
-import type { LocalDirectorStatus, PlatformAdapter } from '../platform';
+import { LICENCE_QUERY } from '../licence/LicenceDialog';
+import { LimitDialog } from '../licence/LimitDialog';
+import type { LicenceView } from '../licence/types';
+import type { LocalDirectorStatus } from '../platform';
 import { useSession } from '../session';
 import { SpeechSetupDialog } from '../setup/SpeechSetupDialog';
 import { useAutoSend } from '../voice/useAutoSend';
 import { useVoice } from '../voice/useVoice';
 import { voiceCommand } from '../voice/voiceCommand';
 import { VoiceStatus } from '../voice/VoiceStatus';
+import { MODES, useAssistantMode } from './assistantMode';
 import type { ReplyEntry, ThreadEntry } from './assistantThread';
-import { clipEnd, clipStart, fileSize, timecode } from './composition';
-import { IconButton, LiveText } from './controls';
+import { clipEnd, clipStart, timecode } from './composition';
+import { IconButton, LiveText, MenuButton } from './controls';
 import { type PlaybackClock, useAtPlayhead } from './playback';
 import type { AssistantRequest } from './useAssistant';
+
+const NO_APPROVALS: AgentApprovalView[] = [];
 
 export interface SelectedClipContext {
   id: string;
@@ -63,54 +73,17 @@ export function suggestionsFor(
   return SUGGESTIONS.filter((text) => fits[text]);
 }
 
-const SETUP_HINT =
-  'To use an AI model, set OPENROUTER_API_KEY and ACP_LOCAL_DIRECTOR_MODE=vision before starting the app.';
-
-/** Plain words for what will answer. The rule-based planner must never pass for an AI model. */
-export function describeDirector(
-  status: LocalDirectorStatus | undefined,
-  host: PlatformAdapter['kind'] = 'desktop',
-): {
-  label: string;
-  detail: string;
-  model: boolean;
-} {
-  if (!status) return { label: 'Checking planner', detail: '', model: false };
-  if (status.problem)
-    return {
-      label: 'Built-in rules',
-      detail: `${status.problem} Built-in rules, which are not AI, answer simple requests.`,
-      model: false,
-    };
-  if (status.mode === 'mock') {
-    return {
-      label: 'Mock planner',
-      detail: `Built-in rules on this computer, not an AI model. Nothing is uploaded.${host === 'web' ? '' : ` ${SETUP_HINT}`}`,
-      model: false,
-    };
-  }
-  if (!status.credentialsConfigured) {
-    return status.fallbackToMock
-      ? {
-          label: 'Mock planner',
-          detail: `No key is set for ${status.modelKey}, so built-in rules answer instead.`,
-          model: false,
-        }
-      : {
-          label: 'Model unavailable',
-          detail: `No key is set for ${status.modelKey}. Requests will fail until one is added.`,
-          model: false,
-        };
-  }
-  return {
-    label: status.modelKey,
-    detail:
-      'Small still frames from your clips are sent to this model. Full files never leave this computer.',
-    model: true,
-  };
+/** Plain words for what will answer. Built-in rules must never pass for AI. */
+export function describeDirector(status: LocalDirectorStatus | undefined): { note: string; ai: boolean } {
+  if (!status) return { note: '', ai: false };
+  const ai = !status.problem && status.mode !== 'mock' && status.credentialsConfigured;
+  if (ai) return { note: 'The AI sees your request, the timeline and a few small pictures from your clips. Your files stay on this computer.', ai };
+  const rules = 'Simple edits are done by built-in rules, which are not AI.';
+  return { note: status.problem ? `${status.problem} ${rules}` : `AI is not on. ${rules}`, ai };
 }
 
 export function AssistantPanel({
+  projectId,
   projectName,
   composition,
   selected,
@@ -119,6 +92,7 @@ export function AssistantPanel({
   thread,
   working,
   revision,
+  agents,
   onSend,
   onStop,
   onApply,
@@ -127,6 +101,7 @@ export function AssistantPanel({
   onClear,
   onClose,
 }: {
+  projectId: string;
   projectName: string;
   composition: CompositionView;
   selected: SelectedClipContext | null;
@@ -135,6 +110,7 @@ export function AssistantPanel({
   thread: ThreadEntry[];
   working: boolean;
   revision: number;
+  agents: AgentsState;
   onSend: (request: AssistantRequest) => void;
   onStop: () => void;
   onApply: () => void;
@@ -144,108 +120,263 @@ export function AssistantPanel({
   onClose: () => void;
 }) {
   const { platform } = useSession();
+  const queryClient = useQueryClient();
   const status = useQuery({
     queryKey: ['local-director-status'],
     queryFn: () => platform.getLocalDirectorStatus!(),
     enabled: Boolean(platform.getLocalDirectorStatus),
   });
+  const licence = useQuery({
+    queryKey: LICENCE_QUERY,
+    queryFn: () => platform.licence!.get(),
+    enabled: Boolean(platform.licence),
+  });
+  const { overview, run } = agents;
+  // A used-up plan changes nothing here. The pop-up says so when something is sent.
+  const hasAgents = overview !== null && (overview.setup.ready || Boolean(licence.data?.limit));
+  const mode = useAssistantMode(hasAgents);
+  const tasks = useMemo(() => (overview?.tasks ?? []).filter((task) => task.projectId === projectId), [overview, projectId]);
+  const approvals = overview?.approvals ?? NO_APPROVALS;
+  const mine = approvals.filter((approval) => tasks.some((task) => task.id === approval.taskId));
+  const elsewhere = approvals.filter((approval) => !mine.includes(approval));
+  const openTasks = tasks.filter(isOpenTask);
+
   const hasClips = composition.tracks.some((track) => track.clips.length > 0);
+  const empty = thread.length === 0 && tasks.length === 0;
   // Joined to a string so the panel renders only when the list itself changes, not on every playhead move.
   const suggestions = useAtPlayhead(clock, (seconds) =>
-    thread.length > 0 ? '' : suggestionsFor(composition, selected, seconds).join('\n'),
+    empty ? suggestionsFor(composition, selected, seconds).join('\n') : '',
   )
     .split('\n')
     .filter(Boolean);
-  const director = status.isError
-    ? { label: 'Planner status unavailable', detail: '', model: false }
-    : describeDirector(status.data, platform.kind);
+  const director = status.isError || licence.data?.limit ? { note: '', ai: false } : describeDirector(status.data);
   const log = useRef<HTMLDivElement>(null);
-  const count = thread.length;
-  const last = thread[count - 1];
-  const lastStatus = last?.kind === 'reply' ? last.status : null;
-  const proposalOpen = lastStatus === 'proposed';
-  const canUndo = last?.kind === 'reply' && last.status === 'applied' && last.appliedRevision === revision;
+  const last = thread[thread.length - 1];
+  const lastReply = last?.kind === 'reply' ? last : null;
+  const lastStatus = lastReply?.status ?? null;
+  const question = mine.find((approval) => approval.kind !== 'delete');
+  const canUndo = lastReply?.status === 'applied' && lastReply.appliedRevision === revision;
+  const seen = `${thread.length} ${lastStatus} ${approvals.length} ${tasks.map((task) => `${task.status}${task.steps.length}`).join(' ')}`;
 
   useLayoutEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [count, lastStatus]);
+  }, [seen]);
+
+  // Full auto: the edit is applied as soon as it is ready. One undo takes it back.
+  const applyNext = useRef(false);
+  useEffect(() => {
+    if (lastStatus !== 'proposed' || !applyNext.current) return;
+    applyNext.current = false;
+    onApply();
+  }, [lastStatus, onApply]);
+
+  const [limitShown, setLimitShown] = useState<LicenceView | null>(null);
+  const checkLimit = useCallback(async (): Promise<boolean> => {
+    const view = await platform.licence?.get().catch(() => null);
+    if (!view) return false;
+    queryClient.setQueryData(LICENCE_QUERY, view);
+    if (view.limit) setLimitShown(view);
+    return view.limit !== null;
+  }, [platform, queryClient]);
+  // The limit can also be reached in the middle of a job.
+  const asked = useRef(false);
+  const failedTask = tasks.find((task) => task.status === 'failed')?.id;
+  const trouble = lastReply && (lastStatus === 'failed' || lastReply.proposal?.fallbackReason) ? lastReply.id : failedTask;
+  useEffect(() => {
+    if (trouble && asked.current) void checkLimit();
+  }, [trouble, checkLimit]);
+
+  /** False keeps the words in the field, because nothing was sent. */
+  const send = async (request: AssistantRequest): Promise<boolean> => {
+    if (await checkLimit()) return false;
+    asked.current = true;
+    if (!hasAgents || mode.mode === 'edit') {
+      applyNext.current = mode.mode === 'auto';
+      onSend(request);
+      return true;
+    }
+    const { range } = request;
+    return run((api) =>
+      api.start({
+        projectId,
+        instruction: request.text,
+        folderIds: overview.folders.map((folder) => folder.id),
+        withoutAsking: mode.mode === 'auto',
+        focus: range
+          ? {
+              playheadSeconds: range.playheadSeconds,
+              selection:
+                range.selectionStartSeconds !== undefined && range.selectionEndSeconds !== undefined
+                  ? { start: range.selectionStartSeconds, end: range.selectionEndSeconds }
+                  : null,
+            }
+          : null,
+      }),
+    );
+  };
+  const stop = () => {
+    applyNext.current = false;
+    if (working) onStop();
+    for (const task of openTasks) void run((api) => api.control(task.id, 'cancel'));
+  };
+  const clear = () => {
+    onClear();
+    for (const task of tasks) if (!isOpenTask(task)) void run((api) => api.control(task.id, 'remove'));
+  };
+  const answer = (decision: 'once' | 'deny', edit: () => void) => {
+    if (question) void run((api) => api.decide(question.id, decision));
+    else edit();
+  };
+
+  // Edits and jobs are kept apart, but the user sees one conversation in the order it happened.
+  const turns = [
+    ...thread.flatMap((entry, i) =>
+      entry.kind === 'reply'
+        ? [
+            {
+              at: entry.startedAt,
+              id: entry.id,
+              node: (
+                <Fragment key={entry.id}>
+                  <Request entry={thread[i - 1]} />
+                  <Reply entry={entry} revision={revision} onApply={onApply} onReject={onReject} onUndo={onUndo} />
+                </Fragment>
+              ),
+            },
+          ]
+        : [],
+    ),
+    ...tasks.map((task) => ({
+      at: Date.parse(task.createdAt) || 0,
+      id: task.id,
+      node: <AgentTurn key={task.id} task={task} approvals={mine.filter((approval) => approval.taskId === task.id)} run={run} />,
+    })),
+  ].sort((a, b) => a.at - b.at);
 
   return (
     <section className="ed-panel ed-assistant" aria-label="Assistant">
       <header className="ed-panel-head">
         <h2>Assistant</h2>
+        {overview?.setup.scripted ? <Badge tone="warning">Test model, not AI</Badge> : null}
         <div className="ed-panel-actions">
-          <IconButton
-            icon="trash"
-            size={14}
-            label="Clear conversation"
-            disabled={count === 0}
-            onClick={onClear}
-          />
+          <IconButton icon="trash" size={14} label="Clear conversation" disabled={empty} onClick={clear} />
           <IconButton icon="close" size={14} label="Close assistant" onClick={onClose} />
         </div>
       </header>
       <div className="as-log" ref={log} role="log" aria-label="Conversation" aria-live="polite">
-        {count === 0 ? (
+        {empty ? (
           <div className="as-empty">
-            <p>Describe a change to the cut. You see every edit before it touches the timeline.</p>
+            <p>Say or type what you want done.</p>
             {hasClips ? (
               <ul>
                 {suggestions.map((text) => (
                   <li key={text}>
                     <button
                       type="button"
-                      onClick={() => onSend(requestFor(text, selected, clock, fps, projectName))}
+                      onClick={() => void send(requestFor(text, selected, clock, fps, projectName))}
                     >
                       {text}
                     </button>
                   </li>
                 ))}
               </ul>
-            ) : (
+            ) : hasAgents ? null : (
               <p className="ed-hint">Add a clip to the timeline first, so there is something to edit.</p>
             )}
           </div>
         ) : (
-          thread.map((entry) =>
-            entry.kind === 'request' ? (
-              <div key={entry.id} className="as-request">
-                <p>{entry.text}</p>
-                <span>{entry.context.join(', ')}</span>
-              </div>
-            ) : (
-              <Reply
-                key={entry.id}
-                entry={entry}
-                revision={revision}
-                onStop={onStop}
-                onApply={onApply}
-                onReject={onReject}
-                onUndo={onUndo}
-              />
-            ),
-          )
+          turns.map((turn) => turn.node)
         )}
+        {elsewhere.map((approval) => (
+          <ApprovalCard key={approval.id} approval={approval} run={run} about="From another project" />
+        ))}
+        {agents.error ? (
+          <Notice
+            tone="error"
+            action={
+              <Button variant="ghost" onClick={agents.clearError}>
+                Dismiss
+              </Button>
+            }
+          >
+            {agents.error}
+          </Notice>
+        ) : null}
       </div>
       <Composer
         projectName={projectName}
         selected={selected}
         clock={clock}
         fps={fps}
-        working={working}
-        proposalOpen={proposalOpen}
+        working={working || openTasks.length > 0}
+        proposalOpen={lastStatus === 'proposed' || question !== undefined}
         canUndo={canUndo}
-        onSend={onSend}
-        onStop={onStop}
-        onApply={onApply}
-        onReject={onReject}
+        choose={
+          <MenuButton
+            label={`How it works: ${MODES[mode.mode].label}`}
+            className="as-mode"
+            items={mode.modes.map((item) => ({
+              label: MODES[item].label,
+              hint: MODES[item].hint,
+              checked: item === mode.mode,
+              onSelect: () => mode.choose(item),
+            }))}
+          >
+            {MODES[mode.mode].label}
+            <Icon name="chevronDown" size={12} />
+          </MenuButton>
+        }
+        folders={
+          hasAgents && mode.mode !== 'edit'
+            ? { chips: overview.folders.map((folder) => <FolderChip key={folder.id} folder={folder} run={run} />), onAdd: () => void run((api) => api.addFolder()) }
+            : null
+        }
+        onSend={send}
+        onStop={stop}
+        onApply={() => answer('once', onApply)}
+        onReject={() => answer('deny', onReject)}
         onUndo={onUndo}
       />
-      <p className={`as-model${director.model ? ' is-model' : ''}`}>
-        <strong>{director.label}</strong>
-        {director.detail ? <span>{director.detail}</span> : null}
-      </p>
+      {director.note && !overview?.setup.scripted ? <p className="as-model">{director.note}</p> : null}
+      {mode.asking ? (
+        <Modal
+          title="Turn on Full auto?"
+          onClose={() => mode.answer(false)}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => mode.answer(false)}>
+                Cancel
+              </Button>
+              <Button variant="primary" onClick={() => mode.answer(true)}>
+                Turn on
+              </Button>
+            </>
+          }
+        >
+          {hasAgents ? (
+            <>
+              <p>The assistant edits, reads, imports and exports without asking. What is said in your clips and the text of files in your folders can be sent to the AI.</p>
+              <p>It reaches only the folders you give it, and changes files only where you allow that. Replaced and deleted files go to the recycle bin. Undo takes back edits on the timeline.</p>
+            </>
+          ) : (
+            <p>Each edit is applied at once, without showing it to you first. Undo takes it back.</p>
+          )}
+        </Modal>
+      ) : null}
+      {limitShown?.limit && platform.licence ? (
+        <LimitDialog api={platform.licence} limit={limitShown.limit} credits={limitShown.credits} onClose={() => setLimitShown(null)} />
+      ) : null}
     </section>
+  );
+}
+
+function Request({ entry }: { entry: ThreadEntry | undefined }) {
+  if (entry?.kind !== 'request') return null;
+  return (
+    <div className="as-request">
+      <p>{entry.text}</p>
+      {entry.context.length > 1 ? <span>{entry.context.slice(1).join(', ')}</span> : null}
+    </div>
   );
 }
 
@@ -279,33 +410,17 @@ function requestFor(
   };
 }
 
-function Elapsed({ since }: { since: number }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-  // Hidden from the live region, or it would be read out every second.
-  return (
-    <span className="ed-timecode" aria-hidden="true">
-      {Math.max(0, Math.round((now - since) / 1000))} s
-    </span>
-  );
-}
-
 const SHOWN_LINES = 8;
 
 export function Reply({
   entry,
   revision,
-  onStop,
   onApply,
   onReject,
   onUndo,
 }: {
   entry: ReplyEntry;
   revision: number;
-  onStop: () => void;
   onApply: () => void;
   onReject: () => void;
   onUndo: () => void;
@@ -316,11 +431,7 @@ export function Reply({
     return (
       <div className="as-working">
         <Spinner label="Planning edits" />
-        <span>Reading media and planning edits</span>
-        <Elapsed since={entry.startedAt} />
-        <Button variant="ghost" onClick={onStop}>
-          Stop
-        </Button>
+        <span>Working on it</span>
       </div>
     );
   }
@@ -332,18 +443,15 @@ export function Reply({
         <>
           <p>{proposal.rationale}</p>
           {proposal.fallbackReason ? (
-            <p className="as-warning">
+            <p className="as-warning" title={proposal.fallbackReason}>
               <Icon name="warning" size={13} />
-              <span>
-                The model did not answer ({proposal.fallbackReason}). These edits come from the built-in
-                rules.
-              </span>
+              <span>The AI did not answer, so built-in rules made these edits.</span>
             </p>
           ) : null}
           <div className="as-changes">
             <header>
               <strong>{`${proposal.lines.length} ${proposal.lines.length === 1 ? 'change' : 'changes'}`}</strong>
-              <span>{proposal.isMock ? 'Mock planner, not AI' : proposal.modelKey}</span>
+              {proposal.isMock ? <span>Built-in rules, not AI</span> : null}
             </header>
             <ol>
               {lines.map((line, i) => (
@@ -372,11 +480,6 @@ export function Reply({
               </footer>
             ) : null}
           </div>
-          {proposal.egressBytes > 0 ? (
-            <p className="as-note">
-              Sent {proposal.inspectedFrames} frames ({fileSize(proposal.egressBytes)}) to the model.
-            </p>
-          ) : null}
         </>
       ) : null}
       {status === 'applied' ? (
@@ -415,6 +518,8 @@ function Composer({
   working,
   proposalOpen,
   canUndo,
+  choose,
+  folders,
   onSend,
   onStop,
   onApply,
@@ -428,7 +533,9 @@ function Composer({
   working: boolean;
   proposalOpen: boolean;
   canUndo: boolean;
-  onSend: (request: AssistantRequest) => void;
+  choose: ReactNode;
+  folders: { chips: ReactNode[]; onAdd: () => void } | null;
+  onSend: (request: AssistantRequest) => Promise<boolean>;
   onStop: () => void;
   onApply: () => void;
   onReject: () => void;
@@ -454,17 +561,21 @@ function Composer({
     node.style.height = `${Math.min(160, node.scrollHeight)}px`;
   }, [draft]);
 
-  const send = () => {
+  const [sending, setSending] = useState(false);
+  const send = async () => {
     const text = draft.trim();
-    if (!text || working) return;
+    if (!text || working || sending) return;
     if (speech.isListening) speech.abort();
-    onSend(requestFor(text, useClip ? selected : null, clock, fps, projectName, usePlayhead));
-    setDraft('');
+    setSending(true);
+    const sent = await onSend(requestFor(text, useClip ? selected : null, clock, fps, projectName, usePlayhead));
+    setSending(false);
+    if (sent) setDraft('');
+    else endTalk();
   };
 
   /** A spoken conversation: after each answer it listens again, until nobody speaks or the user ends it. */
   const [talking, setTalking] = useState(false);
-  const autoSend = useAutoSend(send);
+  const autoSend = useAutoSend(() => void send());
   const voice = useVoice((text) => {
     const command = voiceCommand(text, { proposalOpen, canUndo });
     if (command === 'apply') onApply();
@@ -480,7 +591,8 @@ function Composer({
   const quiet = voice.state === 'idle' && autoSend.left === null;
   const heardOnce = useRef(false);
   useEffect(() => {
-    if (!talking || working || !quiet) return;
+    // While it works there is nothing to say, except the answer to a question.
+    if (!talking || sending || (working && !proposalOpen) || !quiet) return;
     // A moment for the last answer to arrive, so that the microphone does not open and close again.
     const timer = setTimeout(
       () =>
@@ -490,7 +602,7 @@ function Composer({
       heardOnce.current ? 500 : 0,
     );
     return () => clearTimeout(timer);
-  }, [talking, working, quiet, listen]);
+  }, [talking, sending, working, proposalOpen, quiet, listen]);
   const endTalk = () => {
     setTalking(false);
     autoSend.stop();
@@ -506,14 +618,11 @@ function Composer({
       className="as-composer"
       onSubmit={(e) => {
         e.preventDefault();
-        send();
+        void send();
       }}
     >
       <div className="as-chips" role="group" aria-label="Context sent with the request">
-        <span className="as-chip">
-          <Icon name="film" size={12} />
-          <span>{projectName}</span>
-        </span>
+        {folders?.chips}
         {selected ? (
           <button
             type="button"
@@ -545,7 +654,7 @@ function Composer({
         ref={input}
         name="assistant-request"
         aria-label="Ask the assistant to edit"
-        placeholder="Describe an edit"
+        placeholder="What should be done?"
         rows={2}
         maxLength={2000}
         value={draft}
@@ -553,7 +662,7 @@ function Composer({
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
-            send();
+            void send();
           }
         }}
       />
@@ -578,6 +687,9 @@ function Composer({
         </p>
       ) : null}
       <div className="as-composer-row">
+        {choose}
+        {folders ? <IconButton icon="bin" label="Give it a folder" onClick={folders.onAdd} /> : null}
+        <span className="ed-spacer" />
         {voice.available ? (
           <IconButton
             icon="mic"
@@ -600,7 +712,6 @@ function Composer({
             onClick={() => void speech.toggle()}
           />
         )}
-        <span className="ed-spacer" />
         {working ? (
           <button
             type="button"
@@ -618,7 +729,7 @@ function Composer({
             aria-label="Send"
             data-tip="Send"
             data-shortcut="Enter"
-            disabled={!draft.trim()}
+            disabled={!draft.trim() || sending}
           >
             <Icon name="arrowUp" size={16} />
           </button>

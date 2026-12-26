@@ -1,7 +1,5 @@
 import type { LocalMediaAsset } from '../platform';
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AgentPanel } from '../agent/AgentPanel';
-import { isOpenTask } from '../agent/agentText';
 import { useAgents } from '../agent/useAgents';
 import { Button, Modal, Notice, Spinner } from '../components/primitives';
 import { AssistantPanel } from '../editor/AssistantPanel';
@@ -61,24 +59,10 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
   const [captionsOpen, setCaptionsOpen] = useState(false);
   const captionsShown = captionsOpen && layout.inspector;
   const agents = useAgents();
-  const [agentsOpen, setAgentsOpen] = useState(false);
   const agentChanges = agents.overview?.changes[projectId] ?? 0;
   useEffect(() => {
     if (agentChanges > 0) void refresh();
   }, [agentChanges, refresh]);
-  const agentsButton = useMemo(
-    () =>
-      agents.overview
-        ? {
-            open: agentsOpen,
-            questions: agents.overview.approvals.length,
-            working: agents.overview.tasks.filter(isOpenTask).length,
-            onToggle: () => setAgentsOpen((open) => !open),
-          }
-        : undefined,
-    [agents.overview, agentsOpen],
-  );
-
   const data = content.data;
   const composition = data?.composition;
   const assets = media.data ?? NO_ASSETS;
@@ -338,7 +322,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
         onToggle={togglePanel}
         captions={captionsButton}
         onExport={openExport}
-        agents={agentsButton}
+        questions={agents.overview?.approvals.length ?? 0}
       />
       <main className="ed-work">
         <div className="ed-upper">
@@ -456,6 +440,8 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
             onResize={resize}
           />
           <AssistantPanel
+            projectId={projectId}
+            agents={agents}
             projectName={project.data.name}
             composition={composition}
             selected={
@@ -545,7 +531,6 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
           <p>{editor.relinkPrompt.reason}</p>
         </Modal>
       ) : null}
-      {agentsOpen ? <AgentPanel projectId={projectId} agents={agents} onClose={() => setAgentsOpen(false)} /> : null}
       <TooltipLayer />
     </div>
   );

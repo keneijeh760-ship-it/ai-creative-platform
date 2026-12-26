@@ -131,6 +131,8 @@ export function TooltipLayer() {
 
 export interface MenuItem {
   label: string;
+  /** A second line that explains the choice. */
+  hint?: string;
   icon?: IconName;
   shortcut?: string;
   disabled?: boolean;
@@ -282,7 +284,10 @@ function MenuPopover({
               <Icon name={item.icon} size={14} />
             ) : null}
           </span>
-          <span className="ed-menu-label">{item.label}</span>
+          <span className="ed-menu-label">
+            {item.label}
+            {item.hint ? <small>{item.hint}</small> : null}
+          </span>
           {item.shortcut ? <kbd>{item.shortcut}</kbd> : null}
         </button>
       ))}
