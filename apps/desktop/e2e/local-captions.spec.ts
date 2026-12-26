@@ -88,7 +88,6 @@ test('makes captions from real speech, with cancel, one undo step, an SRT file a
   await expect(panel().getByText(/^Added \d+ captions? to \d+ clips?\./)).toBeVisible({ timeout: 300_000 });
   expect((await bridge(page, 'getLocalProjectHistory', projectId)).undoCount).toBe(undoCount + 1);
   const srt = await saveSrt(join(dir, 'spoken.srt'));
-  console.log(srt);
   // Every word that was heard is in the file: first words after a silence once went missing.
   const transcripts = (await readdir(dir, { recursive: true })).filter((name) => /transcripts[\\/][^\\/]+\.json$/.test(name));
   expect(transcripts).toHaveLength(files.length);
