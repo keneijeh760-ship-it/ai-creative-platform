@@ -6,7 +6,7 @@ import { addMonth, insertLicence, type Licence } from './licences';
 import { ChargeData, DisputeData, Envelope, InvoiceData, RefundData, SubscriptionData } from './paystack';
 
 /** `review` means a person has to look. The owner's summary lists these. */
-export type Outcome = 'licence created' | 'renewed' | 'already counted' | 'noted' | 'refunded' | 'ignored' | 'waiting for invoice' | 'review';
+export type Outcome = 'licence created' | 'renewed' | 'credits added' | 'already counted' | 'noted' | 'refunded' | 'ignored' | 'waiting for invoice' | 'review';
 
 interface Checkout {
   reference: string;
@@ -14,12 +14,14 @@ interface Checkout {
   amount: number;
   currency: string;
   licence_id: string | null;
+  credit_nano: number | null;
 }
 interface Payment {
   reference: string;
   licence_id: string | null;
   amount: number;
   granted_ms: number;
+  credit_nano: number;
   refunded_at: number | null;
 }
 interface Paid {
@@ -57,10 +59,10 @@ class Events {
     return this.db.prepare(sql).bind(...values).first<T>();
   }
 
-  private payment(paid: Paid, licenceId: string | null, granted: number, refundedAt: number | null = null): Statement {
+  private payment(paid: Paid, licenceId: string | null, granted: number, over: { refundedAt?: number; creditNano?: number } = {}): Statement {
     return this.db
-      .prepare('INSERT INTO payments (reference, licence_id, amount, currency, granted_ms, paid_at, refunded_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(paid.reference, licenceId, paid.amount, paid.currency, granted, paid.paidAt, refundedAt);
+      .prepare('INSERT INTO payments (reference, licence_id, amount, currency, granted_ms, paid_at, refunded_at, credit_nano) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(paid.reference, licenceId, paid.amount, paid.currency, granted, paid.paidAt, over.refundedAt ?? null, over.creditNano ?? 0);
   }
 
   private async extend(paid: Paid, licenceId: string): Promise<Plan> {
@@ -91,6 +93,7 @@ class Events {
   /** A payment that began on our own page. */
   private async purchase(paid: Paid, checkout: Checkout): Promise<Plan> {
     if (paid.currency !== checkout.currency || paid.amount < checkout.amount) return { outcome: 'review', reference: paid.reference, steps: [] };
+    if (checkout.credit_nano) return { outcome: 'credits added', reference: paid.reference, steps: [this.payment(paid, checkout.licence_id, 0, { creditNano: checkout.credit_nano })] };
     if (checkout.licence_id) return this.extend(paid, checkout.licence_id);
     const id = crypto.randomUUID();
     const until = addMonth(paid.paidAt);
@@ -151,11 +154,14 @@ class Events {
     if (!payment) {
       const ours = await this.one<Checkout>('SELECT * FROM checkouts WHERE reference = ?', reference);
       // The payment itself has not arrived yet. This row makes sure it will not count when it does.
-      const steps = ours ? [this.payment({ reference, amount: ours.amount, currency: ours.currency, paidAt: this.now, customerCode: null }, null, 0, this.now)] : [];
+      const steps = ours ? [this.payment({ reference, amount: ours.amount, currency: ours.currency, paidAt: this.now, customerCode: null }, null, 0, { refundedAt: this.now })] : [];
       return { outcome: ours ? 'refunded' : 'review', reference, steps };
     }
     if (payment.refunded_at !== null) return { outcome: 'already counted', reference, steps: [] };
     if (data.amount < payment.amount || !payment.licence_id) return { outcome: 'review', reference, steps: [] };
+    if (payment.credit_nano > 0) {
+      return { outcome: 'refunded', reference, steps: [this.db.prepare('UPDATE payments SET refunded_at = ? WHERE reference = ? AND refunded_at IS NULL').bind(this.now, reference)] };
+    }
     const licence = (await this.one<Licence>('SELECT * FROM licences WHERE id = ?', payment.licence_id))!;
     const left = licence.paid_until - payment.granted_ms;
     // Money that was given back leaves no days of grace.

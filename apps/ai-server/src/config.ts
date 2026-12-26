@@ -19,6 +19,8 @@ export interface Config {
   limits: { userMonth: number; userDay: number; userCallsPerMinute: number; serviceDay: number; serviceMonth: number };
   /** Null when nothing is on sale. */
   sale: { key: string; plan: string; amount: number; currency: string } | null;
+  /** Extra AI that a plan holder can buy. Null when it is not offered. */
+  credits: { amount: number; nano: number } | null;
   /** Checks webhooks. The signing secret replaces the older way, which uses the secret key itself. */
   paystack: { key: string; signingSecret: string | null } | null;
   mail: { key: string; from: string } | null;
@@ -57,12 +59,15 @@ export function loadConfig(env: Env): Config {
   // Real charges are not switched on by a setting. That needs a decision by the owner and a change here.
   if (paystackKey && !paystackKey.startsWith('sk_test_')) throw new Error('Only a Paystack test key is accepted.');
   const amount = number(env, 'PRICE_MINOR', 0, 1_000_000_000);
+  const creditAmount = number(env, 'CREDITS_PRICE_MINOR', 0, 1_000_000_000);
+  const creditNano = usdToNano(number(env, 'CREDITS_USD', 1, 100));
   const plan = text(env, 'PAYSTACK_PLAN_CODE');
   const publicUrl = origin(text(env, 'PUBLIC_URL'), 'PUBLIC_URL');
   const mailKey = text(env, 'RESEND_API_KEY');
   const from = text(env, 'MAIL_FROM');
   const models = text(env, 'MODELS');
   const openRouterKey = text(env, 'OPENROUTER_API_KEY');
+  const sale = paystackKey && publicUrl && plan && Number.isInteger(amount) && amount > 0 ? { key: paystackKey, plan, amount, currency: text(env, 'CURRENCY') || 'NGN' } : null;
   return {
     aiEnabled: text(env, 'AI_ENABLED') === 'true',
     provider: openRouterKey ? 'openrouter' : 'vercel',
@@ -79,7 +84,8 @@ export function loadConfig(env: Env): Config {
       serviceDay: usdToNano(number(env, 'SERVICE_DAY_USD', 1, 1_000)),
       serviceMonth: usdToNano(number(env, 'SERVICE_MONTH_USD', 10, 10_000)),
     },
-    sale: paystackKey && publicUrl && plan && Number.isInteger(amount) && amount > 0 ? { key: paystackKey, plan, amount, currency: text(env, 'CURRENCY') || 'NGN' } : null,
+    sale,
+    credits: sale && Number.isInteger(creditAmount) && creditAmount > 0 && creditNano > 0 ? { amount: creditAmount, nano: creditNano } : null,
     paystack: paystackKey ? { key: paystackKey, signingSecret: text(env, 'PAYSTACK_WEBHOOK_SECRET') || null } : null,
     mail: mailKey && from ? { key: mailKey, from } : null,
   };

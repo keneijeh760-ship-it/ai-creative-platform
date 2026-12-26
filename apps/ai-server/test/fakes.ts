@@ -5,6 +5,7 @@ export const PAYSTACK_KEY = 'sk_test_made_up_for_tests';
 export const SIGNING_SECRET = 'whsec_made_up_for_tests';
 export const PLAN = 'PLN_made_up';
 export const PRICE = 520_000;
+export const CREDITS_PRICE = 250_000;
 
 export const settings = (over: Record<string, string> = {}): Omit<Env, 'DB'> => ({
   AI_ENABLED: 'true',
@@ -16,6 +17,7 @@ export const settings = (over: Record<string, string> = {}): Omit<Env, 'DB'> => 
   PAYSTACK_SECRET_KEY: PAYSTACK_KEY,
   PAYSTACK_PLAN_CODE: PLAN,
   PRICE_MINOR: String(PRICE),
+  CREDITS_PRICE_MINOR: String(CREDITS_PRICE),
   ...over,
 });
 

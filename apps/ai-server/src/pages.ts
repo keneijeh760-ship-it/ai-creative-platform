@@ -1,8 +1,8 @@
 import type { Config } from './config';
 import { hex, hmac, licenceKey, randomToken, sha256 } from './crypto';
 import type { Database } from './db';
-import { readBody } from './http';
-import { findByKey, isEmail } from './licences';
+import { json, readBody, Refusal } from './http';
+import { findByKey, isEmail, licenceState, requireLicence } from './licences';
 import { Paystack } from './paystack';
 import { countTry } from './spend';
 
@@ -30,8 +30,8 @@ function page(title: string, body: string, options: { status?: number; headers?:
 const TEST_NOTE = '<p><strong>This is a test shop.</strong> No real money is taken, and only Paystack test cards work.</p>';
 const closed = () => page('Not on sale yet', '<p>ClipAide plans cannot be bought yet. The editor works without one.</p>', { status: 503 });
 
-function price(sale: NonNullable<Config['sale']>): string {
-  return new Intl.NumberFormat('en-NG', { style: 'currency', currency: sale.currency }).format(sale.amount / 100);
+export function price(amount: number, currency: string): string {
+  return new Intl.NumberFormat('en-NG', { style: 'currency', currency, trailingZeroDisplay: 'stripIfInteger' }).format(amount / 100);
 }
 
 export function buyPage(config: Config, problem?: string): Response {
@@ -39,7 +39,7 @@ export function buyPage(config: Config, problem?: string): Response {
   return page(
     'ClipAide with AI',
     `${TEST_NOTE}${problem ? `<p role="alert"><strong>${escape(problem)}</strong></p>` : ''}
-<p>${escape(price(config.sale))} each month, paid by card through Paystack. It renews each month until you cancel. The plan includes a fixed amount of AI each month. When that is used up, AI stops until the next month and the editor keeps working.</p>
+<p>${escape(price(config.sale.amount, config.sale.currency))} each month, paid by card through Paystack. It renews each month until you cancel. The plan includes a fixed amount of AI each month. When that is used up, you can wait for the next month or buy more in the app. The editor keeps working.</p>
 <form method="post" action="/buy"><label for="email">Email, for the licence key and receipts</label><input id="email" name="email" type="email" required maxlength="200" autocomplete="email">
 <label for="key">Licence key, only if you have one and want to renew it</label><input id="key" name="key" maxlength="60" autocomplete="off"><button>Go to payment</button></form>`,
     problem ? { status: 400 } : {},
@@ -77,6 +77,31 @@ export async function startPurchase(request: Request, options: { db: Database; c
   const secure = config.publicUrl.startsWith('https:') ? '; Secure' : '';
   return new Response(null, { status: 303, headers: { location: url, 'cache-control': 'no-store', 'set-cookie': `${COOKIE}=${claim}; Path=/paid; Max-Age=${CLAIM_MS / 1000}; HttpOnly; SameSite=Lax${secure}` } });
 }
+
+/** Starts a single payment for more AI. The app opens the address it gets back in the browser. */
+export async function startCredits(request: Request, options: { db: Database; config: Config; fetcher: typeof fetch; now: number }): Promise<Response> {
+  const { db, config, fetcher, now } = options;
+  const { licence } = await requireLicence(db, request);
+  const { sale, credits } = config;
+  if (!sale || !credits) throw new Refusal('bad_request', 'More credits are not on sale yet.');
+  const state = licenceState(licence, now);
+  if (state === 'ended' || state === 'off') throw new Refusal('bad_request', 'Credits work together with a plan. Renew your plan first.');
+  if (!(await countTry(db, `buy:${licence.id}`, `minute ${Math.floor(now / 60_000)}`, 5, now))) throw new Refusal('too_fast', 'Too many tries. Wait a minute and try again.', { retryable: true });
+  const reference = `cs-${crypto.randomUUID()}`;
+  await db
+    .prepare('INSERT INTO checkouts (reference, email, claim_hash, amount, currency, licence_id, created_at, credit_nano) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    // Nobody gets this claim: a payment for credits has no key to show.
+    .bind(reference, licence.email, await sha256(randomToken()), credits.amount, sale.currency, licence.id, now, credits.nano)
+    .run();
+  try {
+    return json({ url: await new Paystack(sale.key, fetcher).start({ email: licence.email, amount: credits.amount, currency: sale.currency, reference, callback_url: `${config.publicUrl}/credits` }) });
+  } catch {
+    throw new Refusal('server', 'Paystack could not be reached. Nothing was charged. Try again in a few minutes.');
+  }
+}
+
+export const creditsPage = (): Response =>
+  page('Back to ClipAide', '<p>Your credits are added as soon as Paystack confirms the payment, usually within a few seconds. You can close this page and go on in the app.</p><p>If you did not finish the payment, nothing was charged.</p>');
 
 /** Shows the key only in the browser that started the payment. The reference alone is not enough, because receipts show it. */
 export async function paidPage(request: Request, options: { db: Database; config: Config; now: number }): Promise<Response> {

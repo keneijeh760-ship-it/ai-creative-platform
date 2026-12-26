@@ -59,9 +59,9 @@ export class Paystack {
     return response.json();
   }
 
-  /** Paystack charges the plan's own amount, and subscriptions need a card, so only cards are offered. */
-  async start(values: { email: string; amount: number; currency: string; plan: string; reference: string; callback_url: string }): Promise<string> {
-    return Started.parse(await this.call('/transaction/initialize', { ...values, channels: ['card'] })).data.authorization_url;
+  /** With a plan, Paystack charges the plan's own amount, and subscriptions need a card. A single payment may use any way to pay. */
+  async start(values: { email: string; amount: number; currency: string; plan?: string; reference: string; callback_url: string }): Promise<string> {
+    return Started.parse(await this.call('/transaction/initialize', { ...values, ...(values.plan ? { channels: ['card'] } : {}) })).data.authorization_url;
   }
 
   /** A page by Paystack where the customer changes the card or cancels. */

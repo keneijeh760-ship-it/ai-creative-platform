@@ -5,7 +5,7 @@ import { hex, hmac, seal, sha256, unseal } from './crypto';
 import type { Database } from './db';
 import { json, parseJson, readBody, Refusal } from './http';
 import { type Licence, licenceState, requireLicence } from './licences';
-import { limitsFor, reserve, settle } from './spend';
+import { reserveForLicence, settle } from './spend';
 
 const text = z.string();
 const name = z.string().min(1).max(200);
@@ -113,7 +113,7 @@ export async function generate(request: Request, options: { db: Database; config
   const limit = maxInputTokens(modelRequest);
   if (estimateInputTokens(modelRequest) > price.maxInputTokens || limit > price.maxInputTokens * 2) throw new Refusal('too_large', 'The request is too long for this model.');
   const worst = worstCaseCost(price, limit, modelRequest.maxOutputTokens);
-  if (!(await reserve(db, limitsFor(config, licence, now()), { id, licenceId: licence.id, model: modelRequest.model, nano: worst, requestHash, now: now() }))) return earlier(db, id, requestHash, key, now());
+  if (!(await reserveForLicence(db, config, licence, { id, model: modelRequest.model, nano: worst, requestHash, now: now() }))) return earlier(db, id, requestHash, key, now());
 
   const work = (async () => {
     let status = 200;

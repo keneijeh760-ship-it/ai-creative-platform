@@ -163,4 +163,13 @@ export interface LicenceStatus {
   canManage: boolean;
   ai: { on: boolean; /** Why AI is not available, in words for the user. */ problem: string | null };
   usage: { month: { used: number; limit: number; resetsAt: number }; day: { used: number; limit: number } };
+  /** Set when nothing more can be asked now. Answers saved by an older app do not have it, and neither `credits`. */
+  limit?: ReachedLimit | null;
+  credits?: { left: number; /** What can be bought. `months` says how many months of the plan's AI it is worth. */ pack: { price: string; months: number } | null };
+}
+
+/** `service` is the limit of all users together. Buying does not help then. */
+export interface ReachedLimit {
+  kind: 'month' | 'day' | 'service';
+  resetsAt: number;
 }

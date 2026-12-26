@@ -34,6 +34,14 @@ export function limitsFor(config: Config, licence: Licence, now: number): Limit[
   ];
 }
 
+/** Bought credits are counted here, whatever the month. */
+export const creditScope = (licenceId: string): Scope => ({ scope: `licence:${licenceId}`, period: 'credits' });
+
+export async function boughtCredits(db: Database, licenceId: string): Promise<number> {
+  const row = await db.prepare('SELECT COALESCE(SUM(credit_nano), 0) AS nano FROM payments WHERE licence_id = ? AND refunded_at IS NULL').bind(licenceId).first<{ nano: number }>();
+  return row!.nano;
+}
+
 export async function readSpend(db: Database, scopes: readonly Scope[]): Promise<{ nano: number; calls: number }[]> {
   const { results } = await db
     .prepare(`SELECT scope, period, nano, calls FROM spend WHERE (scope, period) IN (VALUES ${scopes.map(() => '(?, ?)').join(', ')})`)
@@ -76,6 +84,21 @@ export async function reserve(db: Database, limits: readonly Limit[], call: { id
   const full = limits.find(({ maxNano, maxCalls }, i) => (maxNano === null ? used[i]!.calls >= maxCalls! : used[i]!.nano + nano > maxNano));
   // Room can appear between the two steps when another call settles. Trying again is then right.
   throw full?.refuse() ?? new Refusal('too_fast', 'The AI server is busy. Try again.', { retryable: true, retryAfterMs: 1_000 });
+}
+
+/** The allowance of the plan pays first. When it is full, bought credits pay for the whole call. */
+export async function reserveForLicence(db: Database, config: Config, licence: Licence, call: Omit<Parameters<typeof reserve>[2], 'licenceId'>): Promise<boolean> {
+  const limits = limitsFor(config, licence, call.now);
+  const details = { ...call, licenceId: licence.id };
+  try {
+    return await reserve(db, limits, details);
+  } catch (error) {
+    if (!(error instanceof Refusal) || (error.error.code !== 'month_used' && error.error.code !== 'day_used')) throw error;
+    const maxNano = await boughtCredits(db, licence.id);
+    if (maxNano === 0) throw error;
+    const [minute, , , ...service] = limits;
+    return reserve(db, [minute!, { ...creditScope(licence.id), maxNano, maxCalls: null, refuse: () => error }, ...service], details);
+  }
 }
 
 /** Replaces the reserved amount with the real one, once. Without this step the full reservation stays counted. */

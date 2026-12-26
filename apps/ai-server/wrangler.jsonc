@@ -29,6 +29,9 @@
     "SERVICE_MONTH_USD": "10",
     // The price in kobo, for example 520000 for N5,200. Empty means nothing is on sale.
     "PRICE_MINOR": "",
+    // The price of one pack of extra AI in kobo, and what it is worth. An empty price means no packs are on sale.
+    "CREDITS_PRICE_MINOR": "",
+    "CREDITS_USD": "1",
     "CURRENCY": "NGN",
     "PAYSTACK_PLAN_CODE": "",
     "MAIL_FROM": ""

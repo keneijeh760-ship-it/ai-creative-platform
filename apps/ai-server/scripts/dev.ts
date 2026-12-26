@@ -17,6 +17,7 @@ const folder = fileURLToPath(new URL('../.data/', import.meta.url));
 mkdirSync(folder, { recursive: true });
 const provider = new FakeProvider();
 const paystack = new FakePaystack();
+const callbacks = new Map<string, { url: string; amount: number }>();
 const env = { ...settings({ PUBLIC_URL: address, SITE_ORIGIN: '' }), DB: openDatabase(process.env.DB_FILE ?? `${folder}local.sqlite`) } as Env;
 const outside = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input);
@@ -25,6 +26,7 @@ const outside = (async (input: string | URL | Request, init?: RequestInit) => {
   const answer = paystack.answer(url, init);
   if (!url.endsWith('/transaction/initialize')) return answer;
   const reference = String(paystack.started.at(-1)!.reference);
+  callbacks.set(reference, { url: String(paystack.started.at(-1)!.callback_url), amount: Number(paystack.started.at(-1)!.amount) });
   return Response.json({ status: true, message: 'ok', data: { authorization_url: `${address}/pretend-to-pay?reference=${reference}`, access_code: 'x', reference } });
 }) as typeof fetch;
 const ctx = { waitUntil: (work: Promise<unknown>) => void work.catch((error: unknown) => console.error(error)) };
@@ -33,9 +35,11 @@ createServer((incoming, outgoing) => {
   void (async () => {
     const url = new URL(incoming.url ?? '/', address);
     if (url.pathname === '/pretend-to-pay') {
-      const body = JSON.stringify(events.charge(url.searchParams.get('reference') ?? '', Date.now()));
+      const reference = url.searchParams.get('reference') ?? '';
+      const { url: back, amount } = callbacks.get(reference)!;
+      const body = JSON.stringify(events.charge(reference, Date.now(), { amount }));
       await handle(new Request(`${address}/webhooks/paystack`, { method: 'POST', body, headers: signOld(body) }), env, ctx, { fetch: outside });
-      outgoing.writeHead(303, { location: `/paid?reference=${url.searchParams.get('reference')}` }).end();
+      outgoing.writeHead(303, { location: `${back}?reference=${reference}` }).end();
       return;
     }
     const hasBody = incoming.method !== 'GET' && incoming.method !== 'HEAD';
