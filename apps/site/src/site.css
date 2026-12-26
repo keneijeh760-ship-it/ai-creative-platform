@@ -952,6 +952,9 @@ th[scope='row'] {
   thead td {
     display: none;
   }
+  .is-reasons thead th:first-child {
+    grid-column: 1 / -1;
+  }
   th,
   tbody td {
     padding: 0;
