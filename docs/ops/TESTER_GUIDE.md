@@ -37,7 +37,7 @@ Choose **AI and licence** on the start page and paste your key: [licence key].
 
 Your videos stay on your computer. The AI gets text, such as what was said, and sometimes small still pictures. Do not use private or confidential clips for this part.
 
-The voice button does not work yet.
+Try it with your voice too: press the microphone, say what you want and stop speaking. The app sends it after 3 seconds, and you can cancel. When the assistant shows a change, say "apply" or "no". Your voice is written down on your computer and the recording is deleted.
 
 ## Tell us
 
@@ -50,7 +50,7 @@ Send this to [contact]:
 
 And three short answers:
 
-1. Where did you get stuck?
+1. Where did you get stuck? If you used your voice, how often did it hear you wrong?
 2. What would stop you from using it for your next video?
 3. Would you pay N5,200 a month for it? Why, or why not?
 
