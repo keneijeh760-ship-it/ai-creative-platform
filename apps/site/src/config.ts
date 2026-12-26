@@ -46,7 +46,13 @@ export const site: Site = {
   checkoutUrl: null,
 
   /** Set once an installer that needs nothing else has been built, tested on a clean computer and uploaded. */
-  windows: null,
+  windows: {
+    version: '0.1.0',
+    installerUrl: 'https://github.com/keneijeh760-ship-it/ai-creative-platform/releases/download/v0.1.0/ClipAide-Setup-0.1.0-x64.exe',
+    sizeMb: 150,
+    sha256: 'a464409b13b8615182a1b1a1d21ff1886c92178bf9dc9b38e98ce6d02d56832e',
+    signed: false,
+  },
 
   /** The one switch for the work of 25 December 2026: vertical and square video, caption editing and the installer. Turn it on after merging and testing all three. */
   newFeatures: true,
