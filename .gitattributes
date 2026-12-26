@@ -3,3 +3,5 @@
 *.jpg binary
 *.ico binary
 *.ps1 text eol=crlf
+*.ttf binary
+*.wav binary
