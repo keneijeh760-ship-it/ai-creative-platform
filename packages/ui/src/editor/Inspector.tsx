@@ -34,6 +34,7 @@ import {
   trackSpans,
 } from './composition';
 import { IconButton, Tabs } from './controls';
+import { LookPicker } from './LookPicker';
 import type { LiveValue } from './playback';
 import type { LiveEffects } from './ProgramMonitor';
 import type { LocalEditorCommands } from './useLocalEditor';
@@ -280,6 +281,15 @@ function ClipInspector({
               ) : null}
             </Section>
             <Section title="Color" onReset={effects.color ? () => resetSection('color') : null}>
+              <LookPicker
+                asset={asset}
+                color={color}
+                seconds={rationalToSeconds(clip.inPoint)}
+                onChoose={(look) => {
+                  setColor(look);
+                  release();
+                }}
+              />
               <SliderField
                 label="Brightness"
                 min={-100}
