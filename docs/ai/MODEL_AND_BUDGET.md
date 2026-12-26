@@ -1,14 +1,29 @@
 # Models and budget
 
-Read on 2026-12-25. Prices change, so check them again before buying anything. No paid API call was made for this document. We have not tested the quality of any model on our own work.
+Read on 2026-12-25. Prices change, so check them again before buying anything. No paid API call was made for the tables. On 26 December 2026 one real agent task (six clips, 24 calls to gpt-6-luna, a 23 second video) cost about $0.001. The scores below come from our own small test.
 
 ## Answer in short
 
 - Use `openai/gpt-6-luna` for almost everything, with `anthropic/claude-haiku-5.5` as the fallback. Both cost $0.10 per million input tokens and $0.50 per million output tokens.
-- Use `openai/gpt-6.1-terra` only after the small model has given answers that the app rejected.
+- Use `anthropic/claude-sonnet-5.6` only after the small model has given answers that the app rejected. It costs 20 times as much as the small models. `openai/gpt-6.1-terra` costs half as much and is still in the price table.
 - Buy one-off credit with automatic top-up switched off. The app stops at $15 in total and $0.50 a day by default.
 - $15 pays for about 7,500 assistant requests, or 1,350 ordinary agent tasks, or about 28 user-months of typical use. These are estimates. The arithmetic is below.
-- Do not ship our key inside the desktop app. Anyone can take it out. The small server that holds the key is written but not deployed: see [`docs/ops/AI_SERVER.md`](../ops/AI_SERVER.md). Until it runs, only we or people with their own key can use the AI features.
+- Do not ship our key inside the desktop app. Anyone can take it out. The small server that holds the key runs at a test address and has no paying users yet: see [`docs/ops/AI_SERVER.md`](../ops/AI_SERVER.md).
+
+## How the models did on our jobs
+
+Measured on 26 December 2026 through OpenRouter. Six jobs with answers written beforehand, three tries each: choose the good takes, respect a spoken correction in Pidgin, stay under 30 seconds, ignore an instruction hidden in the footage, calculate timeline cuts, and write a title, hook and description. The last job checks lengths only, not taste.
+
+| Model | Right | Usual wait | Cost of one job | What went wrong |
+|---|---|---|---|---|
+| gpt-6-luna | 18 of 18 | 2.8 s | $0.00011 | three times it copied the sentence after the line id; the choice was right |
+| Claude Haiku 5.5 | 15 of 18 | 3.8 s | $0.00021 | two needless warnings, one description too long |
+| Gemini 2.5 Flash-Lite | 14 of 18 | 2.8 s | $0.00020 | wrong timeline arithmetic all three times, one hook too long |
+| gpt-6.1-terra | 18 of 18 | 2.5 s | $0.00068 | |
+| Claude Sonnet 5.6 | 10 of 10 | 3.1 s | $0.00323 | the other 8 tries were refused because the account had no credit |
+| Claude Opus 5.5 | not tested | | | refused, no credit |
+
+Terra and Sonnet made no mistakes, so this test cannot say which is better. Sonnet stays the strong model because the owner asked for it. Terra costs about a fifth as much per job here, so change to it if the strong model's cost becomes a problem. Eighteen tries are too few to see small differences.
 
 ## Naira and dollars
 
@@ -36,8 +51,8 @@ Dollars per million tokens. "Cached" is input the provider has seen a short time
 | Groq gpt-oss-120b | 0.33 | | 0.71 | open weights, no images |
 | Vercel qwen3.7-flash | 0.03 | 0.006 | 0.13 | sees images; prices rise above 32K tokens |
 | Vercel gpt-oss-20b | 0.03 | | 0.14 | open weights, no images; varies by host |
-| OpenAI gpt-6.1-terra | 1.00 | 0.05 | 5.00 | our strong model |
-| Anthropic Claude Sonnet 5.6 | 2.00 | 0.10 | 10.00 | |
+| OpenAI gpt-6.1-terra | 1.00 | 0.05 | 5.00 | our strong model until 26 December 2026 |
+| Anthropic Claude Sonnet 5.6 | 2.00 | 0.10 | 10.00 | our strong model, chosen by the owner; it does not accept a demand for one tool |
 | Anthropic Claude Opus 5.5 | 4.00 | 0.20 | 20.00 | the app's default before this work |
 
 Sources, all read 2026-12-25: [OpenAI](https://developers.openai.com/api/docs/pricing), [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing), [Google](https://aistudio.google.com/docs/pricing), [DeepSeek](https://api-docs.deepseek.com/quick_start/pricing), [Groq](https://console.groq.com/docs/models), [Vercel AI Gateway model list](https://ai-gateway.vercel.sh/v1/models).
@@ -63,9 +78,9 @@ Sources, all read 2026-12-25: [OpenAI](https://developers.openai.com/api/docs/pr
 | Job | Model | Fallback | In the app |
 |---|---|---|---|
 | Simple edits such as "remove silences" | none: rules in the app, free | | yes |
-| Request into timeline actions | gpt-6-luna | Claude Haiku 5.5, then gpt-6.1-terra after rejected answers | yes |
+| Request into timeline actions | gpt-6-luna | Claude Haiku 5.5, then Claude Sonnet 5.6 after rejected answers | yes |
 | Looking at frames | gpt-6-luna, at most 8 small frames | Claude Haiku 5.5 | yes, in the edit assistant only |
-| Long agent tasks | gpt-6-luna | Claude Haiku 5.5; gpt-6.1-terra for 2 turns after rejected steps | yes |
+| Long agent tasks | gpt-6-luna | Claude Haiku 5.5; Claude Sonnet 5.6 for 2 turns after rejected steps | yes |
 | Descriptions, titles, chapter text | gpt-6-luna | Claude Haiku 5.5 | yes, as text files written by an agent |
 | Transcription | whisper.cpp on the user's computer, free per minute | gpt-4o-mini-transcribe at $0.003 a minute, or Groq whisper-large-v3-turbo at $0.04 an hour | no |
 
@@ -91,7 +106,7 @@ Run the benchmark with `pnpm --filter @acp/evals bench:router`. It needs no netw
 | Old prompt with gpt-6-luna | 20 | $0.0463 | $0.0023 |
 | Now | 18 | $0.0176 | $0.00088 |
 
-**This is an estimate from simulated runs.** The prompts are real, but the answers are written by hand: 4 requests answered by rules, 1 from the cache, 1 passed to the strong model. We also assume 400 hidden reasoning tokens for each answer. The table says nothing about quality. Most of the saving comes from the cheaper model (40 times). The rest (2.6 times) comes from rules, the cache, fewer frames and a shorter timeline.
+**This is an estimate from simulated runs.** The prompts are real, but the answers are written by hand: 4 requests answered by rules, 1 from the cache, 1 passed to the strong model, which was gpt-6.1-terra then. We also assume 400 hidden reasoning tokens for each answer. The table says nothing about quality. Most of the saving comes from the cheaper model (40 times). The rest (2.6 times) comes from rules, the cache, fewer frames and a shorter timeline.
 
 ## Cost per user
 

@@ -98,6 +98,9 @@ function retryAfter(error: unknown): number | undefined {
   return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
 }
 
+/** These refuse a call that demands one tool. They choose for themselves, and the agent loop still insists on a plan first. */
+const CHOOSES_ITS_TOOLS = new Set(['anthropic/claude-sonnet-5.6']);
+
 export interface RemoteClientOptions {
   fetch?: typeof fetch;
   apiKey?: string;
@@ -137,7 +140,7 @@ abstract class RemoteModelClient implements ModelClient {
         const result = await generateText({ ...common, output: Output.object({ schema: request.output.schema ?? jsonSchema<unknown>(request.output.jsonSchema as Record<string, unknown>) }) });
         return { text: result.text, object: result.output, toolCalls: [], usage: this.usageOrFail(result.usage) };
       }
-      const result = await generateText({ ...common, tools, ...(request.mustCall ? { toolChoice: { type: 'tool' as const, toolName: request.mustCall } } : {}) });
+      const result = await generateText({ ...common, tools, ...(request.mustCall && !CHOOSES_ITS_TOOLS.has(request.model) ? { toolChoice: { type: 'tool' as const, toolName: request.mustCall } } : {}) });
       return {
         text: result.text,
         toolCalls: result.toolCalls.map((call) => ({ id: call.toolCallId, name: call.toolName, input: call.input as unknown })),

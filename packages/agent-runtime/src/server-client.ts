@@ -85,7 +85,7 @@ const cancelled = () => new ModelCallError('Cancelled', { retryable: false, bill
  * again: the server then returns the first answer and neither asks the provider nor charges a second time.
  */
 export class ServerModelClient implements ModelClient {
-  readonly provider = 'our own server and Vercel AI Gateway';
+  readonly provider = 'our own server and OpenRouter';
   readonly scripted = false;
 
   constructor(private readonly options: ServerClientOptions) {}

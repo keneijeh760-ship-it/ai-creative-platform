@@ -51,7 +51,7 @@ export const MODEL_PRICES: readonly ModelPrice[] = [
 export const DEFAULT_MODELS = {
   small: 'openai/gpt-6-luna',
   fallback: 'anthropic/claude-haiku-5.5',
-  strong: 'openai/gpt-6.1-terra',
+  strong: 'anthropic/claude-sonnet-5.6',
 } as const;
 
 export class UnknownPriceError extends Error {

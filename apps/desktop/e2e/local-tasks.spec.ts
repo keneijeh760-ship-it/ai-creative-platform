@@ -229,14 +229,15 @@ test('the assistant tries rules first, then the small model with few small frame
   await app.evaluate(() => {
     const sent: string[] = [];
     (globalThis as unknown as { sent: string[] }).sent = sent;
-    globalThis.fetch = (async (_url: unknown, init: RequestInit) => {
-      sent.push(JSON.stringify({ headers: { ...(init.headers as Record<string, string>), authorization: '' }, body: JSON.parse(String(init.body)) }));
+    globalThis.fetch = (async (url: unknown, init: RequestInit) => {
+      sent.push(JSON.stringify({ url: String(url), body: JSON.parse(String(init.body)) }));
       const answer = { rationaleSummary: 'Zooms in on the talk.', actions: [{ type: 'PunchIn', clipId: 'c1', scale: 1.2, x: 0.5, y: 0.5 }] };
-      const usage = { inputTokens: { total: 2000, noCache: 2000, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 100, text: 100, reasoning: 0 } };
-      return new Response(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(answer) }], finishReason: { unified: 'stop', raw: 'stop' }, usage, warnings: [] }), { headers: { 'content-type': 'application/json' } });
+      const message = { role: 'assistant', content: JSON.stringify(answer) };
+      const usage = { prompt_tokens: 2000, completion_tokens: 100, total_tokens: 2100 };
+      return new Response(JSON.stringify({ id: 'x', created: 1, model: 'm', choices: [{ index: 0, finish_reason: 'stop', message }], usage }), { headers: { 'content-type': 'application/json' } });
     }) as typeof fetch;
   });
-  const sent = async () => (await app.evaluate(() => (globalThis as unknown as { sent: string[] }).sent)).map((item) => JSON.parse(item) as { headers: Record<string, string>; body: { prompt: { content: { type: string }[] | string }[] } });
+  const sent = async () => (await app.evaluate(() => (globalThis as unknown as { sent: string[] }).sent)).map((item) => JSON.parse(item) as { url: string; body: { model: string; provider: unknown; messages: { content: { type: string }[] | string }[] } });
   await openProject(page, 'Talk');
 
   const rules = await bridge(page, 'runLocalEditAgent', projectId, 'Remove the silences', { playheadSeconds: 0 });
@@ -246,17 +247,17 @@ test('the assistant tries rules first, then the small model with few small frame
   const model = await bridge(page, 'runLocalEditAgent', projectId, 'give the talk a bit more life', { playheadSeconds: 1 });
   expect(model).toMatchObject({ isMock: false, modelKey: 'openai/gpt-6-luna', fallbackReason: null });
   const [request] = await sent();
-  expect(JSON.stringify(request!.headers)).toContain('openai/gpt-6-luna');
-  const parts = request!.body.prompt.flatMap((message) => (Array.isArray(message.content) ? message.content : []));
-  const frames = parts.filter((part) => part.type === 'file');
+  expect(request).toMatchObject({ url: 'https://openrouter.ai/api/v1/chat/completions', body: { model: 'openai/gpt-6-luna', provider: { data_collection: 'deny', only: ['openai'] } } });
+  const parts = request!.body.messages.flatMap((message) => (Array.isArray(message.content) ? message.content : []));
+  const frames = parts.filter((part) => part.type === 'image_url');
   expect(frames.length).toBeGreaterThan(0);
   expect(frames.length).toBeLessThanOrEqual(8);
-  expect(JSON.stringify(parts.filter((part) => part.type === 'text'))).not.toContain(projectId);
+  expect(JSON.stringify(request!.body)).not.toContain(projectId);
   await bridge(page, 'runLocalEditAgent', projectId, 'give the talk a bit more life', { playheadSeconds: 1 });
   expect(await sent()).toHaveLength(1);
 
   await page.getByRole('button', { name: 'Agents', exact: true }).click();
   await expect(drawer().getByText(/\$0\.00025 of \$0\.50 used today/)).toBeVisible();
-  await expect(drawer().getByText(/go to OpenAI or Anthropic through Vercel AI Gateway/)).toBeVisible();
+  await expect(drawer().getByText(/go to OpenAI or Anthropic through OpenRouter/)).toBeVisible();
   await shot('7-assistant-cost');
 });

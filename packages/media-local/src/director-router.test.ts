@@ -15,7 +15,7 @@ import { AiSdkVisionDirector, type CachedAnswer, looksHard, relevantWindow, runD
 import type { ProjectMediaMap } from './types';
 
 const SMALL = 'openai/gpt-6-luna';
-const STRONG = 'openai/gpt-6.1-terra';
+const STRONG = 'anthropic/claude-sonnet-5.6';
 const STAND_IN = 'anthropic/claude-haiku-5.5';
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 

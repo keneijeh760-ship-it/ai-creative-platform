@@ -114,6 +114,13 @@ describe('OpenRouter client over mock HTTP', () => {
     expect(sent[1]!.body.messages).toContainEqual({ role: 'tool', tool_call_id: 'a', content: 'file text' });
   });
 
+  it('does not demand a tool from a model that refuses that', async () => {
+    const { model, sent } = router(() => chat({ content: 'ok' }));
+    await model.generate({ ...base, model: 'anthropic/claude-sonnet-5.6', tools: [read], mustCall: 'read' });
+    expect(sent[0]!.body).toMatchObject({ provider: { only: ['anthropic'] } });
+    expect(sent[0]!.body.tool_choice ?? 'auto').toBe('auto');
+  });
+
   it('sends the answer format and pictures', async () => {
     const { model, sent } = router(() => chat({ content: '{"n":3}' }));
     const schema = z.object({ n: z.number() });
