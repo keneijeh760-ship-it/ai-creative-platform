@@ -12,7 +12,7 @@ pnpm --filter @acp/desktop package:win
 
 | Result | Place |
 |---|---|
-| Installer | `apps/desktop/dist-installer/Creative-Studio-Setup-<version>-x64.exe` |
+| Installer | `apps/desktop/dist-installer/ClipAide-Setup-<version>-x64.exe` |
 | Its SHA-256 | the same name with `.sha256` |
 | Unpacked app, for a quick look | `apps/desktop/dist-installer/win-unpacked` |
 
@@ -26,7 +26,7 @@ Do not run electron-builder directly. The script first prepares FFmpeg, the noti
 
 ## Check it
 
-Run this on a computer where Creative Studio is not installed:
+Run this on a computer where ClipAide is not installed:
 
 ```powershell
 pnpm --filter @acp/desktop check:installer <installer.exe> <empty folder> <clip.mp4> [folder with the speech files]
@@ -36,12 +36,14 @@ It installs for the current user into that folder, starts the app with only the 
 
 ### Last result
 
-26 December 2026, version 0.1.0, on the development computer (Windows 11 Pro, build 26300): passed twice in a row.
+26 December 2026, version 0.1.0 with the name ClipAide, on the development computer (Windows 11 Pro, build 26300): passed twice in a row, with the speech set-up.
 
-- Installer: 147,448,755 bytes, not signed, SHA-256 `8b1a80b7f5c764695387079f7826dcd17d6479801d1146d498071ea61fc373a2`. A new build has a different checksum.
-- Export of a clip of 9.8 s: H.264 1920x1080 with 295 frames and AAC sound, made with the FFmpeg in the app.
+- Installer: 147,476,721 bytes, not signed, SHA-256 `96e846e8f343b89e575b7e251e75132eb21e073185dd93f6c998d03abf26ad7e`. A new build has a different checksum.
+- Export of a clip of 7.2 s: H.264 1920x1080 with 216 frames and AAC sound, made with the FFmpeg in the app.
 - The speech files came from a server on the same computer, not from the internet.
 - After the uninstall the program folder, the uninstall entry and the shortcuts were gone. The projects stayed.
+- The start screen usually came after 2 s, but twice, on the first start of a new build, after 22 and 35 s. We think that Windows was scanning the new files, but did not check.
+- Earlier runs with the speech set-up failed at the file dialog. The app had opened it; the check script confirmed it too early and could not recover. The script now closes the message that is in the way.
 
 Not tested: a clean computer, a computer without the Visual C++ runtime, a Windows N edition, the SmartScreen window, a signed build, and the speech download from the internet inside the installed app.
 
@@ -49,10 +51,10 @@ Not tested: a clean computer, a computer without the Visual C++ runtime, a Windo
 
 | | |
 |---|---|
-| Name | Creative Studio |
+| Name | ClipAide |
 | Where | `%LOCALAPPDATA%\Programs`, for the current user, without an administrator. The user can choose another folder or all users |
-| Projects and settings | `%APPDATA%\Creative Studio`. An uninstall leaves them in place, with the speech files |
-| appId | `com.aicreativeplatform.desktop`, unchanged. Users never see it. Windows and the installer use it to find an earlier version, so it must not change after the first release. If the owner wants the new name in it, change it before that release |
+| Projects and settings | `%APPDATA%\ClipAide`. An uninstall leaves them in place, with the speech files |
+| appId | `com.clipaide.desktop`, set on 26 December 2026, before any release. Users never see it. Windows and the installer use it to find an earlier version, so it must not change after the first release |
 | Sign in | Hidden, because no server is online. Setting `ACP_API_URL` brings it back; a hosted service will need a built-in address |
 
 ## FFmpeg
@@ -151,9 +153,9 @@ The build sets `publish: null` and makes no update files. Turning updates on lat
 
 ## What a lawyer must confirm before any sale
 
-1. **H.264.** Exports use the encoder in Windows. We found no statement from Microsoft that its patent licence covers another maker's paid product. Does Creative Studio need its own licence from Via LA for encoding, and for the H.264 decoder in FFmpeg and in Electron? Via LA lists no royalty for the first 100,000 units a year; is a signed licence still needed?
+1. **H.264.** Exports use the encoder in Windows. We found no statement from Microsoft that its patent licence covers another maker's paid product. Does ClipAide need its own licence from Via LA for encoding, and for the H.264 decoder in FFmpeg and in Electron? Via LA lists no royalty for the first 100,000 units a year; is a signed licence still needed?
 2. **AAC.** Exports use FFmpeg's own AAC encoder, which brings no patent licence. Via LA lists a fee per unit from the first unit. Does it apply to free downloads? Would `aac_mf`, the encoder in Windows, change the answer?
 3. **Other formats in the FFmpeg file.** The build also contains decoders and encoders that the app does not use, such as HEVC, VVC, AC-3 and OpenH264 compiled from source, which Cisco's paid licence does not cover. A smaller build of our own would remove them. Is that needed?
 4. **LGPL.** We ship separate DLLs, the licence texts, the exact source and a way to replace the files. Is that enough, with FFmpeg run as a separate program? Our terms must not forbid changing FFmpeg or studying how it works with the app.
 5. **Notices.** Is the notices file complete, given the gaps listed above?
-6. **Names.** Is "Creative Studio" free to use, and which legal name goes in the copyright line and on a certificate?
+6. **Names.** Is "ClipAide" free to use, and which legal name goes in the copyright line and on a certificate?

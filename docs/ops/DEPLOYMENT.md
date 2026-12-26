@@ -64,7 +64,7 @@ Put these in GitHub under Settings, Secrets and variables, Actions. Until they e
 |---|---|---|---|
 | `CLOUDFLARE_API_TOKEN` | secret | website and AI server | yes |
 | `CLOUDFLARE_ACCOUNT_ID` | secret | the same | yes |
-| `CLOUDFLARE_PAGES_PROJECT` | variable | name of the Pages project, if it is not `creative-studio` | no |
+| `CLOUDFLARE_PAGES_PROJECT` | variable | name of the Pages project, if it is not `clipaide` | no |
 | `AI_SERVER_URL` | variable | built into the Windows app, and used to check the server after a deploy | when the AI server runs |
 | `WINDOWS_CSC_LINK`, `WINDOWS_CSC_KEY_PASSWORD` | secret | signing the installer. Without them Windows warns people | no |
 
@@ -81,7 +81,7 @@ The AI server's own secrets (`OPENROUTER_API_KEY`, `LICENCE_SECRET`, `OWNER_TOKE
 ### The website
 
 4. Open a Cloudflare account. Do not pick a paid plan.
-5. Make the project. On your computer: `npx wrangler@4 login`, then `npx wrangler@4 pages project create creative-studio --production-branch main`. If the name is taken, choose another and set `CLOUDFLARE_PAGES_PROJECT`.
+5. Make the project. On your computer: `npx wrangler@4 login`, then `npx wrangler@4 pages project create clipaide --production-branch main`. If the name is taken, choose another and set `CLOUDFLARE_PAGES_PROJECT`.
 6. In Cloudflare, My Profile, API Tokens, make a custom token for your account only: *Cloudflare Pages: Edit*. For the AI server add *Workers Scripts: Edit* and *D1: Edit*. Store it as `CLOUDFLARE_API_TOKEN`. The account id is on the Workers and Pages page.
 7. In GitHub, Actions, run **Deploy website** with `preview`. Open the address it prints and make a short video in the editor.
 8. Fill in `apps/site/src/config.ts`: the final address, a contact address, and the privacy page once you have read it. The public deploy refuses to run before that, and `main` goes to the preview address until then.

@@ -6,7 +6,7 @@ Not set up yet. Read on 25 December 2026.
 
 | Check | Address | Kind |
 |---|---|---|
-| Website | `https://<site>/` | keyword `Creative Studio` |
+| Website | `https://<site>/` | keyword `ClipAide` |
 | Browser editor | `https://<site>/app/` | answers 200 |
 | AI server | `https://<ai server>/health` | keyword `"ok":true` |
 | API, only if the large cloud system runs | `https://<api>/health` | keyword `"database":"ok"` |

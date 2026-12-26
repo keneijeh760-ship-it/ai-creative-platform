@@ -4,7 +4,7 @@ Send this text with the installer. Fill in the two places in [brackets] first.
 
 ---
 
-Thank you for testing Creative Studio, a video editor for Windows. It is an early version, so expect faults. Keep your original clips, and do not use it yet for work with a deadline.
+Thank you for testing ClipAide, a video editor for Windows. It is an early version, so expect faults. Keep your original clips, and do not use it yet for work with a deadline.
 
 ## You need
 
@@ -56,4 +56,4 @@ And three short answers:
 
 ## Remove it
 
-Uninstall Creative Studio in the Windows settings. Your projects stay in `%APPDATA%\Creative Studio`. Delete that folder too if you do not want them. Your original clips are never deleted.
+Uninstall ClipAide in the Windows settings. Your projects stay in `%APPDATA%\ClipAide`. Delete that folder too if you do not want them. Your original clips are never deleted.

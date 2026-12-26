@@ -1,4 +1,4 @@
-# AI Creative Platform
+# ClipAide
 
 Foundation for an AI-native creative production platform: a desktop-first Electron app on a shared backend, with a Creative Project Graph, a single command bus with risk and approval, a reserve-and-settle credit ledger, model routing, durable AI workflows and private asset storage.
 
