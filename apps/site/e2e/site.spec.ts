@@ -18,7 +18,8 @@ test('every link on every page leads somewhere, and nothing scrolls sideways on 
     for (const link of await page.locator('a[href]').evaluateAll((all) => all.map((a) => (a as HTMLAnchorElement).href))) links.add(link.split('#')[0]!);
   }
   for (const link of links) {
-    const response = await request.get(link);
+    // Only asked about, not fetched, when it is elsewhere: the installer is 150 MB.
+    const response = await (link.startsWith('http://localhost') ? request.get(link) : request.head(link));
     expect(response.status(), link).toBe(200);
     // The preview server answers an unknown address with the home page or a 404. Every real page has its own title.
     if (link.endsWith('/') && !link.endsWith('4331/')) expect(await response.text(), link).not.toContain('edit video without uploading it</title>');
