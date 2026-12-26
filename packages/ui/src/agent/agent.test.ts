@@ -1,7 +1,10 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import type { PlatformAdapter } from '../platform';
+import { SessionProvider } from '../session';
 import { AgentPanel } from './AgentPanel';
 import { decisionText, money, sendingText } from './agentText';
 import type { AgentOverview, AgentTaskView } from './types';
@@ -22,7 +25,16 @@ const task = (over: Partial<AgentTaskView> = {}): AgentTaskView => ({
   costUsd: 0.002, capUsd: 0.1, models: ['openai/gpt-6-luna'], scripted: false, folders: [], createdAt: '', ...over,
 });
 const render = (value: AgentOverview | null, error: string | null = null) =>
-  renderToStaticMarkup(createElement(AgentPanel, { projectId: PROJECT, onClose: () => undefined, agents: { api: null, overview: value, error, clearError: () => undefined, run: async () => true } }));
+  renderToStaticMarkup(
+    createElement(
+      QueryClientProvider,
+      { client: new QueryClient() },
+      createElement(SessionProvider, {
+        platform: { kind: 'desktop', apiBaseUrl: '', appVersion: '' } as PlatformAdapter,
+        children: createElement(AgentPanel, { projectId: PROJECT, onClose: () => undefined, agents: { api: null, overview: value, error, clearError: () => undefined, run: async () => true } }),
+      }),
+    ),
+  );
 
 describe('agent panel', () => {
   it('says who receives what, before a task starts', () => {

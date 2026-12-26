@@ -1,6 +1,10 @@
 import { useId, useState } from 'react';
 import { Badge, Button, Field, Icon, type IconName, Notice, Select, Spinner, TextArea, TextInput } from '../components/primitives';
 import { IconButton } from '../editor/controls';
+import { SpeechSetupDialog } from '../setup/SpeechSetupDialog';
+import { useAutoSend } from '../voice/useAutoSend';
+import { useVoice } from '../voice/useVoice';
+import { VoiceStatus } from '../voice/VoiceStatus';
 import { decisionText, isOpenTask, KIND_TEXT, money, sendingText, STATUS_TEXT } from './agentText';
 import type { AgentApprovalView, AgentOverview, AgentStepView, AgentTaskStatus, AgentTaskView } from './types';
 import type { AgentsState } from './useAgents';
@@ -121,20 +125,31 @@ function NewTask({ projectId, overview, run }: { projectId: string; overview: Ag
     if (await run((api) => api.start({ projectId, instruction: text, folderIds, capUsd: cap, withoutAsking }))) setText('');
     setBusy(false);
   };
+  const autoSend = useAutoSend(() => void start());
+  const voice = useVoice((heard) => {
+    setText(heard);
+    autoSend.begin();
+  });
   return (
     <form
       className="agent-section"
       aria-label="New task"
       onSubmit={(event) => {
         event.preventDefault();
+        autoSend.stop();
         void start();
       }}
     >
       <Field label="What should the agent do?">
         {(id) => (
-          <TextArea id={id} rows={3} maxLength={4000} value={text} placeholder="Remove the silences, then export to my Exports folder" onChange={(event) => setText(event.target.value)} />
+          <TextArea id={id} rows={3} maxLength={4000} value={text} placeholder="Remove the silences, then export to my Exports folder" onChange={(event) => {
+            autoSend.stop();
+            setText(event.target.value);
+          }} />
         )}
       </Field>
+      <VoiceStatus voice={voice} left={autoSend.left} onCancelSend={autoSend.stop} />
+      {voice.needsSetup ? <SpeechSetupDialog onClose={voice.closeSetup} /> : null}
       {folders.length > 0 ? (
         <fieldset className="agent-choices">
           <legend>Folders for this task</legend>
@@ -167,6 +182,19 @@ function NewTask({ projectId, overview, run }: { projectId: string; overview: Ag
         <Button variant="primary" type="submit" busy={busy} disabled={!text.trim()}>
           Start task
         </Button>
+        {voice.available ? (
+          <IconButton
+            icon="mic"
+            label={voice.state === 'idle' ? 'Say the task' : 'Stop listening'}
+            pressed={voice.state !== 'idle'}
+            disabled={busy}
+            onClick={() => {
+              autoSend.stop();
+              if (voice.state === 'idle') void voice.start();
+              else voice.cancel();
+            }}
+          />
+        ) : null}
         <label className="agent-inline">
           Spend at most
           <Select value={cap} onChange={(event) => setCap(Number(event.target.value))}>
