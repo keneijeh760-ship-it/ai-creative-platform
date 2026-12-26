@@ -2,9 +2,9 @@
 # the script first prepares FFmpeg, the notices and the app folder. See docs/ops/RELEASE_WINDOWS.md.
 # Unsigned unless CSC_LINK and CSC_KEY_PASSWORD are set.
 # The installer finds an earlier version by this id. Changing it after a release would leave two apps installed.
-appId: com.aicreativeplatform.desktop
-productName: Creative Studio
-copyright: Copyright © 2026 Creative Studio
+appId: com.clipaide.desktop
+productName: ClipAide
+copyright: Copyright © 2026 ClipAide
 directories:
   app: dist-package/app
   output: dist-installer
@@ -47,7 +47,7 @@ mac:
   hardenedRuntime: true
   gatekeeperAssess: false
 nsis:
-  artifactName: Creative-Studio-Setup-${version}-x64.${ext}
+  artifactName: ClipAide-Setup-${version}-x64.${ext}
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true

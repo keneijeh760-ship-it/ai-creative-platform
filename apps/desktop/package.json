@@ -2,7 +2,7 @@
   "name": "@acp/desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "AI Creative Platform desktop client",
+  "description": "ClipAide desktop client",
   "main": "dist/main/main.js",
   "scripts": {
     "build:main": "node scripts/build-main.mjs",

@@ -49,11 +49,11 @@ await cp('dist', join(appFolder, 'dist'), { recursive: true });
 await writeFile(
   join(appFolder, 'package.json'),
   JSON.stringify({
-    name: 'creative-studio',
-    productName: 'Creative Studio',
+    name: 'clipaide',
+    productName: 'ClipAide',
     version: manifest.version,
-    description: 'Creative Studio video editor',
-    author: 'Creative Studio',
+    description: 'ClipAide video editor',
+    author: 'ClipAide',
     main: 'dist/main/main.js',
   }),
 );

@@ -393,7 +393,7 @@ export class LocalMediaStore {
 
   /** For problems that must not fail the call they happened in. Does not wait for the person to close it. */
   protected warn(message: string, detail: string): void {
-    void dialog?.showMessageBox({ type: 'warning', title: 'Creative Studio', message, detail, buttons: ['OK'] }).catch(() => undefined);
+    void dialog?.showMessageBox({ type: 'warning', title: 'ClipAide', message, detail, buttons: ['OK'] }).catch(() => undefined);
   }
 
   async relinkWithDialog(projectId: string, assetId: string, parent: BrowserWindow | null): Promise<LocalMediaAsset | null> {

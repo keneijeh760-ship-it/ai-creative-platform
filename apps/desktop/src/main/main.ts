@@ -556,7 +556,7 @@ function createWindow(): void {
     minHeight: 680,
     show: false,
     backgroundColor: '#0e0e0f',
-    title: 'Creative Studio',
+    title: 'ClipAide',
     webPreferences: {
       preload: join(__dirname, '..', 'preload', 'preload.js'),
       contextIsolation: true,
@@ -649,7 +649,7 @@ if (isPrimaryInstance) {
     .catch((error: unknown) => {
       const message = userFacingError(error).message;
       recordCrash('startup', error);
-      dialog.showErrorBox('Creative Studio could not start', `${message}\n\nYour projects were not changed.`);
+      dialog.showErrorBox('ClipAide could not start', `${message}\n\nYour projects were not changed.`);
       app.exit(1);
     });
 }

@@ -55,9 +55,9 @@ export function noticesText(files, ffmpegVersion) {
     });
 
   return [
-    'THIRD PARTY NOTICES FOR CREATIVE STUDIO',
+    'THIRD PARTY NOTICES FOR CLIPAIDE',
     '',
-    'Creative Studio contains the software below. Each part keeps its own licence.',
+    'ClipAide contains the software below. Each part keeps its own licence.',
     'Electron and Chromium: see LICENSE.electron.txt and LICENSES.chromium.html in the folder of the app.',
     '',
     RULE,
@@ -66,7 +66,7 @@ export function noticesText(files, ffmpegVersion) {
     RULE,
     '',
     'This software uses libraries from the FFmpeg project under the LGPLv3.',
-    'Creative Studio runs ffmpeg.exe and ffprobe.exe as separate programs. You may replace the files in',
+    'ClipAide runs ffmpeg.exe and ffprobe.exe as separate programs. You may replace the files in',
     'resources\\ffmpeg\\bin with your own build of FFmpeg, or set FFMPEG_PATH and FFPROBE_PATH to other files.',
     '',
     `Build: ${ffmpegBuild.name}`,

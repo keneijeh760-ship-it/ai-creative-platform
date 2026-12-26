@@ -33,8 +33,8 @@ const step = (text) => console.log(`${new Date().toISOString().slice(11, 19)} ${
 const powershell = join(windows, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 const dialogScript = resolve(fileURLToPath(import.meta.url), '../file-dialog.ps1');
 const uninstallKeys = () =>
-  execFileSync(powershell, ['-NoProfile', '-Command', "Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' | Where-Object { $_.DisplayName -like 'Creative Studio*' } | ForEach-Object { $_.UninstallString }"], { encoding: 'utf8' }).trim();
-assert.equal(uninstallKeys(), '', 'Creative Studio is installed on this computer already. This check would replace it.');
+  execFileSync(powershell, ['-NoProfile', '-Command', "Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' | Where-Object { $_.DisplayName -like 'ClipAide*' } | ForEach-Object { $_.UninstallString }"], { encoding: 'utf8' }).trim();
+assert.equal(uninstallKeys(), '', 'ClipAide is installed on this computer already. This check would replace it.');
 
 /** NSIS wants /D last and without quotes, even when the path has spaces. */
 function silent(program, args) {
@@ -68,7 +68,7 @@ let browser = null;
 try {
   step('Installing');
   await silent(resolve(installer), ['/S', '/currentuser', `/D=${installDir}`]);
-  const program = join(installDir, 'Creative Studio.exe');
+  const program = join(installDir, 'ClipAide.exe');
   assert.ok(existsSync(program), 'The app was not installed.');
   for (const file of ['ffmpeg/bin/ffmpeg.exe', 'ffmpeg/bin/ffprobe.exe', 'ffmpeg/LICENSE.txt', 'ffmpeg/GPL-3.0.txt', 'THIRD_PARTY_NOTICES.txt'])
     assert.ok(existsSync(join(installDir, 'resources', file)), `${file} is missing.`);
@@ -172,18 +172,18 @@ try {
     await Promise.race([new Promise((done) => app.once('exit', done)), wait(10_000)]);
     if (app.exitCode === null) app.kill();
   }
-  const uninstaller = join(installDir, 'Uninstall Creative Studio.exe');
+  const uninstaller = join(installDir, 'Uninstall ClipAide.exe');
   if (existsSync(uninstaller)) {
     step('Uninstalling');
     await silent(uninstaller, ['/currentuser', '/S']);
     // The uninstaller copies itself and goes on after the first process has ended.
-    for (let i = 0; i < 60 && (existsSync(join(installDir, 'Creative Studio.exe')) || uninstallKeys()); i += 1) await wait(1000);
+    for (let i = 0; i < 60 && (existsSync(join(installDir, 'ClipAide.exe')) || uninstallKeys()); i += 1) await wait(1000);
   }
 }
 const left = existsSync(installDir) ? readdirSync(installDir) : [];
 assert.deepEqual(left, [], `Left behind: ${left.join(', ')}`);
 assert.equal(uninstallKeys(), '', 'The uninstall entry is still there.');
 for (const folder of [join(process.env.APPDATA, 'Microsoft/Windows/Start Menu/Programs'), join(process.env.USERPROFILE, 'Desktop')])
-  assert.ok(!existsSync(join(folder, 'Creative Studio.lnk')), `A shortcut is still in ${folder}.`);
+  assert.ok(!existsSync(join(folder, 'ClipAide.lnk')), `A shortcut is still in ${folder}.`);
 assert.ok(existsSync(join(userData, 'Projects')), 'The projects of the user must stay after an uninstall.');
 step('Uninstalled. The projects are still there. All checks passed.');

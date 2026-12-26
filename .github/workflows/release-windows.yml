@@ -107,4 +107,4 @@ jobs:
 
           SHA256SUMS.txt has the checksum of the installer.
           EOF
-          gh release create "$TAG" --verify-tag --draft --title "Creative Studio $TAG" --notes-file notes.md release/*
+          gh release create "$TAG" --verify-tag --draft --title "ClipAide $TAG" --notes-file notes.md release/*
