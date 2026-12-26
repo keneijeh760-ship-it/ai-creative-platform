@@ -1,0 +1,8 @@
+{
+	admin off
+}
+
+{$API_ADDRESS} {
+	encode zstd gzip
+	reverse_proxy api:4000
+}

@@ -43,6 +43,8 @@ function includeEditor(): Plugin {
     },
     closeBundle() {
       cpSync(editor, join(root, 'dist/app'), { recursive: true });
+      // Hosts look for /404.html. Without it, Cloudflare Pages answers an unknown address with the home page.
+      cpSync(join(root, 'dist/404/index.html'), join(root, 'dist/404.html'));
       if (!site.url) return;
       const urls = Object.keys(pages).filter((path) => path !== '404').map((path) => `<url><loc>${site.url}/${path ? `${path}/` : ''}</loc></url>`);
       writeFileSync(join(root, 'dist/sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.join('')}</urlset>`);

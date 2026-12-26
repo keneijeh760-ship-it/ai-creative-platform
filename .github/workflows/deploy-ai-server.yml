@@ -1,0 +1,103 @@
+name: Deploy AI server
+
+# Sends apps/ai-server to Cloudflare Workers (free plan), with its database migrations first.
+# Runs by hand from main, or after CI passed on main. It does nothing, and stays green, until the two Cloudflare
+# secrets exist and wrangler.jsonc names a real database.
+# The AI provider key is not here: it is stored in Cloudflare with "wrangler secret put". See docs/ops/AI_SERVER.md.
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-ai-server
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # Named, so that a failure before a pipe also stops the step.
+    shell: bash
+
+env:
+  WRANGLER: wrangler@4.177.0
+  FOLDER: apps/ai-server
+  DATABASE: creative-studio-ai
+
+jobs:
+  deploy:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ai-server
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - name: Decide whether it can go
+        id: plan
+        env:
+          HAS_SECRETS: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          reason=
+          if [ "$HAS_SECRETS" != true ]; then
+            reason="the secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are not set"
+          elif [ ! -f "$FOLDER/wrangler.jsonc" ]; then
+            reason="there is no $FOLDER/wrangler.jsonc"
+          elif grep -q '00000000-0000-0000-0000-000000000000' "$FOLDER/wrangler.jsonc"; then
+            reason="database_id in $FOLDER/wrangler.jsonc is still the placeholder"
+          elif [ "$EVENT" = workflow_run ] && [ "$(git rev-parse HEAD)" != "$(git ls-remote origin refs/heads/main | cut -f1)" ]; then
+            reason="main has a newer commit, which gets its own run"
+          fi
+          if [ -n "$reason" ]; then
+            echo "Not deployed: $reason." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        if: steps.plan.outputs.go == 'true'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.plan.outputs.go == 'true'
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile --filter "@acp/ai-server..."
+        if: steps.plan.outputs.go == 'true'
+      - name: Update the database, then the server
+        if: steps.plan.outputs.go == 'true'
+        id: send
+        working-directory: ${{ env.FOLDER }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          npx --yes "$WRANGLER" d1 migrations apply "$DATABASE" --remote
+          npx --yes "$WRANGLER" deploy | tee "$RUNNER_TEMP/deploy.log"
+          url=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' "$RUNNER_TEMP/deploy.log" | head -1 || true)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Ask the server if it is well
+        if: steps.plan.outputs.go == 'true'
+        env:
+          # Set the variable AI_SERVER_URL once the server's own secrets are stored. From then on a bad answer fails.
+          KNOWN: ${{ vars.AI_SERVER_URL }}
+          PRINTED: ${{ steps.send.outputs.url }}
+        run: |
+          url=${KNOWN:-$PRINTED}
+          for _ in 1 2 3 4 5 6; do
+            answer=$(curl -sS --max-time 15 "${url%/}/health" || true)
+            if grep -qE '"ok": ?true' <<< "$answer"; then echo "Well: $url" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+            sleep 5
+          done
+          echo "Sent, but $url/health does not say ok. Are LICENCE_SECRET and OWNER_TOKEN stored in Cloudflare?" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ -z "$KNOWN" ]
