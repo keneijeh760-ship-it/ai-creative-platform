@@ -226,7 +226,8 @@ describe('compileComposition with real FFmpeg', { timeout: 60_000 }, () => {
     // A wide source: red on the left half, blue on the right half.
     await lavfi('halves.mp4', [
       ...['-f', 'lavfi', '-i', 'color=c=red:s=160x90:r=30:d=1,drawbox=x=80:w=80:h=90:c=blue:t=fill'],
-      ...['-c:v', 'libx264', '-pix_fmt', 'yuv420p'],
+      ...(await softwareH264Args()),
+      ...['-pix_fmt', 'yuv420p'],
     ]);
     for (const shape of FRAME_SHAPES) {
       const width = shape.width / 6;
