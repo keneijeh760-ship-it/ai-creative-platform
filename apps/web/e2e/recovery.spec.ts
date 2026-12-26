@@ -63,7 +63,7 @@ test('the assistant splits a clip with built-in rules and says it is not AI', as
   await createProject(page, 'Rules');
   await importFiles(page, [await makeCountedVideo(join(dir, 'counted.mp4'), 4)]);
   await addToTimeline(page, 'counted.mp4');
-  await expect(page.getByText(/not an AI model/).first()).toBeVisible();
+  await expect(page.getByText(/built-in rules, which are not AI/).first()).toBeVisible();
   await page.getByRole('textbox', { name: 'Ask the assistant to edit' }).fill('Split at 1 second');
   await page.keyboard.press('Enter');
   await page.getByRole('button', { name: /^Apply/ }).first().click();

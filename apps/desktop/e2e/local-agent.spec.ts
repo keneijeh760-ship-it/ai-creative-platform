@@ -83,7 +83,23 @@ test('a proposal made before another edit is refused', async () => {
 
 test('mock output is labelled as mock', async () => {
   await ask('Keep from 1s to 3s');
-  await expect(assistant().getByText('Mock planner, not AI')).toBeVisible();
+  await expect(assistant().getByText('Built-in rules, not AI')).toBeVisible();
+});
+
+test('full auto is explained once, then applies an edit without a question', async () => {
+  const before = await bridge(page, 'getLocalProjectContent', projectId);
+  await assistant().getByRole('button', { name: 'How it works: Quick edit' }).click();
+  await page.getByRole('menuitemradio', { name: /^Full auto/ }).click();
+  await page.getByRole('dialog', { name: 'Turn on Full auto?' }).getByRole('button', { name: 'Turn on' }).click();
+  await send('Keep from 1s to 3s');
+  await expect(assistant().getByText('Applied to the timeline')).toBeVisible({ timeout: 30_000 });
+  await expect(assistant().getByText('Built-in rules, not AI')).toBeVisible();
+  expect((await bridge(page, 'getLocalProjectContent', projectId)).revision).toBe(before.revision + 1);
+  await assistant().getByRole('button', { name: 'Undo this edit' }).click();
+  await expect(assistant().getByText('Applied, then undone.')).toBeVisible();
+  await page.reload();
+  await openProject(page, 'Assistant');
+  await expect(assistant().getByRole('button', { name: 'How it works: Full auto' })).toBeVisible();
 });
 
 test('a request it cannot carry out gets a plain answer and changes nothing', async () => {

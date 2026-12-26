@@ -18,7 +18,7 @@ mkdirSync(folder, { recursive: true });
 const provider = new FakeProvider();
 const paystack = new FakePaystack();
 const callbacks = new Map<string, { url: string; amount: number }>();
-const env = { ...settings({ PUBLIC_URL: address, SITE_ORIGIN: '' }), DB: openDatabase(process.env.DB_FILE ?? `${folder}local.sqlite`) } as Env;
+const env = { ...settings({ PUBLIC_URL: address, SITE_ORIGIN: '', ...(process.env.USER_DAY_USD ? { USER_DAY_USD: process.env.USER_DAY_USD } : {}) }), DB: openDatabase(process.env.DB_FILE ?? `${folder}local.sqlite`) } as Env;
 const outside = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input);
   if (url.startsWith('https://ai-gateway.vercel.sh/')) return provider.answer(url, init);

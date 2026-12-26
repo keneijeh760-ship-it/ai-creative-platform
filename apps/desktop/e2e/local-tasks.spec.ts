@@ -46,11 +46,19 @@ let folder: string;
 let projectId: string;
 let env: Record<string, string>;
 
-const drawer = () => page.getByRole('region', { name: 'Agents', exact: true });
-const questions = () => drawer().getByRole('region', { name: 'Questions from agents' });
-const question = (title: RegExp) => questions().getByRole('article', { name: title });
-const task = (name: RegExp) => drawer().getByRole('article', { name });
-const tasks = () => drawer().getByRole('article', { name: /^Task: / });
+const panel = () => page.getByRole('region', { name: 'Assistant', exact: true });
+const question = (title: RegExp) => panel().getByRole('group', { name: title });
+const task = (name: RegExp) => panel().getByRole('article', { name });
+const tasks = () => panel().getByRole('article', { name: /^Task: / });
+const folderChip = () => page.getByRole('button', { name: /^Folder Client work/ });
+const allowFolder = async (write: boolean) => {
+  await panel().getByRole('button', { name: 'Give it a folder' }).click();
+  await expect(folderChip()).toHaveAccessibleName('Folder Client work, read only');
+  if (!write) return;
+  await folderChip().click();
+  await page.getByRole('menuitemradio', { name: 'May change files' }).click();
+  await expect(folderChip()).toHaveAccessibleName('Folder Client work, may change files');
+};
 const shot = async (name: string) => {
   if (process.env.ACP_E2E_SHOTS) await page.screenshot({ path: join(process.env.ACP_E2E_SHOTS, `${name}.png`) });
 };
@@ -73,8 +81,8 @@ async function stubSystem(allowChanges: boolean): Promise<void> {
 }
 
 async function start(text: string): Promise<void> {
-  await drawer().getByRole('textbox', { name: 'What should the agent do?' }).fill(text);
-  await drawer().getByRole('button', { name: 'Start task' }).click();
+  await panel().getByRole('textbox', { name: 'Ask the assistant to edit' }).fill(text);
+  await panel().getByRole('button', { name: 'Send', exact: true }).click();
 }
 
 test.beforeEach(async () => {
@@ -110,38 +118,37 @@ test.afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-test('two agents work side by side, ask first, and the app checks the results', async () => {
-  await page.getByRole('button', { name: 'Agents', exact: true }).click();
-  await expect(drawer().getByText('Test model, not AI')).toBeVisible();
+test('jobs ask first in the conversation, and the app checks the results', async () => {
+  await expect(panel().getByText('Test model, not AI')).toBeVisible();
+  await expect(panel().getByRole('button', { name: 'How it works: Agent' })).toBeVisible();
   await shot('1-start');
-  await drawer().getByRole('button', { name: 'Allow a folder' }).click();
-  await expect(drawer().getByRole('combobox', { name: 'Access to Client work' })).toHaveValue('read');
-  await drawer().getByRole('combobox', { name: 'Access to Client work' }).selectOption('write');
-  await expect(drawer().getByRole('combobox', { name: 'Access to Client work' })).toHaveValue('write');
+  await allowFolder(true);
 
-  await start('Remove the silences and export the video to Client work');
-  await start('Write a description from my notes');
-  await expect(question(/Make \d+ edits? to the timeline/)).toBeVisible();
-  await expect(question(/Send the text of Client work\/notes\.txt/)).toBeVisible();
-  await expect(page.getByRole('button', { name: /Agents 2 questions/ })).toBeVisible();
-  await question(/Send the text/).getByText('Text that would be sent').click();
-  await shot('2-questions');
   const before = await bridge(page, 'getLocalProjectContent', projectId);
+  await start('Remove the silences and export the video to Client work');
+  await expect(question(/Make \d+ edits? to the timeline/)).toBeVisible();
+  await page.getByRole('button', { name: 'Assistant panel', exact: true }).click();
+  await page.getByRole('button', { name: '1 question' }).click();
+  await question(/Make \d+ edits? to the timeline/).getByRole('button', { name: 'Allow', exact: true }).click();
+  await question(/Export the timeline to Client work\/short cut\.mp4/).getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(task(/Remove the silences/).getByText('Done', { exact: true })).toBeVisible({ timeout: 90_000 });
+  await task(/Remove the silences/).getByText('3 steps').click();
+  await expect(task(/Remove the silences/).getByText(/The video opens and is/)).toBeVisible();
 
-  await question(/Make \d+ edits? to the timeline/).getByRole('button', { name: 'Allow once' }).click();
-  await question(/Send the text/).getByRole('button', { name: 'Allow once' }).click();
-  await question(/Export the timeline to Client work\/short cut\.mp4/).getByRole('button', { name: 'Allow once' }).click();
-  await question(/Create Client work\/description\.txt/).getByRole('button', { name: 'Allow once' }).click();
+  await start('Write a description from my notes');
+  await expect(question(/Let the AI read Client work\/notes\.txt/)).toBeVisible();
+  await question(/Let the AI read/).getByText('Text that would be sent').click();
+  await shot('2-questions');
+  await question(/Let the AI read/).getByRole('button', { name: 'Allow', exact: true }).click();
+  await question(/Create Client work\/description\.txt/).getByRole('button', { name: 'Allow', exact: true }).click();
   const remove = question(/Move Client work\/old draft\.txt to the recycle bin/);
   await expect(remove).toBeVisible();
-  await expect(remove.getByText(/This task has read Client work\/notes\.txt/)).toBeVisible();
-  await expect(remove.getByRole('button', { name: /Allow for this task|Always allow/ })).toHaveCount(0);
+  await expect(remove.getByText(/The AI has read Client work\/notes\.txt/)).toBeVisible();
+  await expect(remove.getByRole('button', { name: /Allow for this job|Always allow/ })).toHaveCount(0);
   await shot('3-delete-question');
   await remove.getByRole('button', { name: "Don't allow" }).click();
 
-  await expect(task(/Write a description/).getByText('Finished', { exact: true })).toBeVisible();
-  await expect(task(/Remove the silences/).getByText('Finished', { exact: true })).toBeVisible({ timeout: 90_000 });
-  await expect(task(/Remove the silences/).getByText(/The video opens and is/)).toBeVisible();
+  await expect(task(/Write a description/).getByText('Done', { exact: true })).toBeVisible();
   await shot('4-finished');
 
   expect(existsSync(join(folder, 'old draft.txt'))).toBe(true);
@@ -159,18 +166,15 @@ test('two agents work side by side, ask first, and the app checks the results', 
   expect(overview).toContain('Paths must not contain');
 
   // The whole agent edit is one step in the ordinary history.
-  await drawer().getByRole('button', { name: 'Close agents' }).click();
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect.poll(async () => allClips(await bridge(page, 'getLocalProjectContent', projectId))).toEqual(allClips(before));
 });
 
 test('a task survives closing the app and does not repeat what it did', async () => {
-  await page.getByRole('button', { name: 'Agents', exact: true }).click();
-  await drawer().getByRole('button', { name: 'Allow a folder' }).click();
-  await drawer().getByRole('combobox', { name: 'Access to Client work' }).selectOption('write');
+  await allowFolder(true);
   await start('Write a description from my notes');
-  await question(/Send the text/).getByRole('button', { name: 'Allow once' }).click();
-  await question(/Create Client work\/description\.txt/).getByRole('button', { name: 'Allow once' }).click();
+  await question(/Let the AI read/).getByRole('button', { name: 'Allow', exact: true }).click();
+  await question(/Create Client work\/description\.txt/).getByRole('button', { name: 'Allow', exact: true }).click();
   await expect(question(/recycle bin/)).toBeVisible();
   await app.close();
   await writeFile(join(folder, 'description.txt'), 'edited by hand');
@@ -178,60 +182,78 @@ test('a task survives closing the app and does not repeat what it did', async ()
   ({ app, page } = await launchApp(userData, { env }));
   await stubSystem(true);
   await openProject(page, 'Talk');
-  await page.getByRole('button', { name: 'Agents', exact: true }).click();
   const paused = task(/Write a description/);
-  await expect(paused.getByText('Paused', { exact: true })).toBeVisible();
-  await expect(questions()).toHaveCount(0);
+  await expect(paused.getByText('The app was closed while this task was running.')).toBeVisible();
+  await expect(question(/\?$/)).toHaveCount(0);
   await shot('5-after-restart');
   await paused.getByRole('button', { name: 'Continue' }).click();
   await question(/recycle bin/).getByRole('button', { name: 'Move to recycle bin' }).click();
-  await expect(paused.getByText('Finished', { exact: true })).toBeVisible();
+  await expect(paused.getByText('Done', { exact: true })).toBeVisible();
   expect(existsSync(join(folder, 'old draft.txt'))).toBe(false);
   expect(await readFile(join(folder, 'description.txt'), 'utf8')).toBe('edited by hand');
 });
 
 test('stopping a task and taking a folder away work at once', async () => {
-  await page.getByRole('button', { name: 'Agents', exact: true }).click();
-  await drawer().getByRole('button', { name: 'Allow a folder' }).click();
+  await allowFolder(false);
   await start('Write a description from my notes');
-  await expect(question(/Send the text/)).toBeVisible();
-  await task(/Write a description/).getByRole('button', { name: 'Stop' }).click();
-  await expect(task(/Write a description/).getByText('Cancelled', { exact: true })).toBeVisible();
-  await expect(questions()).toHaveCount(0);
-  await drawer().getByRole('button', { name: 'Stop allowing Client work' }).click();
-  await expect(drawer().getByRole('combobox', { name: 'Access to Client work' })).toHaveCount(0);
+  await expect(question(/Let the AI read/)).toBeVisible();
+  await panel().getByRole('button', { name: 'Stop request' }).click();
+  await expect(task(/Write a description/).getByText('Stopped. What was already done is kept.')).toBeVisible();
+  await expect(question(/\?$/)).toHaveCount(0);
+  await folderChip().click();
+  await page.getByRole('menuitem', { name: 'Stop using Client work' }).click();
+  await expect(folderChip()).toHaveCount(0);
 
   // The window cannot reach a protected place or give itself access to change files.
   await app.evaluate(({ dialog, app: main }) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [main.getPath('userData')] })) as typeof dialog.showOpenDialog;
   });
-  await drawer().getByRole('button', { name: 'Allow a folder' }).click();
-  await expect(drawer().getByRole('alert')).toContainText('agents cannot use it');
+  await panel().getByRole('button', { name: 'Give it a folder' }).click();
+  await expect(panel().getByRole('alert')).toContainText('agents cannot use it');
   await stubSystem(false);
-  await drawer().getByRole('button', { name: 'Allow a folder' }).click();
-  await drawer().getByRole('combobox', { name: 'Access to Client work' }).selectOption('write');
-  await expect(drawer().getByRole('combobox', { name: 'Access to Client work' })).toHaveValue('read');
+  await allowFolder(false);
+  await folderChip().click();
+  await page.getByRole('menuitemradio', { name: 'May change files' }).click();
+  await expect(folderChip()).toHaveAccessibleName('Folder Client work, read only');
+});
+
+test('in full auto a whole job runs without a question, and the bin holds what was deleted', async () => {
+  await allowFolder(true);
+  await panel().getByRole('button', { name: 'How it works: Agent' }).click();
+  await shot('8-modes');
+  await page.getByRole('menuitemradio', { name: /^Full auto/ }).click();
+  const explain = page.getByRole('dialog', { name: 'Turn on Full auto?' });
+  await expect(explain.getByText(/go to the recycle bin/)).toBeVisible();
+  await shot('9-full-auto');
+  await explain.getByRole('button', { name: 'Turn on' }).click();
+  await start('Write a description from my notes');
+  await expect(task(/Write a description/).getByText('Done', { exact: true })).toBeVisible();
+  await expect(question(/\?$/)).toHaveCount(0);
+  expect(await readFile(join(folder, 'description.txt'), 'utf8')).toContain('A short talk about light.');
+  expect(existsSync(join(folder, 'old draft.txt'))).toBe(false);
+  expect(existsSync(join(folder, 'old draft.txt.binned'))).toBe(true);
+  expect(existsSync(join(root, 'private.txt'))).toBe(true);
+  await expect(panel()).not.toContainText('$');
 });
 
 test('a task can be spoken, and it starts by itself after a moment to cancel', async () => {
   test.skip(!process.env.WHISPER_MODEL, 'Set WHISPER_PATH and WHISPER_MODEL.');
   test.setTimeout(120_000);
   await speak(page, userData, ['Write a description from my notes.']);
-  await page.getByRole('button', { name: 'Agents', exact: true }).click();
-  await drawer().getByRole('button', { name: 'Say the task' }).click();
-  await expect(drawer().getByText(/Sending in \d/)).toBeVisible({ timeout: 40_000 });
+  await panel().getByRole('button', { name: 'Talk to the assistant' }).click();
+  await expect(panel().getByText(/Sending in \d/)).toBeVisible({ timeout: 40_000 });
   await expect(tasks()).toHaveCount(0);
   await expect(task(/Write a description/)).toBeVisible();
   expect(await openMicrophones(page)).toBe(0);
 });
 
-test('without a key the window says that AI is not set up', async () => {
+test('without AI the panel says so and offers only what works', async () => {
   await app.close();
   ({ app, page } = await launchApp(userData, { env: { ACP_LOCAL_DIRECTOR_MODE: 'mock', ACP_AGENT_SCRIPTED_MODEL: '', OPENROUTER_API_KEY: '', AI_GATEWAY_API_KEY: '', VERCEL_OIDC_TOKEN: '' } }));
   await openProject(page, 'Talk');
-  await page.getByRole('button', { name: 'Agents', exact: true }).click();
-  await expect(drawer().getByText(/AI is not set up on this computer/)).toBeVisible();
-  await expect(drawer().getByRole('button', { name: 'Start task' })).toHaveCount(0);
+  await expect(panel().getByText(/AI is not on\. Simple edits are done by built-in rules, which are not AI/)).toBeVisible();
+  await expect(panel().getByRole('button', { name: 'Give it a folder' })).toHaveCount(0);
+  await expect(panel().getByRole('button', { name: 'How it works: Quick edit' })).toBeVisible();
   await shot('6-not-set-up');
 });
 
@@ -269,8 +291,9 @@ test('the assistant tries rules first, then the small model with few small frame
   await bridge(page, 'runLocalEditAgent', projectId, 'give the talk a bit more life', { playheadSeconds: 1 });
   expect(await sent()).toHaveLength(1);
 
-  await page.getByRole('button', { name: 'Agents', exact: true }).click();
-  await expect(drawer().getByText(/\$0\.00025 of \$0\.50 used today/)).toBeVisible();
-  await expect(drawer().getByText(/go to OpenAI or Anthropic through OpenRouter/)).toBeVisible();
-  await shot('7-assistant-cost');
+  const spending = JSON.stringify(await readFile(join(userData, 'agents', 'spending.jsonl'), 'utf8'));
+  expect(spending).toContain('settle');
+  await expect(panel().getByText(/The AI sees your request, the timeline and a few small pictures/)).toBeVisible();
+  await expect(panel()).not.toContainText(/\$|gpt|OpenRouter/);
+  await shot('7-assistant');
 });
