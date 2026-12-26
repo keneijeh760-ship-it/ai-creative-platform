@@ -18,7 +18,7 @@ export interface Site {
   legal: {
     /** The date a lawyer approved the page, such as '10 January 2027'. `null` is a draft, which a normal build leaves out. */
     approved: { terms: string | null; refunds: string | null; privacy: string | null };
-    seller: { legalName: string; registration: string; address: string } | null;
+    seller: { legalName: string; registration: string | null; address: string } | null;
     refundDays: number | null;
     paymentCompany: string;
     hostingCompany: string | null;
@@ -34,14 +34,14 @@ export const site: Site = {
   /** Shown on the support page and in the three legal pages. */
   supportEmail: null,
   /** A promise about answers that you can keep, such as 'within two working days'. */
-  replyTime: null,
+  replyTime: 'within two working days',
 
   /** The price of the plan with AI, as customers should read it: 'N5,000 a month'. */
   price: 'N5,200 a month',
   /** 'automatic' when the card is charged again each period, 'manual' when the customer pays again by hand. It must match the checkout. */
   renewal: 'automatic',
   /** The limit on AI use in the paid plan, in words a customer can check: '100 agent tasks a month'. It must match the server. */
-  aiAllowance: null,
+  aiAllowance: 'about 500 requests to the assistant a month',
   /** Where Subscribe leads. The button also needs a price, an AI limit and three approved legal pages. */
   checkoutUrl: null,
 
@@ -56,9 +56,9 @@ export const site: Site = {
 
   legal: {
     approved: { terms: null, refunds: null, privacy: null },
-    seller: null,
+    seller: { legalName: 'LIPAID', registration: null, address: 'Lagos, Nigeria' },
     /** Days in which a customer can ask for the money back for any reason. */
-    refundDays: null,
+    refundDays: 7,
     paymentCompany: 'Paystack',
     hostingCompany: null,
     /** How long each kind of record is kept, such as 'until you close the account, then 30 days'. */

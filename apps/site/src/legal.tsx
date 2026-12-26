@@ -16,7 +16,7 @@ const Contact = ({ site }: { site: Site }) => (site.supportEmail ? <a href={`mai
 const Seller = ({ site: { legal, name } }: { site: Site }) =>
   legal.seller ? (
     <>
-      {name} is sold by {legal.seller.legalName}, {legal.seller.registration}, {legal.seller.address}.
+      {name} is sold by {legal.seller.legalName}, {legal.seller.registration ?? <Missing>registration number</Missing>}, {legal.seller.address}.
     </>
   ) : (
     <>
@@ -218,14 +218,14 @@ export const privacy = legalPage(
         </p>
         <h3>In the Windows app</h3>
         <p>
-          Projects are kept in a folder on your computer, and your media stays where it is. Speech is turned into text on your computer, and the text is kept there. The app also keeps a record there of what agents did and what AI cost. We cannot see any of this.
+          Projects are kept in a folder on your computer, and your media stays where it is. Speech is turned into text on your computer, and the text is kept there. In voice mode the microphone is on only while the app shows that it is listening, and the recording is deleted as soon as it is written down. The app also keeps a record there of what agents did and what AI cost. We cannot see any of this.
         </p>
 
         <h2>What is sent when you use AI</h2>
         <p>Nothing is sent to an AI company until you make a request with AI on. Then these go out:</p>
         <List
           items={[
-            'What you typed',
+            'What you typed or said, as text',
             'The timeline: tracks, clips, their times and settings',
             'Names of clips and files, and names inside a folder when an agent looks in it. A name can contain personal details.',
             'With the assistant: small still pictures taken from your clips. They can show faces.',
