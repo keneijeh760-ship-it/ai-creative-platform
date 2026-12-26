@@ -69,11 +69,13 @@ export function parseWhisperWords(json: unknown): TranscriptWord[] {
 
 /** Whisper stretches words over the silence around them. The measured silences give the true edges back. */
 export function fitWordsToSound(words: readonly TranscriptWord[], silences: readonly { startSeconds: number; endSeconds: number }[]): TranscriptWord[] {
-  return words.map((word, i) => {
+  const fitted: TranscriptWord[] = [];
+  const fit = (word: TranscriptWord, i: number): TranscriptWord => {
     let { startSeconds, endSeconds } = word;
     const around = silences.find((silence) => silence.startSeconds <= startSeconds && silence.endSeconds >= endSeconds);
     if (around) {
-      const opens = i === 0 || /[.!?,]["')]?$/.test(words[i - 1]!.text);
+      // Words stay in order: when the word before was moved past this silence, this one follows it.
+      const opens = i === 0 || /[.!?,]["')]?$/.test(words[i - 1]!.text) || fitted[i - 1]!.startSeconds >= around.endSeconds;
       const edge = opens ? around.endSeconds : around.startSeconds;
       return { ...word, startSeconds: edge, endSeconds: edge };
     }
@@ -86,7 +88,9 @@ export function fitWordsToSound(words: readonly TranscriptWord[], silences: read
       }
     }
     return { ...word, startSeconds, endSeconds };
-  });
+  };
+  words.forEach((word, i) => fitted.push(fit(word, i)));
+  return fitted;
 }
 
 /** One line per sentence. A long pause also ends a line, so a broken-off take stands alone. */
@@ -118,7 +122,7 @@ export function toCaptions(words: readonly TranscriptWord[], clip: { inPointSeco
     const joins = last && count < maxWords && last.text.length + word.text.length < maxCharacters && startSeconds - last.endSeconds < 0.5 && !/[.!?,]$/.test(last.text);
     if (joins) {
       last.text += ` ${word.text}`;
-      last.endSeconds = endSeconds;
+      last.endSeconds = Math.max(last.endSeconds, endSeconds);
       count += 1;
     } else {
       cues.push({ startSeconds, endSeconds, text: word.text });
@@ -126,12 +130,10 @@ export function toCaptions(words: readonly TranscriptWord[], clip: { inPointSeco
     }
   }
   // Each caption stays until the next one when the gap is short, so the text does not flicker.
-  return cues
-    .map((cue, i) => {
-      const next = cues[i + 1]?.startSeconds ?? clip.durationSeconds;
-      return { ...cue, endSeconds: Math.min(clip.durationSeconds, next - cue.endSeconds < 0.6 ? next : cue.endSeconds + 0.2) };
-    })
-    .filter((cue) => cue.endSeconds > cue.startSeconds);
+  return cues.map((cue, i) => {
+    const next = cues[i + 1]?.startSeconds ?? clip.durationSeconds;
+    return { ...cue, endSeconds: Math.max(cue.startSeconds, Math.min(clip.durationSeconds, next - cue.endSeconds < 0.6 ? next : cue.endSeconds + 0.2)) };
+  });
 }
 
 const MAX_CUES = 500;
@@ -139,7 +141,7 @@ const MAX_CUE_CHARACTERS = 200;
 
 const FLASH_SECONDS = 0.3;
 
-/** A word such as "First," can be over before anyone has read it, so it is shown with the words after it. */
+/** A word such as "First," can be over before anyone has read it, so it is shown with the words after it. No word is left out. */
 function joinFlashes(cues: readonly CaptionLine[]): CaptionLine[] {
   const joined: CaptionLine[] = [];
   for (const cue of cues) {
@@ -147,6 +149,15 @@ function joinFlashes(cues: readonly CaptionLine[]): CaptionLine[] {
     if (last && last.endSeconds - last.startSeconds < FLASH_SECONDS && cue.startSeconds - last.endSeconds < 0.05)
       Object.assign(last, { text: `${last.text} ${cue.text}`, endSeconds: cue.endSeconds });
     else joined.push({ ...cue });
+  }
+  // Nothing comes after the last one, so without any length it goes with the words before it.
+  const last = joined.at(-1);
+  if (last && last.endSeconds <= last.startSeconds) {
+    const before = joined.at(-2);
+    if (before) {
+      joined.pop();
+      Object.assign(before, { text: `${before.text} ${last.text}`, endSeconds: last.endSeconds });
+    } else last.startSeconds = Math.max(0, last.endSeconds - FLASH_SECONDS);
   }
   return joined;
 }
