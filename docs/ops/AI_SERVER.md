@@ -2,7 +2,7 @@
 
 `apps/ai-server` holds the AI provider key, knows who has paid, and keeps the spending limits. The key is never in the app or the browser.
 
-**State on 25 December 2026: written and tested on this computer only.** It is not deployed. No real AI model, no real Paystack account and no real mail service has been used with it. The tests use made-up ones. Paystack works in test mode only.
+**State on 25 December 2026: written and tested on this computer only.** It is not deployed. No real AI model, no real Paystack account and no real mail service has been used with it. The tests use made-up ones. The server also ran in Cloudflare's own runtime on this computer (`npx tsx scripts/check-worker.ts` in `apps/ai-server`): racing calls, a wrong signature, repeated payment reports, the key page and the owner summary passed there. Paystack works in test mode only.
 
 ## How a request travels
 
