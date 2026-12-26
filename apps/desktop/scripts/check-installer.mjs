@@ -1,3 +1,4 @@
+/* global document, setTimeout */
 /**
  * Installs the finished installer for the current user, uses the app as a person would, and uninstalls it:
  *   node scripts/check-installer.mjs <installer.exe> <empty work folder> <clip.mp4> [folder with the two speech files]

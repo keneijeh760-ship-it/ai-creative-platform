@@ -18,7 +18,7 @@ const model = randomBytes(3_000_000);
 
 type Mode = 'normal' | 'cut' | 'corrupt' | 'no-ranges' | 'silent' | 'error';
 let mode: Mode = 'normal';
-let cutAt = 1_000_000;
+const cutAt = 1_000_000;
 let ranges: string[] = [];
 let server: Server;
 let base = '';
@@ -116,7 +116,8 @@ test('goes on from where a broken connection stopped, also after a restart', { s
   const stopped = await first.go();
   assert.equal(stopped.phase, 'paused');
   assert.ok(stopped.error);
-  assert.equal(await findTranscriber({ WHISPER_MODEL: first.setup.model }), null, 'an unfinished model is never used');
+  setInstalledTranscriber({ program: first.setup.program, model: first.setup.model });
+  assert.equal(await findTranscriber({}), null, 'an unfinished model is never used');
   const arrived = stopped.receivedBytes - zip.length;
   assert.ok(arrived > 0 && arrived < model.length);
 
