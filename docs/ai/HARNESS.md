@@ -119,4 +119,4 @@ Small models often get tool calls wrong, so the answer is held to the tools' own
 
 ## Speech to text
 
-Set `WHISPER_PATH` to whisper.cpp's `whisper-cli` and `WHISPER_MODEL` to a model file such as `ggml-base.en.bin`. Transcripts are kept in the app's cache, one for each file. The app does not install either yet.
+Set `WHISPER_PATH` to whisper.cpp's `whisper-cli` and `WHISPER_MODEL` to a model file such as `ggml-base.en.bin`. Transcripts are kept in the app's cache, one for each file. Without them, the Windows app uses the files that the user downloaded from **About, Set up speech recognition** (`docs/ops/RELEASE_WINDOWS.md`).

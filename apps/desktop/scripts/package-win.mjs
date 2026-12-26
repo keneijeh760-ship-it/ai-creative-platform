@@ -3,7 +3,7 @@
  * --dir stops after the unpacked app, which is faster for a check. See docs/ops/RELEASE_WINDOWS.md.
  */
 import { createHash } from 'node:crypto';
-import { copyFile, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -58,13 +58,21 @@ await writeFile(
   }),
 );
 
+const resources = join(desktop, 'dist-installer', 'win-unpacked', 'resources');
+await rm(join(desktop, 'dist-installer', 'win-unpacked'), { recursive: true, force: true });
 const artifacts = await buildInstaller({
   projectDir: desktop,
   win: process.argv.includes('--dir') ? ['dir'] : ['nsis'],
   x64: true,
   publish: 'never',
-  config: { extends: join(desktop, 'electron-builder.yml'), electronVersion: require('electron/package.json').version },
+  config: {
+    extends: join(desktop, 'electron-builder.yml'),
+    electronVersion: require('electron/package.json').version,
+    // False means that there are no packages to collect. Without it electron-builder finds and copies our build tools.
+    beforeBuild: async () => false,
+  },
 });
+if ((await stat(join(resources, 'app.asar'))).size > 10_000_000) throw new Error('app.asar is larger than our own code. Something else was packed.');
 for (const file of artifacts.filter((path) => path.endsWith('.exe'))) {
   const hash = createHash('sha256').update(await readFile(file)).digest('hex');
   await writeFile(`${file}.sha256`, `${hash}  ${file.split(/[\\/]/).at(-1)}\n`);

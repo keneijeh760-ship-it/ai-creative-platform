@@ -34,6 +34,10 @@ pnpm --filter @acp/desktop check:installer <installer.exe> <empty folder> <clip.
 
 It installs for the current user into that folder, starts the app with only the Windows folders on PATH, imports the clip and exports it through the real windows, and uninstalls. It fails if anything stays behind or if the user's projects are gone. The last argument is a folder with `whisper-bin-x64.zip` and `ggml-base.en.bin`; with it the check also downloads, cancels and continues the speech set-up.
 
+### Last result
+
+@@RESULT@@
+
 ## What gets installed
 
 | | |
@@ -64,7 +68,15 @@ BtbN deletes daily builds after about two weeks and keeps the last build of a mo
 
 The app used `libx264`, which is GPL. The LGPL build does not have it. The app now asks FFmpeg what it has: with `libx264` present, as on a developer's computer, it uses that; otherwise it uses `h264_mf`, the H.264 encoder that is part of Windows. Sound uses FFmpeg's own AAC encoder.
 
-@@ENCODER@@
+Measured on 25 and 26 December 2026 on the owner's Windows 11 computer, 1920 x 1080 at 30 frames a second, 5 seconds. VMAF and SSIM compare with the source, higher is better. The two clips are drawn by FFmpeg, not filmed.
+
+| Encoder | Moving pattern with noise | Hard edges |
+|---|---|---|
+| `libx264`, veryfast, as before | 2.4 Mbit/s, VMAF 70.4, SSIM 0.968 | 5.4 Mbit/s, VMAF 73.6, SSIM 0.980 |
+| **`h264_mf`, quality 50, now used for exports** | 3.7 Mbit/s, VMAF 70.7, SSIM 0.965 | 7.8 Mbit/s, VMAF 74.3, SSIM 0.975 |
+| `h264_mf`, quality 60 | 5.8 Mbit/s, VMAF 73.8, SSIM 0.967 | 10.1 Mbit/s, VMAF 75.0, SSIM 0.978 |
+
+So exports look about the same and the files are about half as large again. Every frame arrived and the length was right. 128 x 72, 640 x 360, 1280 x 534, 1080 x 1080, 1080 x 1920, 3840 x 2160 and 2160 x 3840 all worked. The same encoder in graphics card mode failed on this computer, so it is not used.
 
 - Windows N editions have no media features until the user installs the Media Feature Pack. The export then says so. This message was not tested on an N edition.
 - `ACP_HW_ENCODE=1` still picks a graphics card encoder. It is off by default.
@@ -85,7 +97,7 @@ Not in the installer. The user downloads it from **About, Set up speech recognit
 
 `resources\THIRD_PARTY_NOTICES.txt`, also under **About, Licences**. The build writes it from the packages whose code is really in the app. The licence texts of the libraries inside FFmpeg are in `apps/desktop/licenses/ffmpeg`, taken from the source versions named by the build scripts. When FFmpeg changes, renew that folder.
 
-@@LICGAPS@@
+Known gaps: the Rust libraries `librsvg` and `rav1e` contain many small crates whose texts are not in the folder; the texts of code nested inside other libraries were not collected; and the npm package `@ai-sdk/provider-utils` ships no licence file, so only its licence name (Apache-2.0) is given.
 
 ## Crash reports
 

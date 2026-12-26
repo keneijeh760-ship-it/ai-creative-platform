@@ -27,9 +27,7 @@ Enforced in `MediaIndex` schema + `SyncMediaIndex` command (`MEDIA_INDEX_QUOTA`)
 
 ## Desktop packaging / signing
 
-- Config scaffold: `apps/desktop/electron-builder.yml`
-- Produce unsigned local artifacts first: `pnpm --filter @acp/desktop build` then electron-builder once the dependency is installed.
-- Windows: Authenticode cert via `CSC_LINK` / `CSC_KEY_PASSWORD` (or Azure Trusted Signing).
+- Windows: build, check, signing and update plan are in `docs/ops/RELEASE_WINDOWS.md`.
 - macOS: Developer ID Application + notarization (`APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`).
 - Auto-update: wire `electron-updater` only after the first signed channel exists; never ship a shared update key in the repo.
 

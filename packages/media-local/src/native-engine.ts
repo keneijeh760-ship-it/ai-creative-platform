@@ -55,9 +55,9 @@ async function listHardwareEncoders(): Promise<string[]> {
  */
 export async function softwareH264Args(use: 'export' | 'proxy' = 'export'): Promise<string[]> {
   const encoders = await listEncoders();
-  // Without a quality the Windows encoder aims for 200 kbit/s, which is unusable.
+  // Without a quality the Windows encoder aims for a very low bit rate. 50 looks like the default of libx264, see docs/ops/RELEASE_WINDOWS.md.
   if (!encoders.has('libx264') && encoders.has('h264_mf'))
-    return ['-c:v', 'h264_mf', '-rate_control', 'quality', '-quality', use === 'export' ? '75' : '50'];
+    return ['-c:v', 'h264_mf', '-rate_control', 'quality', '-quality', use === 'export' ? '50' : '35'];
   return ['-c:v', 'libx264', '-preset', 'veryfast', ...(use === 'export' ? [] : ['-crf', '28'])];
 }
 
