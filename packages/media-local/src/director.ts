@@ -15,6 +15,7 @@ import {
   MemoryLedgerStore,
   ModelCallError,
   PriceTable,
+  providerKeyPresent,
   type ResultCache,
   type Rung,
   selectFrames,

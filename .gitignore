@@ -45,3 +45,6 @@ infra/production/backups/
 apps/ai-server/.data/
 apps/ai-server/.wrangler/
 apps/ai-server/.dev.vars
+
+# Settings of one real server, with its address
+apps/ai-server/wrangler.test.jsonc
