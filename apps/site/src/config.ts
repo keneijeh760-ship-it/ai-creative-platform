@@ -37,9 +37,9 @@ export const site: Site = {
   replyTime: null,
 
   /** The price of the plan with AI, as customers should read it: 'N5,000 a month'. */
-  price: null,
+  price: 'N5,200 a month',
   /** 'automatic' when the card is charged again each period, 'manual' when the customer pays again by hand. It must match the checkout. */
-  renewal: null,
+  renewal: 'automatic',
   /** The limit on AI use in the paid plan, in words a customer can check: '100 agent tasks a month'. It must match the server. */
   aiAllowance: null,
   /** Where Subscribe leads. The button also needs a price, an AI limit and three approved legal pages. */
