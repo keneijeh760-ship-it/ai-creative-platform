@@ -1,4 +1,4 @@
-import { formatUsd, usdToNano } from './prices';
+import { usdToNano } from './prices';
 
 export interface BudgetCaps {
   /** Everything ever spent from this computer's ledger. */
@@ -51,12 +51,13 @@ export class BudgetExceededError extends Error {
 
 type Reserve = Extract<LedgerEntry, { kind: 'reserve' }>;
 
-const CAP_TEXT: Record<keyof BudgetCaps, { name: string; reset: string }> = {
-  totalUsd: { name: 'The total AI budget', reset: 'It does not reset.' },
-  dailyUsd: { name: "Today's AI budget", reset: 'It resets at midnight UTC.' },
-  userTotalUsd: { name: 'Your total AI budget', reset: 'It does not reset.' },
-  userDailyUsd: { name: 'Your AI budget for today', reset: 'It resets at midnight UTC.' },
-  taskUsd: { name: 'The AI budget for this task', reset: 'Start a new task or raise the limit.' },
+/** Shown to the user, so it names no amounts. */
+const CAP_TEXT: Record<keyof BudgetCaps, string> = {
+  totalUsd: 'The AI limit of this app is reached.',
+  dailyUsd: "Today's AI limit of this app is reached. It opens again at midnight UTC.",
+  userTotalUsd: 'Your AI limit in this app is reached.',
+  userDailyUsd: 'Your AI limit for today is reached. It opens again at midnight UTC.',
+  taskUsd: 'This job reached the limit for one request, so it stopped. What is done so far is kept. Ask for the rest in a new message.',
 };
 
 /**
@@ -141,11 +142,7 @@ export class BudgetLedger {
     for (const [cap, used] of checks) {
       const limit = usdToNano(cap === 'taskUsd' && taskCapUsd !== undefined ? taskCapUsd : this.caps[cap]);
       if (used + nano <= limit) continue;
-      const { name, reset } = CAP_TEXT[cap];
-      throw new BudgetExceededError(
-        cap,
-        `${name} is ${formatUsd(limit)}. ${formatUsd(used)} is used and the next step could cost up to ${formatUsd(nano)}, so it was not started. ${reset}`,
-      );
+      throw new BudgetExceededError(cap, CAP_TEXT[cap]);
     }
     const entry: Reserve = { kind: 'reserve', id: `${this.now().toString(36)}-${(this.nextId++).toString(36)}-${Math.random().toString(36).slice(2, 10)}`, day, nano, userId, taskId };
     this.spend.set(entry.id, entry);

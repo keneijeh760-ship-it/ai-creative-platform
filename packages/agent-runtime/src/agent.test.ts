@@ -114,7 +114,7 @@ describe('agent loop', () => {
 
   it('stops with a clear message at the task limit', async () => {
     const { run, client } = await harness([{ toolCalls: [plan] }], [], { caps: { taskUsd: 0.0001 } });
-    await expect(run()).rejects.toThrow('The AI budget for this task is $0.0001');
+    await expect(run()).rejects.toThrow('reached the limit for one request');
     expect(client.requests).toHaveLength(0);
   });
 

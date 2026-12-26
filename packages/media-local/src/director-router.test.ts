@@ -120,7 +120,7 @@ describe('cost-saving director', () => {
 
   it('stops at the budget with the reason, and never calls a dearer model instead', async () => {
     const { requests, options } = await setup(() => punch('c1'), { ...DEFAULT_CAPS, dailyUsd: 0.0001 });
-    await expect(runDirector({ instruction: vague, map: longMap(5) }, options)).rejects.toThrow(/Today's AI budget is \$0\.0001/);
+    await expect(runDirector({ instruction: vague, map: longMap(5) }, options)).rejects.toThrow(/Today's AI limit/);
     expect(requests).toHaveLength(0);
   });
 });

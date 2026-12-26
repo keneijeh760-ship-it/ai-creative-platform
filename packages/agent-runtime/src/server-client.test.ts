@@ -45,7 +45,7 @@ describe('client for our own server', () => {
   it('keeps the local limit as a second guard', async () => {
     const { model, ids } = client(() => Response.json(good));
     const ledger = await BudgetLedger.open(new MemoryLedgerStore(), { totalUsd: 0, dailyUsd: 0, userTotalUsd: 0, userDailyUsd: 0, taskUsd: 0 });
-    await expect(new BudgetedModel(model, new PriceTable(), ledger).call(ask, { userId: 'u', taskId: 't', purpose: 'p' })).rejects.toThrow('budget');
+    await expect(new BudgetedModel(model, new PriceTable(), ledger).call(ask, { userId: 'u', taskId: 't', purpose: 'p' })).rejects.toThrow('reached the limit for one request');
     expect(ids).toHaveLength(0);
   });
 
