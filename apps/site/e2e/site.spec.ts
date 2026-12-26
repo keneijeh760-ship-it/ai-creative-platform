@@ -1,6 +1,12 @@
+import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 
-const PAGES = ['/', '/features/', '/editor/', '/windows/', '/pricing/', '/privacy/', '/faq/'];
+const PAGES = ['/', '/features/', '/how-it-works/', '/editor/', '/pricing/', '/download/', '/support/', '/terms/', '/refunds/', '/privacy/', '/404.html'];
+/** The same site with the unapproved legal pages in it. */
+const REVIEW = 'http://localhost:4332';
+const axe = createRequire(import.meta.url).resolve('axe-core');
 
 test('every link on every page leads somewhere, and nothing scrolls sideways on a phone', async ({ page, request }) => {
   await page.setViewportSize({ width: 360, height: 740 });
@@ -15,8 +21,56 @@ test('every link on every page leads somewhere, and nothing scrolls sideways on 
     const response = await request.get(link);
     expect(response.status(), link).toBe(200);
     // The preview server answers an unknown address with the home page or a 404. Every real page has its own title.
-    if (link.endsWith('/') && !link.endsWith('4321/')) expect(await response.text(), link).not.toContain('edit video without uploading it</title>');
+    if (link.endsWith('/') && !link.endsWith('4331/')) expect(await response.text(), link).not.toContain('edit video without uploading it</title>');
   }
+});
+
+for (const path of [...PAGES, ...['terms', 'refunds', 'privacy'].map((id) => `${REVIEW}/${id}/`)]) {
+  test(`${path} passes axe on a computer and on a phone`, async ({ page }) => {
+    for (const [name, width, height] of [['computer', 1440, 900], ['phone', 360, 740]] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto(path);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), name).toBeLessThanOrEqual(0);
+      await page.addScriptTag({ path: axe });
+      const problems = await page.evaluate(async () => {
+        const { violations } = await (window as unknown as { axe: { run: () => Promise<{ violations: { id: string; nodes: { html: string }[] }[] }> } }).axe.run();
+        return violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.html).join(' ')}`);
+      });
+      expect(problems, name).toEqual([]);
+      // SITE_SHOTS=folder saves a picture of every page to look at.
+      if (process.env.SITE_SHOTS) {
+        mkdirSync(process.env.SITE_SHOTS, { recursive: true });
+        // Pictures load when they come near the window, so a full page capture needs them fetched first.
+        await page.evaluate(() => Promise.all([...document.images].map((image) => ((image.loading = 'eager'), image.decode().catch(() => undefined)))));
+        const id = path.replace(REVIEW, 'draft').replace(/\W+/g, '-').replace(/^-|-$/g, '') || 'home';
+        await page.screenshot({ path: join(process.env.SITE_SHOTS, `${name}-${id}.png`), fullPage: true });
+      }
+    }
+  });
+}
+
+test('every link and button on the new pages can be reached and seen with the keyboard', async ({ page }) => {
+  for (const path of ['/pricing/', '/download/', '/support/', '/how-it-works/']) {
+    await page.goto(path);
+    const stops = await page.locator('a[href], button, [tabindex="0"]').count();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('link', { name: 'Skip to the content' }), path).toBeInViewport();
+    for (let i = 1; i < stops; i++) {
+      await page.keyboard.press('Tab');
+      const focused = page.locator(':focus');
+      await expect(focused, path).toBeInViewport();
+      expect(await focused.evaluate((element) => getComputedStyle(element).outlineStyle), path).toBe('solid');
+    }
+  }
+});
+
+test('a normal build hides the legal drafts, and the review copy keeps search engines out', async ({ page, request }) => {
+  await page.goto('/privacy/');
+  await expect(page.getByText('This page is not published yet.')).toBeVisible();
+  await page.goto(`${REVIEW}/privacy/`);
+  await expect(page.getByText('Do not publish it.')).toBeVisible();
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex');
+  expect(await (await request.get(`${REVIEW}/robots.txt`)).text()).toContain('Disallow: /');
 });
 
 test('Open the editor opens the real editor', async ({ page }) => {

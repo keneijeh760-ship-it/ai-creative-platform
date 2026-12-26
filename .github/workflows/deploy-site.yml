@@ -93,11 +93,13 @@ jobs:
         if: steps.plan.outputs.target != 'none'
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+          # The public build refuses to finish while anything for the launch is missing.
+          SITE_BUILD: ${{ steps.plan.outputs.target == 'public' && 'build:live' || 'build' }}
         run: |
           pnpm install --frozen-lockfile --filter "@acp/site..." --filter "@acp/media-local..."
           pnpm --filter @acp/contracts build
           pnpm --filter @acp/web build
-          pnpm --filter @acp/site build
+          pnpm --filter @acp/site "$SITE_BUILD"
           big=$(find apps/site/dist -type f -size +25M)
           if [ -n "$big" ]; then echo "Cloudflare Pages refuses files over 25 MiB: $big"; exit 1; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -54,15 +54,19 @@ body {
 }
 h1,
 h2,
+h3,
 p,
 ul,
+ol,
+pre,
 dl,
 dd,
 figure {
   margin: 0;
 }
 h1,
-h2 {
+h2,
+h3 {
   font-stretch: 116%;
   font-weight: 750;
   text-wrap: balance;
@@ -76,6 +80,11 @@ h2 {
   font-size: clamp(1.75rem, 1.2rem + 2.1vw, 3rem);
   line-height: 1.06;
   letter-spacing: -0.025em;
+}
+h3 {
+  font-size: 1.25rem;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
 }
 p {
   max-width: 62ch;
@@ -525,7 +534,8 @@ figcaption {
   align-items: center;
 }
 .assistant h2 + p,
-.columns h2 + * {
+.columns h2 + *,
+.columns h3 + * {
   margin-top: 20px;
 }
 .assistant p + p {
@@ -579,6 +589,103 @@ figcaption {
 .hash {
   overflow-wrap: anywhere;
 }
+pre {
+  overflow-x: auto;
+  padding: 14px 16px;
+  border-radius: 4px;
+  background: var(--desk);
+  color: #e7e7e8;
+}
+.columns pre + p {
+  margin-top: 1em;
+}
+code {
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 0.94rem;
+}
+.columns pre,
+.columns .hash {
+  margin-top: 1em;
+}
+.mist {
+  background: var(--mist);
+}
+.mist .notice {
+  background: var(--paper);
+}
+.band > h2 + .columns,
+.band > h2 + .faq {
+  margin-top: clamp(28px, 4vw, 48px);
+}
+.steps {
+  display: grid;
+  gap: 10px;
+  max-width: 62ch;
+  padding-left: 1.3em;
+}
+.steps ::marker {
+  font-weight: 700;
+}
+.stages {
+  display: grid;
+  gap: clamp(56px, 7vw, 96px);
+  margin-top: clamp(40px, 5vw, 64px);
+}
+.stages section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 426px);
+  gap: 24px 72px;
+  align-items: center;
+}
+.stages h3 {
+  font-size: clamp(1.4rem, 1.1rem + 1vw, 1.9rem);
+}
+.stages p {
+  margin-top: 16px;
+}
+.stages .aside {
+  color: var(--slate);
+  font-size: 0.94rem;
+}
+.stages img {
+  border-radius: 8px;
+  background: var(--desk);
+}
+.plans {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 72px;
+}
+/* Both plans share their rows, so the prices, buttons and lists line up across the page. */
+.plans section {
+  display: grid;
+  grid-row: span 5;
+  grid-template-rows: subgrid;
+  justify-items: start;
+  align-items: start;
+}
+.plans ul {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+  padding-left: 1.1em;
+}
+.plans .notice {
+  align-self: center;
+}
+.draft-bar {
+  max-width: none;
+  padding: 10px var(--gutter);
+  background: #8f1d14;
+  color: #fff;
+  font-weight: 650;
+  text-align: center;
+}
+mark {
+  padding: 1px 4px;
+  background: #ffe08a;
+  color: var(--ink);
+}
 .feature-list {
   padding-block: clamp(24px, 4vw, 56px) clamp(56px, 7vw, 104px);
 }
@@ -593,7 +700,7 @@ figcaption {
 }
 .feature-list h2,
 .columns h2,
-.faq h2,
+.plans h2,
 .prose h2 {
   font-size: 1.5rem;
   line-height: 1.2;
@@ -611,6 +718,9 @@ figcaption {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
   gap: 48px 72px;
 }
+.columns.is-pairs {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+}
 .columns ul {
   padding-left: 1.1em;
 }
@@ -618,6 +728,7 @@ figcaption {
   margin-top: 8px;
 }
 .columns p + p,
+.columns p + ul,
 .columns ul + p,
 .columns dl + p {
   margin-top: 1em;
@@ -661,8 +772,22 @@ th[scope='row'] {
 .prose h2 {
   margin-top: 44px;
 }
-.prose p {
+.prose h3 {
+  margin-top: 26px;
+}
+.prose p,
+.prose ul,
+.prose dl {
   margin-top: 14px;
+}
+.prose ul {
+  display: grid;
+  gap: 8px;
+  max-width: 62ch;
+  padding-left: 1.1em;
+}
+.prose .table {
+  margin-block: 20px 0;
 }
 .notice {
   max-width: none;
@@ -749,8 +874,13 @@ th[scope='row'] {
   .split,
   .closing .wrap,
   .assistant,
+  .plans,
+  .stages section,
   .feature-list section {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .plans section + section {
+    margin-top: 48px;
   }
   .hero-copy {
     grid-column: 2 / -2;
@@ -795,6 +925,14 @@ th[scope='row'] {
     justify-content: space-between;
     gap: 4px;
   }
+  .top nav a {
+    font-size: 0.94rem;
+    white-space: nowrap;
+  }
+  /* Five names do not fit. Support is also at the foot of every page. */
+  .top nav a:last-child {
+    display: none;
+  }
   .page-head h1 {
     max-width: none;
   }
@@ -813,6 +951,9 @@ th[scope='row'] {
   }
   thead td {
     display: none;
+  }
+  .is-reasons thead th:first-child {
+    grid-column: 1 / -1;
   }
   th,
   tbody td {

@@ -28,4 +28,4 @@ pnpm --filter @acp/site build
 
 Upload `apps/site/dist`. No server code, no environment variables and no special isolation headers are needed. `_headers` in that folder sets caching and safety headers in Cloudflare's and Netlify's format.
 
-Before publishing, fill in `apps/site/src/config.ts`: the site address, a contact address, and the privacy page approval.
+Before publishing, follow [the launch checklist](LAUNCH_CHECKLIST.md) and use `build:live` for the last command. It refuses to build while an address, a legal approval or another detail is missing.
