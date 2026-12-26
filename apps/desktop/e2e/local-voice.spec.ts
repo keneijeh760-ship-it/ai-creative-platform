@@ -32,6 +32,7 @@ test('a spoken request is sent, applied and undone without the keyboard, and the
   await expect(assistant().getByText('Listening', { exact: true })).toBeVisible();
   await expect(assistant().getByText(/Sending in \d/)).toBeVisible({ timeout: 40_000 });
   await expect(assistant().getByText('Listening. Say "apply" or "no"')).toBeVisible({ timeout: 40_000 });
+  await expect(assistant().getByText(/^Keep from /)).toBeVisible();
   expect(JSON.stringify(allClips(await bridge(page, 'getLocalProjectContent', projectId)))).toBe(before);
   await expect(assistant().getByText('Applied to the timeline')).toBeVisible({ timeout: 40_000 });
   expect(JSON.stringify(allClips(await bridge(page, 'getLocalProjectContent', projectId)))).not.toBe(before);

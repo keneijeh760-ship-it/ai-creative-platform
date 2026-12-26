@@ -224,7 +224,8 @@ export async function transcribeRequest(recording: Uint8Array, workDir: string, 
     const file = join(dir, 'request.webm');
     await fs.writeFile(file, recording);
     const words = await transcribe(file, dir, { ...opts, prompt: REQUEST_WORDS });
-    return words.map((word) => word.text).join(' ').trim();
+    // Whisper can put a lone full stop in front of the first word.
+    return words.map((word) => word.text).join(' ').replace(/^[\s.,!?-]+/, '').trim();
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
