@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { hardenSessions } from '../main';
+import { hardenSessions as harden } from '../session-permissions';
 
 const TRUSTED_URL = 'app://acp/index.html';
 const TRUSTED_ORIGIN = 'app://acp';
 const UNTRUSTED_URL = 'https://evil.com/';
 const UNTRUSTED_ORIGIN = 'https://evil.com';
+const hardenSessions = (session: Electron.Session) => harden(session, { rendererOrigin: TRUSTED_ORIGIN, rendererDevUrl: null, csp: '' });
 
 function makeMockSession() {
   let requestHandler: ((wc: unknown, permission: string, cb: (g: boolean) => void, details: unknown) => void) | null = null;
@@ -83,6 +84,7 @@ describe('hardenSessions permission handler', () => {
     const { session, triggerCheck } = makeMockSession();
     hardenSessions(session);
     assert.equal(triggerCheck('media', TRUSTED_ORIGIN, { mediaType: 'audio' }), true);
+    assert.equal(triggerCheck('media', `${TRUSTED_ORIGIN}/`, { mediaType: 'audio' }), true);
   });
 
   it('permission check handler denies audio from untrusted origin', () => {

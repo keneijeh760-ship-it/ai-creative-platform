@@ -10,6 +10,9 @@ export interface ProbeResult {
   durationSeconds: number | null;
   frameRate: string | null;
   codec: string | null;
+  /** True when the file has a decodable audio stream. */
+  hasAudio: boolean;
+  audioChannels: number | null;
 }
 
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.mkv', '.webm', '.m4v']);
@@ -22,6 +25,17 @@ export function guessKind(path: string): LocalMediaKind | null {
   if (AUDIO_EXT.has(ext)) return 'AUDIO';
   if (IMAGE_EXT.has(ext)) return 'IMAGE';
   return null;
+}
+
+interface Rotation {
+  side_data_list?: Array<{ rotation?: number }>;
+  tags?: { rotate?: string };
+}
+
+/** Phones store upright video sideways with a rotation. Players and FFmpeg turn it, so the shown size is swapped. */
+function isTurned(stream: Rotation): boolean {
+  const degrees = stream.side_data_list?.find((item) => item.rotation !== undefined)?.rotation ?? Number(stream.tags?.rotate ?? 0);
+  return Math.abs(Math.round(degrees)) % 180 === 90;
 }
 
 function mimeFor(kind: LocalMediaKind, path: string): string {
@@ -50,19 +64,23 @@ function parseFrameRate(raw: string | undefined): string | null {
   return (n / d).toFixed(3).replace(/\.?0+$/, '');
 }
 
-export async function probeMedia(absolutePath: string): Promise<ProbeResult> {
+export async function probeMedia(
+  absolutePath: string,
+  opts: { signal?: AbortSignal } = {},
+): Promise<ProbeResult> {
   const kindGuess = guessKind(absolutePath);
   if (!kindGuess) throw new Error(`Unsupported media type: ${basename(absolutePath)}`);
 
-  const parsed = (await runFfprobeJson(absolutePath)) as {
+  const parsed = (await runFfprobeJson(absolutePath, opts)) as {
     format?: { duration?: string };
-    streams?: Array<{
+    streams?: Array<Rotation & {
       codec_type?: string;
       codec_name?: string;
       width?: number;
       height?: number;
       avg_frame_rate?: string;
       r_frame_rate?: string;
+      channels?: number;
     }>;
   };
   const streams = parsed.streams ?? [];
@@ -70,15 +88,31 @@ export async function probeMedia(absolutePath: string): Promise<ProbeResult> {
   const audio = streams.find((s) => s.codec_type === 'audio');
   const duration = parsed.format?.duration ? Number(parsed.format.duration) : null;
 
-  if (video && kindGuess !== 'AUDIO') {
+  // Stills must be decided first: ffprobe reports a one frame duration (0.04 s) for a JPEG.
+  if (video && kindGuess === 'IMAGE') {
     return {
-      kind: kindGuess === 'IMAGE' && !Number.isFinite(duration) ? 'IMAGE' : 'VIDEO',
-      mimeType: mimeFor(kindGuess === 'IMAGE' ? 'IMAGE' : 'VIDEO', absolutePath),
+      kind: 'IMAGE',
+      mimeType: mimeFor('IMAGE', absolutePath),
       width: video.width ?? null,
       height: video.height ?? null,
+      durationSeconds: null,
+      frameRate: null,
+      codec: video.codec_name ?? null,
+      hasAudio: false,
+      audioChannels: null,
+    };
+  }
+  if (video && kindGuess !== 'AUDIO') {
+    return {
+      kind: 'VIDEO',
+      mimeType: mimeFor('VIDEO', absolutePath),
+      width: (isTurned(video) ? video.height : video.width) ?? null,
+      height: (isTurned(video) ? video.width : video.height) ?? null,
       durationSeconds: Number.isFinite(duration) ? duration : null,
       frameRate: parseFrameRate(video.avg_frame_rate ?? video.r_frame_rate),
       codec: video.codec_name ?? null,
+      hasAudio: Boolean(audio),
+      audioChannels: audio?.channels ?? null,
     };
   }
   if (audio) {
@@ -90,17 +124,8 @@ export async function probeMedia(absolutePath: string): Promise<ProbeResult> {
       durationSeconds: Number.isFinite(duration) ? duration : null,
       frameRate: null,
       codec: audio.codec_name ?? null,
-    };
-  }
-  if (kindGuess === 'IMAGE') {
-    return {
-      kind: 'IMAGE',
-      mimeType: mimeFor('IMAGE', absolutePath),
-      width: null,
-      height: null,
-      durationSeconds: null,
-      frameRate: null,
-      codec: null,
+      hasAudio: true,
+      audioChannels: audio.channels ?? null,
     };
   }
   throw new Error(`Could not probe ${basename(absolutePath)}`);

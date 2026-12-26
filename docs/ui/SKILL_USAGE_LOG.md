@@ -6,6 +6,25 @@
 
 ---
 
+## Editor rebuild, 25 December 2026
+
+Each skill's guidance was read from the installed copy before the work. This table lists only what it changed. Older entries below describe the previous interface, and several files they name have since been replaced.
+
+| Skill | What it changed |
+|---|---|
+| frontend-design | One accent with a fixed job, neutral surfaces, and clip colour that carries meaning. Removed the indigo and most gradients. |
+| emil-design-eng | Press feedback on buttons, 120ms ease-out menus, no animation on keyboard actions. |
+| web-design-guidelines | Tabular figures for time, visible focus, names on icon buttons, truncation for long file names. |
+| react-best-practices | Playhead moved out of React state into a subscribed clock; panels memoised so playback does not re-render them. |
+| frontend-ui-engineering | Split the single editor screen into focused components and pure, tested modules. Empty, loading, offline and error states. |
+| accessibility-engineering | Contrast test on the tokens, keyboard-operated dividers, keyboard move and trim, status messages announced. No screen reader or axe run was done. |
+| animation-performance | No layout transitions in the editor, enforced by a test. Filmstrips and waveforms are drawn to canvas. |
+| ui-ux-pro-max | Its search was run for editor style and for keyboard alternatives to dragging. The second backed the nudge and trim keys. Its palettes were not used. |
+
+OpenCut was looked at once, as a file listing. No code or design was taken from it.
+
+---
+
 ## Installed skills
 
 | Skill | Repository | Revision | Installation path | Status |

@@ -1,0 +1,134 @@
+import type { CompositionView } from '@acp/contracts';
+import { memo, useState } from 'react';
+import type { LocalMediaAsset } from '../platform';
+import { framesPerSecond, type PlaybackPlan } from './composition';
+import { Icon } from '../components/icons';
+import { FRAME_SHAPES, type FrameShapeId, shapeOf } from '../../../media-local/src/frame-layout';
+import { type MenuItem, MenuButton, Tabs } from './controls';
+import type { LiveValue, PlaybackClock } from './playback';
+import { type LiveEffects, ProgramMonitor, ProgramTransport } from './ProgramMonitor';
+import { SourceMonitor, type SourceRange } from './SourceMonitor';
+
+export type ViewerMode = 'program' | 'source';
+export type FrameChange = { shape?: FrameShapeId; framing?: 'fit' | 'fill' };
+
+/** Shape of the video, and how all clips fill it. One clip at a time is changed in the inspector. */
+function frameMenu(composition: CompositionView, onFrame: (change: FrameChange) => void): MenuItem[] {
+  const current = shapeOf(composition)?.id;
+  return [
+    ...FRAME_SHAPES.map((shape) => ({
+      label: `${shape.label} ${shape.id}`,
+      checked: shape.id === current,
+      onSelect: () => onFrame({ shape: shape.id }),
+    })),
+    { label: 'Fit all clips', separated: true, onSelect: () => onFrame({ framing: 'fit' }) },
+    { label: 'Fill frame with all clips', onSelect: () => onFrame({ framing: 'fill' }) },
+  ];
+}
+
+export const Viewer = memo(function Viewer({
+  mode,
+  composition,
+  plan,
+  clock,
+  live,
+  source,
+  onMode,
+  onFrame,
+  onRelink,
+  onAppend,
+  onInsertAtPlayhead,
+}: {
+  mode: ViewerMode;
+  composition: CompositionView;
+  plan: PlaybackPlan;
+  clock: PlaybackClock;
+  live: LiveValue<LiveEffects>;
+  source: LocalMediaAsset | null;
+  onMode: (mode: ViewerMode) => void;
+  onFrame: (change: FrameChange) => void;
+  onRelink: (assetId: string) => void;
+  onAppend: (asset: LocalMediaAsset, range: SourceRange | null) => void;
+  onInsertAtPlayhead: (asset: LocalMediaAsset, range: SourceRange | null) => void;
+}) {
+  const [volume, setVolume] = useState(1);
+  const [muted, setMuted] = useState(false);
+  const [zoom, setZoom] = useState<number | null>(null);
+  return (
+    <section className="ed-panel ed-viewer" aria-label="Preview">
+      <header className="ed-viewer-head">
+        <Tabs
+          label="Viewer"
+          value={mode}
+          onChange={(next) => {
+            if (next === 'source') clock.pause();
+            onMode(next);
+          }}
+          controls="viewer-monitor"
+          tabs={[
+            { id: 'program', label: 'Program' },
+            { id: 'source', label: 'Source' },
+          ]}
+        />
+        {mode === 'source' ? (
+          <span className="ed-viewer-name">{source?.fileName}</span>
+        ) : (
+          <div className="ed-viewer-frame">
+            <span className="ed-viewer-name">
+              {`${composition.width} x ${composition.height}, ${Number(framesPerSecond(composition).toFixed(2))} fps`}
+            </span>
+            <MenuButton
+              label="Video shape"
+              className="ed-select"
+              align="end"
+              items={frameMenu(composition, onFrame)}
+            >
+              {shapeOf(composition)?.id ?? 'Custom'}
+              <Icon name="chevronDown" size={12} />
+            </MenuButton>
+          </div>
+        )}
+      </header>
+      <div
+        className="ed-viewer-body"
+        id="viewer-monitor"
+        role="tabpanel"
+        aria-labelledby={`viewer-monitor-tab-${mode}`}
+      >
+        {mode === 'program' ? (
+          <>
+            <ProgramMonitor
+              composition={composition}
+              plan={plan}
+              clock={clock}
+              live={live}
+              volume={volume}
+              muted={muted}
+              zoom={zoom}
+              onRelink={onRelink}
+            />
+            <ProgramTransport
+              composition={composition}
+              clock={clock}
+              volume={volume}
+              muted={muted}
+              zoom={zoom}
+              onVolume={setVolume}
+              onMuted={setMuted}
+              onZoom={setZoom}
+            />
+          </>
+        ) : (
+          <SourceMonitor
+            asset={source}
+            fps={framesPerSecond(composition)}
+            volume={muted ? 0 : volume}
+            onAppend={onAppend}
+            onInsertAtPlayhead={onInsertAtPlayhead}
+            onRelink={onRelink}
+          />
+        )}
+      </div>
+    </section>
+  );
+});

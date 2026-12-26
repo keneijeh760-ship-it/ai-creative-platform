@@ -2,7 +2,7 @@
   "name": "@acp/desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "AI Creative Platform desktop client",
+  "description": "ClipAide desktop client",
   "main": "dist/main/main.js",
   "scripts": {
     "build:main": "node scripts/build-main.mjs",
@@ -10,11 +10,16 @@
     "build": "node scripts/build-main.mjs && vite build",
     "dev": "node scripts/dev.mjs",
     "start": "node scripts/start.mjs",
+    "package:win": "node scripts/package-win.mjs",
+    "package:store": "node scripts/package-win.mjs --store",
+    "check:installer": "node scripts/check-installer.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src scripts",
+    "test": "tsx --test \"src/**/*.test.ts\"",
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@acp/agent-runtime": "workspace:*",
     "@acp/contracts": "workspace:*",
     "@acp/media-local": "workspace:*",
     "@acp/ui": "workspace:*",
@@ -28,6 +33,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^5.2.0",
     "electron": "^45.6.1",
+    "electron-builder": "26.18.0",
     "esbuild": "^0.28.2",
     "vite": "^7.3.8"
   }

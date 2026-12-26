@@ -1,0 +1,378 @@
+import { memo, type PointerEvent, useDeferredValue, useMemo, useRef, useState } from 'react';
+import { Icon } from '../components/icons';
+import { Button, Spinner } from '../components/primitives';
+import type { SoundEffect } from '../../../media-local/src/sound-effects';
+import type { LocalMediaAsset, LocalMediaKind } from '../platform';
+import { useSession } from '../session';
+import { fileSize, kindLabel, shortDuration } from './composition';
+import { IconButton, MenuButton, Tabs } from './controls';
+import { SoundShelf } from './SoundShelf';
+import { frameAt, useFilmFrames, useWaveform } from './mediaArtwork';
+import { peakBetween } from './timelineArt';
+
+export const ASSET_DRAG_TYPE = 'application/x-acp-asset';
+
+type Filter = 'ALL' | LocalMediaKind;
+type Sort = 'recent' | 'name' | 'duration' | 'size';
+
+const SORTS: { id: Sort; label: string }[] = [
+  { id: 'recent', label: 'Import order' },
+  { id: 'name', label: 'Name' },
+  { id: 'duration', label: 'Duration' },
+  { id: 'size', label: 'File size' },
+];
+
+export function filterMedia(
+  assets: LocalMediaAsset[],
+  filter: Filter,
+  search: string,
+  sort: Sort,
+): LocalMediaAsset[] {
+  const needle = search.trim().toLowerCase();
+  const shown = assets.filter(
+    (asset) =>
+      (filter === 'ALL' || asset.kind === filter) &&
+      (!needle || asset.fileName.toLowerCase().includes(needle)),
+  );
+  if (sort === 'name')
+    shown.sort((a, b) => a.fileName.localeCompare(b.fileName, undefined, { numeric: true }));
+  if (sort === 'duration') shown.sort((a, b) => (b.durationSeconds ?? 0) - (a.durationSeconds ?? 0));
+  if (sort === 'size') shown.sort((a, b) => b.sizeBytes - a.sizeBytes);
+  return shown;
+}
+
+export const MediaPool = memo(function MediaPool({
+  assets,
+  usedAssetIds,
+  selectedId,
+  importing,
+  onSelect,
+  onAdd,
+  onRelink,
+  onImport,
+  onDragAsset,
+  onAddSound,
+}: {
+  assets: LocalMediaAsset[];
+  usedAssetIds: ReadonlySet<string>;
+  selectedId: string | null;
+  importing: boolean;
+  onSelect: (id: string) => void;
+  onAdd: (asset: LocalMediaAsset) => void;
+  onRelink: (assetId: string) => void;
+  onImport: () => void;
+  onDragAsset: (asset: LocalMediaAsset | null) => void;
+  onAddSound: (sound: SoundEffect) => Promise<void>;
+}) {
+  const { platform } = useSession();
+  const [shelf, setShelf] = useState<'files' | 'sounds'>('files');
+  const [filter, setFilter] = useState<Filter>('ALL');
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = useState<Sort>('recent');
+  const [view, setView] = useState<'grid' | 'list'>('grid');
+  const needle = useDeferredValue(search);
+  const shown = useMemo(() => filterMedia(assets, filter, needle, sort), [assets, filter, needle, sort]);
+  const count = (kind: LocalMediaKind) => assets.filter((asset) => asset.kind === kind).length;
+
+  return (
+    <section className="ed-panel ed-media" aria-label="Media">
+      <header className="ed-panel-head">
+        {platform.addLocalSound ? (
+          <div className="ed-choice" role="group" aria-label="Show">
+            <button type="button" aria-pressed={shelf === 'files'} onClick={() => setShelf('files')}>
+              Files
+            </button>
+            <button type="button" aria-pressed={shelf === 'sounds'} onClick={() => setShelf('sounds')}>
+              Sounds
+            </button>
+          </div>
+        ) : (
+          <h2>Media</h2>
+        )}
+        {shelf === 'files' ? (
+          <Button variant="secondary" busy={importing} onClick={onImport}>
+            {importing ? null : <Icon name="import" size={14} />}
+            Import media
+          </Button>
+        ) : null}
+      </header>
+      {shelf === 'sounds' ? <SoundShelf onAdd={onAddSound} /> : null}
+      {assets.length > 0 && shelf === 'files' ? (
+        <>
+          <Tabs
+            label="Media type"
+            value={filter}
+            onChange={setFilter}
+            controls="media-items"
+            tabs={[
+              { id: 'ALL', label: 'All' },
+              { id: 'VIDEO', label: 'Video', count: count('VIDEO') },
+              { id: 'AUDIO', label: 'Audio', count: count('AUDIO') },
+              { id: 'IMAGE', label: 'Images', count: count('IMAGE') },
+            ]}
+          />
+          <div className="ed-media-tools">
+            <label className="ed-search">
+              <Icon name="search" size={14} />
+              <input
+                type="search"
+                name="media-search"
+                autoComplete="off"
+                spellCheck={false}
+                aria-label="Search media"
+                placeholder="Search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </label>
+            <MenuButton
+              label={`Sort: ${SORTS.find((item) => item.id === sort)!.label}`}
+              align="end"
+              items={SORTS.map((item) => ({
+                label: item.label,
+                checked: item.id === sort,
+                onSelect: () => setSort(item.id),
+              }))}
+            >
+              <Icon name="sort" />
+            </MenuButton>
+            <IconButton
+              icon={view === 'grid' ? 'list' : 'grid'}
+              label={view === 'grid' ? 'Show as list' : 'Show as grid'}
+              onClick={() => setView((value) => (value === 'grid' ? 'list' : 'grid'))}
+            />
+          </div>
+        </>
+      ) : null}
+      <div
+        className="ed-media-scroll"
+        hidden={shelf !== 'files'}
+        id="media-items"
+        role={assets.length > 0 ? 'tabpanel' : undefined}
+        aria-label={assets.length > 0 ? 'Imported files' : undefined}
+      >
+        {assets.length === 0 ? (
+          <div className="ed-empty">
+            <Icon name="film" size={28} />
+            <h3>No media yet</h3>
+            <p>
+              Import video, audio or images from this computer.{' '}
+              {platform.kind === 'web'
+                ? 'The browser keeps its own copy, so they are here when you come back. Nothing is uploaded.'
+                : 'Files stay where they are; nothing is uploaded.'}
+            </p>
+            <Button variant="primary" busy={importing} onClick={onImport}>
+              Choose files
+            </Button>
+          </div>
+        ) : shown.length === 0 ? (
+          <div className="ed-empty">
+            <h3>No matching media</h3>
+            <p>
+              {needle
+                ? `Nothing here is named “${needle}”.`
+                : `This project has no ${filter === 'IMAGE' ? 'images' : kindLabel(filter as LocalMediaKind).toLowerCase()} files.`}
+            </p>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setSearch('');
+                setFilter('ALL');
+              }}
+            >
+              Show all media
+            </Button>
+          </div>
+        ) : (
+          <ul className={view === 'grid' ? 'ed-media-grid' : 'ed-media-list'}>
+            {shown.map((asset) => (
+              <MediaItem
+                key={asset.id}
+                asset={asset}
+                used={usedAssetIds.has(asset.id)}
+                selected={asset.id === selectedId}
+                onSelect={onSelect}
+                onAdd={onAdd}
+                onRelink={onRelink}
+                onDragAsset={onDragAsset}
+              />
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
+  );
+});
+
+const PROBLEM: Record<Exclude<LocalMediaAsset['bindingStatus'], 'available'>, string> = {
+  missing: 'Missing',
+  unreadable: 'Unreadable',
+  unsupported: 'Unsupported',
+};
+
+const MediaItem = memo(function MediaItem({
+  asset,
+  used,
+  selected,
+  onSelect,
+  onAdd,
+  onRelink,
+  onDragAsset,
+}: {
+  asset: LocalMediaAsset;
+  used: boolean;
+  selected: boolean;
+  onSelect: (id: string) => void;
+  onAdd: (asset: LocalMediaAsset) => void;
+  onRelink: (assetId: string) => void;
+  onDragAsset: (asset: LocalMediaAsset | null) => void;
+}) {
+  const online = asset.bindingStatus === 'available';
+  return (
+    <li
+      className={`ed-media-item kind-${asset.kind.toLowerCase()}${selected ? ' is-selected' : ''}${online ? '' : ' is-offline'}`}
+      draggable={online}
+      onDragStart={(e) => {
+        e.dataTransfer.setData(ASSET_DRAG_TYPE, asset.id);
+        e.dataTransfer.effectAllowed = 'copy';
+        onDragAsset(asset);
+      }}
+      onDragEnd={() => onDragAsset(null)}
+    >
+      <button
+        type="button"
+        className="ed-media-open"
+        aria-pressed={selected}
+        aria-label={`${asset.fileName}, ${kindLabel(asset.kind).toLowerCase()}${asset.durationSeconds ? `, ${shortDuration(asset.durationSeconds)}` : ''}${online ? '' : `, ${PROBLEM[asset.bindingStatus as 'missing'].toLowerCase()}`}`}
+        title={asset.fileName}
+        onClick={() => onSelect(asset.id)}
+        onDoubleClick={() => online && onAdd(asset)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && selected && online) {
+            e.preventDefault();
+            onAdd(asset);
+          }
+        }}
+      >
+        <span className="ed-media-thumb">
+          {online ? (
+            <Artwork asset={asset} />
+          ) : (
+            <span className="media-fallback">{PROBLEM[asset.bindingStatus as 'missing']}</span>
+          )}
+          {asset.kind !== 'IMAGE' && asset.durationSeconds ? (
+            <span className="ed-media-time">{shortDuration(asset.durationSeconds)}</span>
+          ) : null}
+          {used ? (
+            <span className="ed-media-used" title="Used in the timeline">
+              <Icon name="check" size={10} />
+            </span>
+          ) : null}
+        </span>
+        <span className="ed-media-name">{asset.fileName}</span>
+        <span className="ed-media-detail">
+          {[
+            kindLabel(asset.kind),
+            asset.width && asset.height ? `${asset.width} x ${asset.height}` : null,
+            fileSize(asset.sizeBytes),
+          ]
+            .filter(Boolean)
+            .join('  ')}
+        </span>
+      </button>
+      {online ? (
+        <button
+          type="button"
+          className="add-clip"
+          aria-label={`Add ${asset.fileName} to timeline`}
+          data-tip="Add to timeline"
+          onClick={() => onAdd(asset)}
+        >
+          <Icon name="plus" size={14} />
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="ed-relink"
+          aria-label={`Relink ${asset.fileName}`}
+          onClick={() => onRelink(asset.id)}
+        >
+          Relink
+        </button>
+      )}
+    </li>
+  );
+});
+
+function Artwork({ asset }: { asset: LocalMediaAsset }) {
+  if (asset.kind === 'IMAGE')
+    return <img src={asset.previewUrl} alt="" width={160} height={90} loading="lazy" draggable={false} />;
+  if (asset.kind === 'AUDIO') return <AudioArtwork asset={asset} />;
+  return <VideoArtwork asset={asset} />;
+}
+
+/** Skims through sampled frames under the pointer; rests on a frame a little way in, past any fade from black. */
+function VideoArtwork({ asset }: { asset: LocalMediaAsset }) {
+  const { frames, loading } = useFilmFrames(asset);
+  const picture = useRef<HTMLImageElement>(null);
+  const duration = asset.durationSeconds ?? 0;
+  const rest = frameAt(frames, Math.min(duration * 0.2, 3))?.url;
+  if (!rest) {
+    return (
+      <span className="ed-media-pending">
+        {loading ? <Spinner label="Reading frames" /> : <Icon name="film" size={20} />}
+      </span>
+    );
+  }
+  const skim = (e: PointerEvent<HTMLImageElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    const frame = frameAt(frames, ((e.clientX - box.left) / box.width) * duration);
+    if (frame && picture.current && picture.current.src !== frame.url) picture.current.src = frame.url;
+  };
+  return (
+    <img
+      ref={picture}
+      src={rest}
+      alt=""
+      width={160}
+      height={90}
+      draggable={false}
+      onPointerMove={skim}
+      onPointerLeave={() => {
+        if (picture.current) picture.current.src = rest;
+      }}
+    />
+  );
+}
+
+const BARS = 32;
+
+function AudioArtwork({ asset }: { asset: LocalMediaAsset }) {
+  const waveform = useWaveform(asset);
+  const bars = useMemo(() => {
+    if (!waveform) return null;
+    const step = waveform.durationSeconds / BARS;
+    return Array.from({ length: BARS }, (_, i) =>
+      peakBetween(waveform.peaks, waveform.durationSeconds, i * step, (i + 1) * step),
+    );
+  }, [waveform]);
+  if (!bars)
+    return (
+      <span className="ed-media-pending">
+        <Icon name="audio" size={20} />
+      </span>
+    );
+  return (
+    <svg
+      className="ed-media-wave"
+      viewBox={`0 0 ${BARS * 4} 60`}
+      preserveAspectRatio="none"
+      aria-hidden="true"
+    >
+      {bars.map((level, i) => {
+        const height = Math.max(1.5, level * 48);
+        return <rect key={i} x={i * 4 + 1} y={30 - height / 2} width={2} height={height} />;
+      })}
+    </svg>
+  );
+}

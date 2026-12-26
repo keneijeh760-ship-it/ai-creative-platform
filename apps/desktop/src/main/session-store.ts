@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { safeStorage } from 'electron';
 
@@ -45,6 +45,9 @@ export class SessionStore {
 
   private async persist(token: string): Promise<void> {
     await mkdir(dirname(this.filePath), { recursive: true });
-    await writeFile(this.filePath, await safeStorage.encryptStringAsync(token), { mode: 0o600 });
+    // Replace in one step so a crash mid-write cannot leave a truncated token and sign the user out.
+    const tempPath = `${this.filePath}.tmp`;
+    await writeFile(tempPath, await safeStorage.encryptStringAsync(token), { mode: 0o600 });
+    await rename(tempPath, this.filePath);
   }
 }

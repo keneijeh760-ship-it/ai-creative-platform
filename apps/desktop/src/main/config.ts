@@ -1,12 +1,21 @@
+import { DEFAULT_MODELS } from '@acp/agent-runtime';
+
 export interface MainConfig {
+  /** Empty when there is no server to sign in to, as in an installed app without a hosted service. */
   apiBaseUrl: string;
   /** Origins presigned download URLs may point at (object storage). Anything else is refused. */
   storageOrigins: string[];
   /** Vite dev server URL in development; unset in production, where the renderer is served from app://acp. */
   rendererDevUrl: string | null;
+  /** Our server for AI, which holds the provider key. Null in builds without one. */
+  aiServerUrl: string | null;
   director: {
     mode: 'mock' | 'vision';
+    /** Use the model as soon as the user has a licence. Off in tests and when rules were asked for by name. */
+    followLicence: boolean;
     modelKey: string;
+    /** Asked only after the cheaper model failed the checks. */
+    strongModelKey: string;
     fallbackToMock: boolean;
   };
 }
@@ -21,21 +30,37 @@ function origin(value: string, name: string): string {
   }
 }
 
-export function loadMainConfig(env: NodeJS.ProcessEnv = process.env): MainConfig {
-  const apiBaseUrl = origin(env.ACP_API_URL ?? 'http://localhost:4000', 'ACP_API_URL');
-  const storageOrigins = (env.ACP_STORAGE_ORIGINS ?? 'http://localhost:19000')
+/** Written into the build by scripts/build-main.mjs, because a packaged app has no environment of its own. */
+const BUILT_IN_AI_SERVER = process.env.ACP_BUILD_AI_SERVER_URL;
+
+/** The licence key goes to this address, so it must be encrypted on the way unless it is on this computer. */
+function aiServer(value: string): string | null {
+  if (!value) return null;
+  const url = new URL(origin(value, 'ACP_AI_SERVER_URL'));
+  if (url.protocol !== 'https:' && url.hostname !== '127.0.0.1' && url.hostname !== 'localhost') throw new Error('ACP_AI_SERVER_URL must start with https');
+  return url.origin;
+}
+
+export function loadMainConfig(env: NodeJS.ProcessEnv = process.env, packaged = false): MainConfig {
+  // The local addresses are for development. An installed app must not offer a sign-in that cannot work.
+  const apiUrl = env.ACP_API_URL ?? (packaged ? '' : 'http://localhost:4000');
+  const apiBaseUrl = apiUrl ? origin(apiUrl, 'ACP_API_URL') : '';
+  const storageOrigins = (env.ACP_STORAGE_ORIGINS ?? (packaged ? '' : 'http://localhost:19000'))
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
     .map((s) => origin(s, 'ACP_STORAGE_ORIGINS'));
-  const rendererDevUrl = env.ACP_RENDERER_URL ? origin(env.ACP_RENDERER_URL, 'ACP_RENDERER_URL') : null;
+  const rendererDevUrl = env.ACP_RENDERER_URL && !packaged ? origin(env.ACP_RENDERER_URL, 'ACP_RENDERER_URL') : null;
   const requestedMode: 'mock' | 'vision' = env.ACP_LOCAL_DIRECTOR_MODE === 'vision' ? 'vision' : 'mock';
   const director: MainConfig['director'] = {
     mode: env.CI === 'true' ? 'mock' : requestedMode,
-    modelKey: env.ACP_LOCAL_DIRECTOR_MODEL ?? 'anthropic/claude-opus-5.5',
+    followLicence: env.CI !== 'true' && env.ACP_LOCAL_DIRECTOR_MODE !== 'mock',
+    modelKey: env.ACP_LOCAL_DIRECTOR_MODEL ?? DEFAULT_MODELS.small,
+    strongModelKey: env.ACP_LOCAL_DIRECTOR_STRONG_MODEL ?? DEFAULT_MODELS.strong,
     fallbackToMock: env.ACP_LOCAL_DIRECTOR_FALLBACK !== 'false',
   };
-  return { apiBaseUrl, storageOrigins, rendererDevUrl, director };
+  const aiServerUrl = aiServer((env.ACP_AI_SERVER_URL ?? BUILT_IN_AI_SERVER ?? '').trim());
+  return { apiBaseUrl, storageOrigins, rendererDevUrl, aiServerUrl, director };
 }
 
 export function contentSecurityPolicy(config: MainConfig): string {

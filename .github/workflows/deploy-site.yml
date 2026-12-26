@@ -1,0 +1,153 @@
+name: Deploy website
+
+# Sends the website and the browser editor to Cloudflare Pages (free plan).
+# Runs by hand, or after CI passed on main. Without the two Cloudflare secrets it does nothing and stays green.
+# Setup: docs/ops/DEPLOYMENT.md
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "public: the real address, only from main. preview: a separate test address."
+        type: choice
+        options: [preview, public]
+        default: preview
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-site
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # Named, so that a failure before a pipe also stops the step.
+    shell: bash
+
+env:
+  WRANGLER: wrangler@4.177.0
+  PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'clipaide' }}
+
+jobs:
+  build:
+    # A pull request from another person's "main" must never reach this, hence the check of event and repository.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      target: ${{ steps.plan.outputs.target }}
+      commit: ${{ steps.plan.outputs.commit }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Decide where it goes
+        id: plan
+        env:
+          HAS_SECRETS: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+          EVENT: ${{ github.event_name }}
+          ASKED: ${{ inputs.target }}
+          REF: ${{ github.ref }}
+        run: |
+          say() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          commit=$(git rev-parse HEAD)
+          target=none
+          if [ "$HAS_SECRETS" != true ]; then
+            say "Not deployed: the secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are not set."
+          elif [ "$EVENT" = workflow_run ] && [ "$commit" != "$(git ls-remote origin refs/heads/main | cut -f1)" ]; then
+            say "Not deployed: main has a newer commit, which gets its own run."
+          elif [ "$EVENT" = workflow_dispatch ] && [ "$ASKED" = preview ]; then
+            target=preview
+          elif [ "$EVENT" = workflow_dispatch ] && [ "$REF" != refs/heads/main ]; then
+            say "The public address takes only the main branch."
+            exit 1
+          elif node scripts/check-site-ready.mjs > ready.txt; then
+            target=public
+          elif [ "$EVENT" = workflow_dispatch ]; then
+            say "$(cat ready.txt)"
+            exit 1
+          else
+            say "$(cat ready.txt)"
+            say "Sent to the preview address instead."
+            target=preview
+          fi
+          say "Target: $target"
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        if: steps.plan.outputs.target != 'none'
+      # No shared cache here: what is published is built only from the lockfile.
+      - name: Build
+        if: steps.plan.outputs.target != 'none'
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+          # The public build refuses to finish while anything for the launch is missing.
+          SITE_BUILD: ${{ steps.plan.outputs.target == 'public' && 'build:live' || 'build' }}
+        run: |
+          pnpm install --frozen-lockfile --filter "@acp/site..." --filter "@acp/media-local..."
+          pnpm --filter @acp/contracts build
+          pnpm --filter @acp/web build
+          pnpm --filter @acp/site "$SITE_BUILD"
+          big=$(find apps/site/dist -type f -size +25M)
+          if [ -n "$big" ]; then echo "Cloudflare Pages refuses files over 25 MiB: $big"; exit 1; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.plan.outputs.target != 'none'
+        with:
+          name: site
+          path: apps/site/dist
+          if-no-files-found: error
+          retention-days: 3
+
+  # Only this job sees the Cloudflare token, and it runs no code from our packages.
+  deploy:
+    needs: build
+    if: needs.build.outputs.target == 'public' || needs.build.outputs.target == 'preview'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: website-${{ needs.build.outputs.target }}
+      url: ${{ steps.send.outputs.url }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: apps/site/dist
+      - name: Send to Cloudflare Pages
+        id: send
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+          COMMIT: ${{ needs.build.outputs.commit }}
+          # Pages publishes the branch called "main" and gives every other name a preview address.
+          BRANCH: ${{ needs.build.outputs.target == 'public' && 'main' || 'preview' }}
+        run: |
+          npx --yes "$WRANGLER" pages deploy apps/site/dist --project-name "$PROJECT" --branch "$BRANCH" --commit-hash "$COMMIT" --commit-dirty=true | tee deploy.log
+          url=$(grep -oE 'https://[a-z0-9.-]+\.pages\.dev' deploy.log | head -1)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Sent to $url" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the live pages and their headers
+        env:
+          URL: ${{ steps.send.outputs.url }}
+        run: |
+          curl -sSf --retry 12 --retry-all-errors --retry-delay 5 -o /dev/null "$URL"
+          node scripts/check-site-headers.mjs "$URL" apps/site/dist

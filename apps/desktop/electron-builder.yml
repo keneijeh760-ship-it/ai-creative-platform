@@ -1,22 +1,42 @@
-# Private-alpha packaging scaffold. Unsigned by default; supply CSC_* / Apple notarization env for signed builds.
-appId: com.aicreativeplatform.desktop
-productName: AI Creative Platform
-copyright: Copyright © AI Creative Platform
+# Windows installer. Build it with `pnpm --filter @acp/desktop package:win`, not with electron-builder directly:
+# the script first prepares FFmpeg, the notices and the app folder. See docs/ops/RELEASE_WINDOWS.md.
+# Unsigned unless CSC_LINK and CSC_KEY_PASSWORD are set.
+# The installer finds an earlier version by this id. Changing it after a release would leave two apps installed.
+appId: com.clipaide.desktop
+productName: ClipAide
+copyright: Copyright © 2026 ClipAide
 directories:
+  app: dist-package/app
   output: dist-installer
   buildResources: build
 files:
   - dist/**/*
   - package.json
-extraMetadata:
-  main: dist/main/main.js
+  - '!**/*.map'
+asar: true
+electronLanguages:
+  - en-US
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
 win:
+  icon: build/icon.ico
   target:
     - target: nsis
       arch:
         - x64
-  signingHashAlgorithms:
-    - sha256
+  signtoolOptions:
+    signingHashAlgorithms:
+      - sha256
+  extraResources:
+    - from: dist-package/ffmpeg
+      to: ffmpeg
+    - from: dist-package/THIRD_PARTY_NOTICES.txt
+      to: THIRD_PARTY_NOTICES.txt
+# The Mac part has never been built or tested.
 mac:
   target:
     - target: dmg
@@ -27,6 +47,13 @@ mac:
   hardenedRuntime: true
   gatekeeperAssess: false
 nsis:
+  artifactName: ClipAide-Setup-${version}-x64.${ext}
   oneClick: false
+  perMachine: false
   allowToChangeInstallationDirectory: true
+  # Projects and settings stay on the computer after an uninstall.
+  deleteAppDataOnUninstall: false
+  differentialPackage: false
+  # Only an automatic updater needs that helper.
+  packElevateHelper: false
 publish: null

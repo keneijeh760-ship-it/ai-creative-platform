@@ -60,7 +60,7 @@ export function AppHeader({ onHome, title }: { onHome: () => void; title?: strin
     <header className="app-header">
       <button type="button" className="brand" onClick={onHome} aria-label="All projects">
         <span className="brand-mark" aria-hidden="true" />
-        <span>Creative Studio</span>
+        <span>ClipAide</span>
       </button>
       {title ? <span className="header-title">{title}</span> : null}
       <div className="header-spacer" />

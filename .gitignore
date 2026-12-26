@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-drafts/
 out/
 coverage/
 .turbo/
@@ -20,6 +21,11 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
+# Windows installer
+apps/desktop/dist-package/
+apps/desktop/dist-installer/
+apps/desktop/.cache/
+
 # Playwright
 playwright-report/
 test-results/
@@ -32,3 +38,13 @@ reference/caprocket/
 reference/aicut/
 reference/kinoklip/
 reference/picasso/
+
+# Database backups made on a server
+infra/production/backups/
+# Local test data of the AI server
+apps/ai-server/.data/
+apps/ai-server/.wrangler/
+apps/ai-server/.dev.vars
+
+# Settings of one real server, with its address
+apps/ai-server/wrangler.test.jsonc

@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { runFfmpeg } from './ffmpeg';
+import { softwareH264Args } from './native-engine';
 
 export interface ProxyRequest {
   absolutePath: string;
@@ -8,6 +9,7 @@ export interface ProxyRequest {
   assetId: string;
   /** Longest edge in pixels (default 960). */
   maxEdge?: number;
+  signal?: AbortSignal;
 }
 
 export interface ProxyResult {
@@ -29,26 +31,32 @@ export async function ensureProxy(input: ProxyRequest): Promise<ProxyResult> {
     // continue
   }
   await fs.mkdir(proxyDir, { recursive: true });
-  await runFfmpeg([
+  // Rename at the end: an interrupted transcode must not be taken for a finished proxy.
+  const partialPath = join(proxyDir, `proxy-${maxEdge}.partial.mp4`);
+  const args = [
     '-y',
     '-i',
     input.absolutePath,
     '-vf',
     `scale='min(${maxEdge},iw)':-2`,
-    '-c:v',
-    'libx264',
-    '-preset',
-    'veryfast',
-    '-crf',
-    '28',
+    ...(await softwareH264Args('proxy')),
+    '-pix_fmt',
+    'yuv420p',
     '-c:a',
     'aac',
     '-b:a',
     '96k',
     '-movflags',
     '+faststart',
-    proxyPath,
-  ]);
+    partialPath,
+  ];
+  try {
+    await runFfmpeg(args, { signal: input.signal });
+    await fs.rename(partialPath, proxyPath);
+  } catch (error) {
+    await fs.rm(partialPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
   return { proxyPath, width: maxEdge, height: Math.round((maxEdge * 9) / 16), created: true };
 }
 

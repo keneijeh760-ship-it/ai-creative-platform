@@ -11,7 +11,7 @@ describe('live-provider acceptance harness', () => {
       try {
         const { results, liveSkipped, skipReason } = await runLiveAcceptance();
         expect(liveSkipped).toBe(true);
-        expect(skipReason).toMatch(/AI_GATEWAY_API_KEY/);
+        expect(skipReason).toMatch(/OPENROUTER_API_KEY/);
         expect(allPassed(results)).toBe(true);
         expect(results.every((r) => r.checks.every((c) => c.ok))).toBe(true);
       } finally {

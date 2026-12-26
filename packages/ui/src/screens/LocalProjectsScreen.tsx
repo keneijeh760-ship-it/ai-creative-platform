@@ -1,36 +1,44 @@
+import { rationalToSeconds } from '@acp/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
+import { DEFAULT_FRAME_SHAPE, FRAME_SHAPES, type FrameShapeId } from '../../../media-local/src/frame-layout';
+import { clipEnd, clipStart, displayTracks, shortDuration } from '../editor/composition';
+import { IconButton, TooltipLayer } from '../editor/controls';
+import { filmFrames, frameAt } from '../editor/mediaArtwork';
 import { describeError } from '../errors';
-import type { LocalProjectManifest, PlatformAdapter } from '../platform';
+import { type LocalProjectManifest, type PlatformAdapter, storagePlace } from '../platform';
 import { queryKeys } from '../queryKeys';
 import { useSession } from '../session';
-import { Button, EmptyState, Field, Modal, Notice, Spinner, TextInput, formatDate } from '../components/primitives';
+import { AboutDialog } from '../setup/AboutDialog';
+import { LicenceDialog } from '../licence/LicenceDialog';
+import { Icon } from '../components/icons';
+import { Button, Field, Modal, Notice, Spinner, TextInput, formatDate } from '../components/primitives';
 
 export function localProjectsAvailable(platform: PlatformAdapter): boolean {
   return Boolean(
     platform.listLocalProjects &&
-      platform.createLocalProject &&
-      platform.renameLocalProject &&
-      platform.getLocalProject &&
-      platform.getLocalProjectContent &&
-      platform.importLocalProjectMedia &&
-      platform.addLocalClip &&
-      platform.moveLocalClip &&
-      platform.trimLocalClip &&
-      platform.splitLocalClip &&
-      platform.removeLocalClip &&
-      platform.undoLocalEdit &&
-      platform.redoLocalEdit &&
-      platform.getLocalProjectHistory &&
-      platform.checkpointLocalProject &&
-      platform.relinkLocalProjectMedia &&
-      platform.confirmLocalProjectRelink &&
-      platform.addLocalTrack &&
-      platform.renameLocalTrack &&
-      platform.reorderLocalTracks &&
-      platform.removeLocalTrack &&
-      platform.linkLocalClips &&
-      platform.unlinkLocalClips,
+    platform.createLocalProject &&
+    platform.renameLocalProject &&
+    platform.getLocalProject &&
+    platform.getLocalProjectContent &&
+    platform.importLocalProjectMedia &&
+    platform.addLocalClip &&
+    platform.moveLocalClip &&
+    platform.trimLocalClip &&
+    platform.splitLocalClip &&
+    platform.removeLocalClip &&
+    platform.undoLocalEdit &&
+    platform.redoLocalEdit &&
+    platform.getLocalProjectHistory &&
+    platform.checkpointLocalProject &&
+    platform.relinkLocalProjectMedia &&
+    platform.confirmLocalProjectRelink &&
+    platform.addLocalTrack &&
+    platform.renameLocalTrack &&
+    platform.reorderLocalTracks &&
+    platform.removeLocalTrack &&
+    platform.linkLocalClips &&
+    platform.unlinkLocalClips,
   );
 }
 
@@ -48,20 +56,28 @@ export function LocalProjectsScreen({
   const { platform } = useSession();
   const queryClient = useQueryClient();
   const [creating, setCreating] = useState(false);
+  const [about, setAbout] = useState(false);
+  const [licenceOpen, setLicenceOpen] = useState(false);
   const [renaming, setRenaming] = useState<LocalProjectManifest | null>(null);
+  const [deleting, setDeleting] = useState<LocalProjectManifest | null>(null);
   const projects = useQuery({
     queryKey: queryKeys.localProjects,
     queryFn: () => platform.listLocalProjects!(),
   });
 
   return (
-    <div className="app">
+    <div className="app home">
       <header className="app-header">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true" />
-          <span>Creative Studio</span>
+          <span>ClipAide</span>
         </div>
         <div className="header-spacer" />
+        {platform.licence ? (
+          <Button variant="ghost" onClick={() => setLicenceOpen(true)}>
+            AI and licence
+          </Button>
+        ) : null}
         {onBack ? (
           <Button variant="ghost" onClick={onBack}>
             Cloud projects
@@ -72,16 +88,24 @@ export function LocalProjectsScreen({
             Sign in
           </Button>
         ) : null}
+        {platform.appInfo ? (
+          <Button variant="ghost" onClick={() => setAbout(true)}>
+            About
+          </Button>
+        ) : null}
       </header>
-      <main className="page">
-        <div className="page-header">
-          <h1>Local projects</h1>
+      <main className="home-main">
+        <div className="home-head">
+          <div>
+            <h1>Local projects</h1>
+            <p>Stored {storagePlace(platform)}. No account or connection needed.</p>
+          </div>
           <Button variant="primary" onClick={() => setCreating(true)}>
+            <Icon name="plus" size={14} />
             New local project
           </Button>
         </div>
         {notice ? <Notice tone="info">{notice}</Notice> : null}
-        <p className="field-hint">Local projects stay on this computer. Sign in to work with cloud projects.</p>
         {projects.isPending ? <Spinner label="Loading local projects" /> : null}
         {projects.isError ? <Notice tone="error">{describeError(projects.error)}</Notice> : null}
         {projects.data?.issues.map((issue) => (
@@ -90,29 +114,32 @@ export function LocalProjectsScreen({
           </Notice>
         ))}
         {projects.data && projects.data.projects.length === 0 && projects.data.issues.length === 0 ? (
-          <EmptyState
-            title="No local projects yet"
-            action={
-              <Button variant="primary" onClick={() => setCreating(true)}>
-                Create your first local project
-              </Button>
-            }
-          >
-            Create a project on this computer without signing in. It will still be here after you restart the app.
-          </EmptyState>
+          <section className="home-empty">
+            <h2>Start your first cut</h2>
+            <p>
+              Create a project, import footage, sound or stills from this computer, then arrange them on the
+              timeline and export an MP4.
+            </p>
+            <Button variant="primary" onClick={() => setCreating(true)}>
+              Create your first local project
+            </Button>
+          </section>
         ) : null}
         {projects.data && projects.data.projects.length > 0 ? (
-          <ul className="project-grid">
+          <ul className="home-grid">
             {projects.data.projects.map((project) => (
               <LocalProjectCard
                 key={project.projectId}
                 project={project}
                 onOpen={() => onOpen(project.projectId)}
                 onRename={() => setRenaming(project)}
+                onDelete={platform.deleteLocalProject ? () => setDeleting(project) : undefined}
               />
             ))}
           </ul>
         ) : null}
+        {about && platform.appInfo ? <AboutDialog info={platform.appInfo} onClose={() => setAbout(false)} /> : null}
+        {licenceOpen && platform.licence ? <LicenceDialog api={platform.licence} onClose={() => setLicenceOpen(false)} /> : null}
         {creating ? (
           <CreateLocalProjectDialog
             onClose={() => setCreating(false)}
@@ -133,7 +160,18 @@ export function LocalProjectsScreen({
             }}
           />
         ) : null}
+        {deleting ? (
+          <DeleteLocalProjectDialog
+            project={deleting}
+            onClose={() => setDeleting(null)}
+            onDeleted={async () => {
+              setDeleting(null);
+              await queryClient.invalidateQueries({ queryKey: queryKeys.localProjects });
+            }}
+          />
+        ) : null}
       </main>
+      <TooltipLayer />
     </div>
   );
 }
@@ -142,39 +180,99 @@ function LocalProjectCard({
   project,
   onOpen,
   onRename,
+  onDelete,
 }: {
   project: LocalProjectManifest;
   onOpen: () => void;
   onRename: () => void;
+  onDelete?: () => void;
 }) {
+  const { platform } = useSession();
+  const content = useQuery({
+    queryKey: queryKeys.localProjectContent(project.projectId),
+    queryFn: () => platform.getLocalProjectContent!(project.projectId),
+    retry: false,
+  });
+  const composition = content.data?.composition;
+  const clips = composition?.tracks.flatMap((track) => track.clips) ?? [];
+  const duration = clips.reduce((end, clip) => Math.max(end, clipEnd(clip)), 0);
+  const firstVideo = composition?.tracks
+    .filter((track) => track.kind === 'VIDEO')
+    .flatMap((track) => track.clips)
+    .sort((a, b) => clipStart(a) - clipStart(b))
+    .find((clip) =>
+      content.data!.assets.some((asset) => asset.id === clip.assetId && asset.kind === 'VIDEO'),
+    );
+  // Uses frames the editor has already sampled. The start screen never indexes media itself.
+  const poster = useQuery({
+    queryKey: ['local-project-poster', firstVideo?.assetId ?? 'none'],
+    enabled: Boolean(firstVideo && platform.getLocalMediaIndex),
+    retry: false,
+    queryFn: async () => {
+      const index = await platform.getLocalMediaIndex!(firstVideo!.assetId);
+      return index
+        ? (frameAt(filmFrames(index), rationalToSeconds(firstVideo!.inPoint) + 0.5)?.url ?? null)
+        : null;
+    },
+  });
   return (
-    <li className="project-card-wrap">
-      <button type="button" className="project-card" onClick={onOpen}>
-        <span className="project-card-name">{project.name}</span>
-        <span className="project-card-meta">
-          <span>Local</span>
-          <span>Updated {formatDate(project.updatedAt)}</span>
+    <li className="home-card">
+      <button type="button" className="home-open" onClick={onOpen}>
+        <span className="home-poster">
+          {poster.data ? (
+            <img src={poster.data} alt="" width={320} height={180} />
+          ) : (
+            <span className="home-blank">
+              <Icon name="film" size={24} />
+            </span>
+          )}
+          {composition && duration > 0 ? (
+            <span className="home-map" aria-hidden="true">
+              {displayTracks(composition)
+                .filter((track) => track.clips.length > 0)
+                .slice(0, 4)
+                .map((track) => (
+                  <span key={track.id} className={track.kind === 'AUDIO' ? 'is-audio' : undefined}>
+                    {track.clips.map((clip) => (
+                      <i
+                        key={clip.id}
+                        style={{
+                          left: `${(clipStart(clip) / duration) * 100}%`,
+                          width: `calc(${((clipEnd(clip) - clipStart(clip)) / duration) * 100}% - 1px)`,
+                        }}
+                      />
+                    ))}
+                  </span>
+                ))}
+            </span>
+          ) : null}
+        </span>
+        <span className="home-name">{project.name}</span>
+        <span className="home-meta">
+          {duration > 0 ? `${shortDuration(duration)}, ` : ''}
+          {formatDate(project.updatedAt)}
         </span>
       </button>
-      <Button
-        variant="ghost"
-        aria-label={`Rename ${project.name}`}
-        onClick={(event) => {
-          event.stopPropagation();
-          onRename();
-        }}
-      >
-        Rename
-      </Button>
+      <IconButton icon="edit" size={14} label={`Rename ${project.name}`} tip="Rename" onClick={onRename} />
+      {onDelete ? (
+        <IconButton icon="trash" size={14} label={`Delete ${project.name}`} tip="Delete" onClick={onDelete} />
+      ) : null}
     </li>
   );
 }
 
-function CreateLocalProjectDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (projectId: string) => Promise<void> }) {
+function CreateLocalProjectDialog({
+  onClose,
+  onCreated,
+}: {
+  onClose: () => void;
+  onCreated: (projectId: string) => Promise<void>;
+}) {
   const { platform } = useSession();
   const [name, setName] = useState('');
+  const [shape, setShape] = useState<FrameShapeId>(DEFAULT_FRAME_SHAPE);
   const create = useMutation({
-    mutationFn: () => platform.createLocalProject!(name.trim() || 'Untitled Project'),
+    mutationFn: () => platform.createLocalProject!(name.trim() || 'Untitled Project', shape),
     onSuccess: (project) => onCreated(project.projectId),
   });
 
@@ -201,9 +299,77 @@ function CreateLocalProjectDialog({ onClose, onCreated }: { onClose: () => void;
       <form onSubmit={submit}>
         {create.isError ? <Notice tone="error">{describeError(create.error)}</Notice> : null}
         <Field label="Name" hint="Leave blank to use Untitled Project.">
-          {(id) => <TextInput id={id} autoFocus maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />}
+          {(id) => (
+            <TextInput
+              id={id}
+              autoFocus
+              maxLength={120}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          )}
         </Field>
+        <fieldset className="shape-choice">
+          <legend>Shape</legend>
+          {FRAME_SHAPES.map((item) => (
+            <label key={item.id}>
+              <input
+                type="radio"
+                name="shape"
+                value={item.id}
+                checked={shape === item.id}
+                onChange={() => setShape(item.id)}
+              />
+              <span className="shape-frame" aria-hidden="true">
+                <span style={{ aspectRatio: `${item.width} / ${item.height}` }} />
+              </span>
+              <span>
+                {item.label} {item.id}
+              </span>
+              <small>{item.use}</small>
+            </label>
+          ))}
+        </fieldset>
+        <p className="field-hint">You can change the shape later in the editor.</p>
       </form>
+    </Modal>
+  );
+}
+
+function DeleteLocalProjectDialog({
+  project,
+  onClose,
+  onDeleted,
+}: {
+  project: LocalProjectManifest;
+  onClose: () => void;
+  onDeleted: () => Promise<void>;
+}) {
+  const { platform } = useSession();
+  const remove = useMutation({
+    mutationFn: () => platform.deleteLocalProject!(project.projectId),
+    onSuccess: () => onDeleted(),
+  });
+  return (
+    <Modal
+      title={`Delete ${project.name}?`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="danger" busy={remove.isPending} onClick={() => remove.mutate()}>
+            Delete project
+          </Button>
+        </>
+      }
+    >
+      {remove.isError ? <Notice tone="error">{describeError(remove.error)}</Notice> : null}
+      <p>
+        This removes the timeline, its undo history and the copies of its media kept {storagePlace(platform)}. It
+        cannot be undone. Your original files and any videos you saved are not touched.
+      </p>
     </Modal>
   );
 }
@@ -238,7 +404,12 @@ function RenameLocalProjectDialog({
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" busy={rename.isPending} disabled={!name.trim()} onClick={() => rename.mutate()}>
+          <Button
+            variant="primary"
+            busy={rename.isPending}
+            disabled={!name.trim()}
+            onClick={() => rename.mutate()}
+          >
             Save name
           </Button>
         </>
@@ -247,7 +418,15 @@ function RenameLocalProjectDialog({
       <form onSubmit={submit}>
         {rename.isError ? <Notice tone="error">{describeError(rename.error)}</Notice> : null}
         <Field label="Name">
-          {(id) => <TextInput id={id} autoFocus maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />}
+          {(id) => (
+            <TextInput
+              id={id}
+              autoFocus
+              maxLength={120}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          )}
         </Field>
       </form>
     </Modal>

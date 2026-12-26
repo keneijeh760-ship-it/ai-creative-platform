@@ -68,7 +68,7 @@ function Root() {
     return (
       <LocalProjectsScreen
         notice={state.notice}
-        onSignIn={() => setSignedOutView('auth')}
+        onSignIn={platform.apiBaseUrl ? () => setSignedOutView('auth') : undefined}
         onOpen={(projectId) => setSignedOutView({ projectId })}
       />
     );

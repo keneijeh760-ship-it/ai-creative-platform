@@ -1,0 +1,57 @@
+# Holes that were known on 25 December 2026, and why each can wait. None is in the website, the browser editor or the
+# Windows app. Each line stops counting on its date, so it has to be looked at again.
+
+[[IgnoredVulns]]
+id = "GHSA-82fw-gwwq-j7x9"
+ignoreUntil = 2027-03-31
+reason = "Vitest, used only for tests. The hole needs its browser server to be open, and we do not start it."
+
+[[IgnoredVulns]]
+id = "GHSA-qxg6-89mg-rqv8"
+ignoreUntil = 2027-03-31
+reason = "Vitest, used only for tests. The hole needs its browser server to be open, and we do not start it."
+
+[[IgnoredVulns]]
+id = "GHSA-5gmw-xhrv-c9v3"
+ignoreUntil = 2027-03-31
+reason = "tinypool, part of Vitest. Only our own test code reaches it."
+
+[[IgnoredVulns]]
+id = "GHSA-85c8-ppgw-ccpr"
+ignoreUntil = 2027-03-31
+reason = "tinypool, part of Vitest. Only our own test code reaches it."
+
+[[IgnoredVulns]]
+id = "GHSA-3g3m-2fjr-6pw4"
+ignoreUntil = 2027-03-31
+reason = "glob, a development tool. Only our own file patterns reach it."
+
+[[IgnoredVulns]]
+id = "GHSA-qxr8-q827-836c"
+ignoreUntil = 2027-03-31
+reason = "glob, a development tool. Only our own file patterns reach it."
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+ignoreUntil = 2027-03-31
+reason = "minimatch, a development tool. Only our own file patterns reach it."
+
+[[IgnoredVulns]]
+id = "GHSA-g3hv-75wg-m249"
+ignoreUntil = 2027-03-31
+reason = "minimatch, a development tool. Only our own file patterns reach it."
+
+[[IgnoredVulns]]
+id = "GHSA-ggr8-5vv4-36mx"
+ignoreUntil = 2027-03-31
+reason = "deepmerge-ts, inside Prisma's command line tool. It reads only our own settings file. Fixed by a newer Prisma."
+
+[[IgnoredVulns]]
+id = "GHSA-7589-6fvf-x4pw"
+ignoreUntil = 2027-03-31
+reason = "effect, inside Prisma's command line tool. It reads only our own settings file. Fixed by a newer Prisma."
+
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+ignoreUntil = 2027-03-31
+reason = "Pillow has no fixed version yet. The hole needs ImageMath, which the AI worker does not use."

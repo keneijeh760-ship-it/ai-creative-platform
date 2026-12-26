@@ -1,0 +1,42 @@
+version: 2
+
+# Free. Small updates come together once a month, so they do not flood a small team. Security updates are separate
+# and come at once, if "Dependabot security updates" is on in the repository settings.
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 5
+    groups:
+      small-updates:
+        update-types: [minor, patch]
+
+  - package-ecosystem: uv
+    directory: /services/ai-worker
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 3
+    groups:
+      small-updates:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directories: [/apps/api, /apps/site, /services/ai-worker]
+    schedule: { interval: monthly }
+    groups:
+      images:
+        patterns: ["*"]
+
+  # Postgres and Temporal need care when their main version changes, so those stay out.
+  - package-ecosystem: docker-compose
+    directory: /infra/production
+    schedule: { interval: monthly }
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]

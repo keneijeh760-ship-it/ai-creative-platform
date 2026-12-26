@@ -5,12 +5,12 @@ import {
   type ClipEffects,
   type CommandPayload,
   type RationalTime,
-  addRational,
   compareRational,
   ErrorCode,
 } from '@acp/contracts';
 import { AppError } from '../../common/app-error';
 import { CompositionService, fromRational, parseClipEffects, toRational } from '../../projects/composition.service';
+import { addRational, subtractRational } from '../../projects/rational';
 import { type AppliedCommand, type CommandContext, type CommandDefinition, LOW_RISK } from '../command.types';
 
 async function loadClip(ctx: CommandContext, compositions: CompositionService, clipId: string) {
@@ -46,11 +46,10 @@ function trackClipSnapshot(clip: Clip) {
   return snapshot;
 }
 
-function subtractRational(a: RationalTime, b: RationalTime): RationalTime {
-  return {
-    numerator: a.numerator * b.denominator - b.numerator * a.denominator,
-    denominator: a.denominator * b.denominator,
-  };
+function assertClipTimes(times: { start?: RationalTime; duration?: RationalTime; inPoint?: RationalTime }): void {
+  if (times.start && times.start.numerator < 0) throw AppError.precondition('A clip cannot start before the timeline');
+  if (times.inPoint && times.inPoint.numerator < 0) throw AppError.precondition('A clip cannot start before its source');
+  if (times.duration && times.duration.numerator <= 0) throw AppError.precondition('Clip duration must be greater than zero');
 }
 
 @Injectable()
@@ -79,6 +78,7 @@ export class AddClipCommand implements CommandDefinition<'AddClip'> {
     const duration = p.duration ?? this.compositions.defaultDurationForAsset(asset.kind);
     const start = p.start ?? this.compositions.trackEnd(track);
     const inPoint = p.inPoint ?? { numerator: 0, denominator: 1 };
+    assertClipTimes({ start, duration, inPoint });
     const sortIndex = track.clips.length === 0 ? 0 : Math.max(...track.clips.map((c) => c.sortIndex)) + 1;
     const clip = await ctx.tx.clip.create({
       data: {
@@ -121,6 +121,7 @@ export class TrimClipCommand implements CommandDefinition<'TrimClip'> {
 
   async apply(ctx: CommandContext, p: CommandPayload<'TrimClip'>): Promise<AppliedCommand> {
     const { clip } = await loadClip(ctx, this.compositions, p.clipId);
+    assertClipTimes(p);
     const before = clipSnapshot(clip);
     const data: Record<string, number | null> = {};
     if (p.start) {
@@ -174,6 +175,7 @@ export class MoveClipCommand implements CommandDefinition<'MoveClip'> {
 
   async apply(ctx: CommandContext, p: CommandPayload<'MoveClip'>): Promise<AppliedCommand> {
     const { clip } = await loadClip(ctx, this.compositions, p.clipId);
+    assertClipTimes(p);
     const before = toRational(clip.startNumerator, clip.startDenominator);
     await ctx.tx.clip.update({
       where: { id: clip.id },
@@ -312,19 +314,15 @@ export class SplitClipCommand implements CommandDefinition<'SplitClip'> {
     if (compareRational(p.at, start) <= 0 || compareRational(p.at, end) >= 0) {
       throw AppError.precondition('Split point must be inside the clip');
     }
-    const leftDuration: RationalTime = {
-      numerator: p.at.numerator * start.denominator - start.numerator * p.at.denominator,
-      denominator: p.at.denominator * start.denominator,
-    };
-    const rightDuration: RationalTime = {
-      numerator: end.numerator * p.at.denominator - p.at.numerator * end.denominator,
-      denominator: end.denominator * p.at.denominator,
-    };
+    const leftDuration = subtractRational(p.at, start);
+    const rightDuration = subtractRational(end, p.at);
     const rightInPoint = addRational(
       toRational(clip.inPointNumerator, clip.inPointDenominator),
       leftDuration,
     );
     const rightSort = clip.sortIndex + 1;
+    // Caption cues are timed from the clip start, so they stay with the left half.
+    const { captions: _captions, ...rightEffects } = parseClipEffects(clip.effects) ?? {};
     const later = await ctx.tx.clip.findMany({
       where: { trackId: track.id, sortIndex: { gte: rightSort } },
       orderBy: { sortIndex: 'desc' },
@@ -350,6 +348,7 @@ export class SplitClipCommand implements CommandDefinition<'SplitClip'> {
         outPointNumerator: clip.outPointNumerator,
         outPointDenominator: clip.outPointDenominator,
         label: clip.label,
+        ...(Object.keys(rightEffects).length > 0 ? { effects: rightEffects } : {}),
       },
     });
     return {

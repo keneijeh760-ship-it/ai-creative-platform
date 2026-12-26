@@ -1,136 +1,89 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-const css = readFileSync(new URL('./styles.css', import.meta.url), 'utf8');
-const agentStart = css.indexOf('/* ===== Agent Panel ===== */');
-const agentCss = agentStart === -1 ? '' : css.slice(agentStart);
+const read = (name: string) => readFileSync(new URL(name, import.meta.url), 'utf8');
+const tokens = read('./styles.css');
+const editor = read('./editor.css');
 
-describe('agent panel visual invariants', () => {
-  it('provides button press feedback', () => {
-    expect(css).toContain('.btn:active:not(:disabled)');
-    expect(css).toMatch(/\.btn:active:not\(:disabled\)\s*\{[^}]*transform:\s*scale\(0\.97\)/);
-  });
+function token(name: string): string {
+  const value = new RegExp(`--${name}:\\s*([^;]+);`).exec(tokens)?.[1]?.trim();
+  if (!value) throw new Error(`Missing token --${name}`);
+  const alias = /^var\(--([\w-]+)\)$/.exec(value)?.[1];
+  return alias ? token(alias) : value;
+}
 
-  it('uses a focus-visible ring on the composer input without removing focus replacement', () => {
-    expect(css).toMatch(/\.agent-composer-input:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\)/);
-    expect(css).toMatch(/\.agent-composer-input:focus:not\(:focus-visible\)\s*\{[^}]*outline:\s*none/);
-  });
+function channels(hex: string): number[] {
+  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+}
 
-  it('gives the collapsed panel a hover and focus affordance', () => {
-    expect(agentCss).toMatch(
-      /\.agent-panel-collapsed:hover\s*\{[^}]*box-shadow:\s*inset -2px 0 0 var\(--accent\)/,
+function contrast(a: string, b: string): number {
+  const [x, y] = [a, b].map((hex) => {
+    const [r, g, bl] = channels(hex).map((c) =>
+      c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4,
     );
-    expect(agentCss).toMatch(
-      /\.agent-panel-collapsed:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\)/,
-    );
-    expect(agentCss).toContain('.agent-panel-expanded');
-  });
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * bl!;
+  }) as [number, number];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
 
-  it('styles the agent empty state distinctly', () => {
-    expect(agentCss).toMatch(
-      /\.agent-panel-messages \.empty-state\s*\{[^}]*border:\s*1px dashed var\(--border-strong\)/,
-    );
-    expect(agentCss).toContain('.agent-panel-messages:has(.empty-state)');
-  });
-
-  it('wraps and ellipsizes context chips instead of overflowing', () => {
-    expect(agentCss).toMatch(/\.agent-context-chips\s*\{[^}]*flex-wrap:\s*wrap/);
-    expect(agentCss).toMatch(/\.agent-context-chip\s*\{[^}]*max-width:\s*100%/);
-    expect(agentCss).toMatch(/\.agent-context-chip-value\s*\{[^}]*text-overflow:\s*ellipsis/);
-  });
-
-  it('gives the approval gate a strong hierarchy', () => {
-    expect(agentCss).toMatch(/\.agent-approval-gate\s*\{[^}]*border-left:\s*3px solid var\(--accent\)/);
-    expect(agentCss).toMatch(/\.agent-approval-badge\s*\{[^}]*background:\s*var\(--accent\)/);
-  });
-
-  it('honours reduced motion globally and for the streaming cursor', () => {
-    const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
-    expect(reduced).toContain('animation-duration: 0.01ms');
-    expect(reduced).toContain('.agent-message-cursor');
-    expect(reduced).toContain('animation: none');
-  });
-
-  it('keeps agent panel spacing on the 4px grid', () => {
-    expect(agentCss).not.toContain('margin: 0 16px');
-    expect(agentCss).not.toContain('padding-left: 18px');
-    expect(agentCss).not.toContain('bottom: calc(100% + 6px)');
-    expect(agentCss).toContain('margin: 0 14px');
-    expect(agentCss).toContain('padding: 3px 8px');
-  });
-
-  it('styles the inline proposal block used by AgentPanel', () => {
-    expect(agentCss).toContain('.agent-proposal');
-    expect(agentCss).toContain('.agent-proposal-controls');
-    expect(agentCss).toContain('.agent-tool-trace-list');
-  });
-
-  it('covers every required agent panel class', () => {
-    const required = [
-      'agent-panel',
-      'agent-panel-collapsed',
-      'agent-panel-expanded',
-      'agent-panel-header',
-      'agent-panel-title',
-      'agent-panel-header-actions',
-      'agent-panel-context',
-      'agent-panel-context-label',
-      'agent-context-chips',
-      'agent-context-chip',
-      'agent-context-chip-dot',
-      'agent-context-chip-label',
-      'agent-context-chip-value',
-      'agent-panel-messages',
-      'agent-message',
-      'agent-message-avatar',
-      'agent-message-content',
-      'agent-message-text',
-      'agent-message-cursor',
-      'agent-message-time',
-      'agent-panel-divider',
-      'agent-composer',
-      'agent-composer-input-wrap',
-      'agent-composer-mic',
-      'agent-composer-input',
-      'agent-composer-error',
-      'agent-composer-unsupported',
-      'agent-approval-gate',
-      'agent-approval-header',
-      'agent-approval-title',
-      'agent-approval-badge',
-      'agent-approval-description',
-      'agent-approval-steps',
-      'agent-approval-step',
-      'agent-approval-step-type',
-      'agent-approval-step-desc',
-      'agent-approval-step-target',
-      'agent-approval-step-change',
-      'agent-approval-countdown',
-      'agent-approval-actions',
-      'agent-panel-tool-activities',
-      'agent-tool-activity',
-      'agent-tool-activity-header',
-      'agent-tool-activity-icon',
-      'agent-tool-activity-title',
-      'agent-tool-activity-status',
-      'agent-tool-activity-expand',
-      'agent-tool-activity-details',
-      'agent-proposal',
-      'agent-proposal-head',
-      'agent-proposal-title',
-      'agent-proposal-meta',
-      'agent-proposal-rationale',
-      'agent-proposal-actions-list',
-      'agent-proposal-action',
-      'agent-proposal-action-type',
-      'agent-proposal-action-asset',
-      'agent-proposal-action-clip',
-      'agent-proposal-controls',
-      'agent-tool-trace',
-      'agent-tool-trace-list',
-    ];
-    for (const name of required) {
-      expect(agentCss, `missing .${name}`).toContain(`.${name}`);
+describe('design tokens', () => {
+  it('keeps text readable on every surface it is used on (WCAG AA)', () => {
+    for (const surface of ['s0', 's1', 's2']) {
+      for (const text of ['text', 'text-muted', 'text-dim', 'accent', 'danger', 'warning']) {
+        expect(contrast(token(text), token(surface)), `--${text} on --${surface}`).toBeGreaterThanOrEqual(
+          4.5,
+        );
+      }
     }
+    expect(contrast(token('text-muted'), token('s3'))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(token('accent-ink'), token('accent'))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('keeps clip names readable on each clip colour', () => {
+    for (const track of ['track-video', 'track-audio', 'track-image']) {
+      expect(contrast('#f1f4f7', token(track)), track).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('uses neutral surfaces with no colour cast', () => {
+    for (const surface of ['s0', 's1', 's2', 's3', 'hover']) {
+      const rgb = channels(token(surface));
+      expect(Math.max(...rgb) - Math.min(...rgb), `--${surface}`).toBeLessThanOrEqual(4);
+    }
+  });
+});
+
+describe('stylesheets', () => {
+  it('only refer to tokens that exist', () => {
+    const css = tokens + editor;
+    // Set from React as inline styles.
+    const inline = [
+      'fill',
+      'from',
+      'to',
+      'ratio',
+      'progress',
+      'head',
+      'media-w',
+      'inspector-w',
+      'assistant-w',
+      'timeline-h',
+    ];
+    const defined = new Set([...css.matchAll(/--([\w-]+):/g)].map((match) => match[1]!).concat(inline));
+    const missing = [...css.matchAll(/var\(--([\w-]+)/g)]
+      .map((match) => match[1]!)
+      .filter((name) => !defined.has(name));
+    expect([...new Set(missing)]).toEqual([]);
+  });
+
+  it('stops movement for people who ask for less of it', () => {
+    const reduced = tokens.slice(tokens.indexOf('@media (prefers-reduced-motion: reduce)'));
+    expect(reduced).toContain('animation-duration: 0.01ms !important');
+    expect(reduced).toContain('transition-duration: 0.01ms !important');
+  });
+
+  it('never animates layout properties in the editor', () => {
+    const animated = [...editor.matchAll(/transition:([^;]+);/g)].map((match) => match[1]!).join(' ');
+    expect(animated).not.toMatch(/\b(all|width|height|top|left|margin|padding)\b/);
   });
 });

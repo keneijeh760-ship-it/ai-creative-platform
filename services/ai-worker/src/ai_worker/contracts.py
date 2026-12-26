@@ -114,6 +114,7 @@ class GenerateImageOutput(CamelModel):
     revised_prompt: str | None
     usage: ProviderUsage
 
+
 class RationalTime(CamelModel):
     numerator: int
     denominator: int = Field(gt=0)

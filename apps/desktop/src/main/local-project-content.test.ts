@@ -646,10 +646,7 @@ describe('local track management and linked editing', () => {
     await writeFile(join(dir, 'content.json'), `${JSON.stringify(before, null, 2)}\n`, 'utf8');
     const recovered = await store.open(PROJECT_ID);
     assert.equal(recovered.revision, next.revision);
-    assert.deepEqual(recovered.composition.tracks.flatMap((track) => track.clips).find((clip) => clip.id === audioId)?.start, {
-      numerator: 1500,
-      denominator: 1000,
-    });
+    assert.deepEqual(recovered.composition.tracks.flatMap((track) => track.clips).find((clip) => clip.id === audioId)?.start, { numerator: 3, denominator: 2 });
   });
 });
 

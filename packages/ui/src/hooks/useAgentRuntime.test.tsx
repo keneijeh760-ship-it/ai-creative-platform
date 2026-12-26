@@ -49,9 +49,8 @@ const contentView: LocalProjectContentView = {
   revision: 1,
   composition,
   assets: [],
+  linkGroups: [],
 };
-
-const addClipResult = { content: contentView, clipId: 'c-1', revision: 1 };
 
 const mockProposal: LocalEditProposalView = {
   id: 'prop-1',
@@ -85,11 +84,8 @@ function makePlatform(overrides: Partial<PlatformAdapter> = {}): PlatformAdapter
     clearRefreshToken: vi.fn().mockResolvedValue(undefined),
     saveFile: vi.fn().mockResolvedValue({ saved: false, path: null }),
     getLocalProjectContent: vi.fn().mockResolvedValue(contentView),
-    addLocalClip: vi.fn().mockResolvedValue(addClipResult),
-    trimLocalClip: vi.fn().mockResolvedValue(contentView),
-    moveLocalClip: vi.fn().mockResolvedValue(contentView),
-    splitLocalClip: vi.fn().mockResolvedValue(contentView),
-    removeLocalClip: vi.fn().mockResolvedValue(contentView),
+    applyLocalEditBatch: vi.fn().mockResolvedValue({ ...contentView, revision: 2 }),
+    cancelLocalEditAgent: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   } as unknown as PlatformAdapter;
 }
@@ -99,7 +95,7 @@ function renderHook(platform: PlatformAdapter, projectId = 'p-1') {
   const refresh = vi.fn().mockResolvedValue(undefined);
   const queryClient = new QueryClient();
 
-  function Harness() {
+  function Harness({ projectId }: { projectId: string }) {
     captured = useAgentRuntime({ projectId, refresh });
     return null;
   }
@@ -115,18 +111,22 @@ function renderHook(platform: PlatformAdapter, projectId = 'p-1') {
     removeEventListener: () => undefined,
   } as unknown as Parameters<typeof createRoot>[0];
   const root = createRoot(container);
-  act(() => {
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <SessionProvider platform={platform}>
-          <Harness />
-        </SessionProvider>
-      </QueryClientProvider>
-    );
-  });
+  const show = (id: string) =>
+    act(() => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <SessionProvider platform={platform}>
+            <Harness projectId={id} />
+          </SessionProvider>
+        </QueryClientProvider>,
+      );
+    });
+  show(projectId);
 
   return {
     refresh,
+    show,
+    unmount: () => act(() => root.unmount()),
     getRuntime: () => captured!,
   };
 }
@@ -151,47 +151,54 @@ describe('useAgentRuntime', () => {
     expect(getRuntime().state.error).toBeNull();
   });
 
-  it('approve applies each action and calls refresh', async () => {
-    const addLocalClip = vi.fn().mockResolvedValue(addClipResult);
-    const platform = makePlatform({ runLocalEditAgent: vi.fn().mockResolvedValue(mockProposal), addLocalClip });
+  it('applies the whole proposal in one batch against the revision it was planned for', async () => {
+    const platform = makePlatform({ runLocalEditAgent: vi.fn().mockResolvedValue(mockProposal) });
     const { getRuntime, refresh } = renderHook(platform);
-
+    await act(() => getRuntime().actions.propose('add a clip'));
     await act(async () => {
-      await getRuntime().actions.propose('add a clip');
+      // A double click must not apply the edit twice.
+      await Promise.all([getRuntime().actions.approve(), getRuntime().actions.approve()]);
     });
-    await act(async () => {
-      await getRuntime().actions.approve();
-    });
-
-    expect(addLocalClip).toHaveBeenCalledWith('p-1', {
-      assetId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-      trackKind: 'VIDEO',
-      start: { numerator: 0, denominator: 1 },
-    });
-    expect(refresh).toHaveBeenCalled();
-    expect(getRuntime().state.status).toBe('completed');
-    expect(getRuntime().state.proposal).toBeNull();
-    expect(getRuntime().state.isMock).toBe(false);
+    expect(platform.applyLocalEditBatch).toHaveBeenCalledTimes(1);
+    expect(platform.applyLocalEditBatch).toHaveBeenCalledWith('p-1', { baseRevision: 1, actions: mockProposal.actions });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(getRuntime().state).toEqual({ status: 'completed', proposal: null, error: null, isMock: false });
+    await act(() => getRuntime().actions.approve());
+    expect(platform.applyLocalEditBatch).toHaveBeenCalledTimes(1);
   });
 
-  it('deny clears the proposal without executing actions', async () => {
-    const addLocalClip = vi.fn();
-    const platform = makePlatform({ runLocalEditAgent: vi.fn().mockResolvedValue(mockProposal), addLocalClip });
+  it('reports a saved edit as completed even when reloading fails', async () => {
+    const { getRuntime, refresh } = renderHook(makePlatform({ runLocalEditAgent: vi.fn().mockResolvedValue(mockProposal) }));
+    refresh.mockRejectedValue(new Error('reload failed'));
+    await act(() => getRuntime().actions.propose('add a clip'));
+    await act(() => getRuntime().actions.approve());
+    expect(getRuntime().state.status).toBe('completed');
+  });
+
+  it('deny clears the proposal without applying it', async () => {
+    const platform = makePlatform({ runLocalEditAgent: vi.fn().mockResolvedValue(mockProposal) });
     const { getRuntime } = renderHook(platform);
+    await act(() => getRuntime().actions.propose('add a clip'));
+    await act(() => getRuntime().actions.deny());
+    await act(() => getRuntime().actions.approve());
+    expect(platform.applyLocalEditBatch).not.toHaveBeenCalled();
+    expect(getRuntime().state).toEqual({ status: 'idle', proposal: null, error: null, isMock: false });
+  });
 
-    await act(async () => {
-      await getRuntime().actions.propose('add a clip');
-    });
-    expect(getRuntime().state.proposal).not.toBeNull();
-
-    await act(async () => {
-      await getRuntime().actions.deny();
-    });
-
-    expect(addLocalClip).not.toHaveBeenCalled();
-    expect(getRuntime().state.proposal).toBeNull();
+  it('drops the request of a project that was left, and stops it on unmount', async () => {
+    const answers: ((proposal: LocalEditProposalView) => void)[] = [];
+    const runLocalEditAgent = vi.fn(() => new Promise<LocalEditProposalView>((resolve) => answers.push(resolve)));
+    const platform = makePlatform({ runLocalEditAgent });
+    const { getRuntime, show, unmount } = renderHook(platform);
+    await act(async () => void getRuntime().actions.propose('add a clip'));
+    show('p-2');
+    expect(platform.cancelLocalEditAgent).toHaveBeenCalledWith('p-1');
+    await act(async () => answers[0]!(mockProposal));
     expect(getRuntime().state.status).toBe('idle');
-    expect(getRuntime().state.error).toBeNull();
+    await act(async () => void getRuntime().actions.propose('again'));
+    expect(getRuntime().state.status).toBe('waiting-for-model');
+    unmount();
+    expect(platform.cancelLocalEditAgent).toHaveBeenLastCalledWith('p-2');
   });
 
   it('cancel aborts an in-flight proposal', async () => {
@@ -200,10 +207,8 @@ describe('useAgentRuntime', () => {
     const platform = makePlatform({ runLocalEditAgent });
     const { getRuntime } = renderHook(platform);
 
-    void getRuntime().actions.propose('add a clip');
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await act(async () => void getRuntime().actions.propose('add a clip'));
+    expect(runLocalEditAgent).toHaveBeenCalled();
 
     await act(async () => {
       await getRuntime().actions.cancel();
@@ -211,7 +216,7 @@ describe('useAgentRuntime', () => {
 
     expect(getRuntime().state.status).toBe('cancelled');
     expect(getRuntime().state.proposal).toBeNull();
-    expect(runLocalEditAgent).toHaveBeenCalled();
+    expect(platform.cancelLocalEditAgent).toHaveBeenCalledWith('p-1');
 
     // Resolving the in-flight proposal after cancel must not revive state.
     await act(async () => {
@@ -221,25 +226,19 @@ describe('useAgentRuntime', () => {
     expect(getRuntime().state.proposal).toBeNull();
   });
 
-  it('rejects stale proposals when the project changed while approval was pending', async () => {
-    const getLocalProjectContent = vi.fn()
-      .mockResolvedValueOnce({ ...contentView, revision: 1 })
-      .mockResolvedValueOnce({ ...contentView, revision: 2 });
-    const platform = makePlatform({ runLocalEditAgent: vi.fn().mockResolvedValue(mockProposal), getLocalProjectContent });
-    const { getRuntime } = renderHook(platform);
-
-    await act(async () => {
-      await getRuntime().actions.propose('add a clip');
+  it('drops a stale proposal, says why, and loads the current timeline', async () => {
+    const applyLocalEditBatch = vi.fn().mockRejectedValue(new Error('The timeline changed after this edit was prepared.'));
+    const platform = makePlatform({ runLocalEditAgent: vi.fn().mockResolvedValue(mockProposal), applyLocalEditBatch });
+    const { getRuntime, refresh } = renderHook(platform);
+    await act(() => getRuntime().actions.propose('add a clip'));
+    await act(() => getRuntime().actions.approve());
+    expect(getRuntime().state).toEqual({
+      status: 'failed',
+      proposal: null,
+      error: 'The timeline changed after this edit was prepared.',
+      isMock: false,
     });
-    expect(getRuntime().state.status).toBe('proposing');
-
-    await act(async () => {
-      await getRuntime().actions.approve();
-    });
-
-    expect(getRuntime().state.status).toBe('failed');
-    expect(getRuntime().state.error).toContain('changed while the proposal was pending');
-    expect(getRuntime().state.proposal).toBeNull();
+    expect(refresh).toHaveBeenCalled();
   });
 
   it('sets failed status when runLocalEditAgent throws', async () => {

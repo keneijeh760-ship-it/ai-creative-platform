@@ -1,0 +1,172 @@
+import type { CaptionCue, ClipView, CompositionView, TrackView } from '@acp/contracts';
+import { rationalToSeconds } from '@acp/contracts';
+import type { LocalMediaAsset } from '../platform';
+import { clipStart } from './composition';
+
+/** Pure caption logic. Cue times are stored from the start of their clip; the panel and the SRT file use timeline times. */
+
+export const MAX_CAPTION_CHARACTERS = 200;
+/** Shorter than this cannot be read. Also keeps the end of a caption after its start. */
+export const MIN_CAPTION_SECONDS = 0.1;
+
+export const CAPTION_STYLES = [
+  { id: 'hormozi_pop', label: 'Big and bold' },
+  { id: 'clean_lower', label: 'Small and plain' },
+] as const;
+
+export interface TimelineCaption {
+  clipId: string;
+  /** Place in the clip's own list of cues. */
+  index: number;
+  text: string;
+  start: number;
+  end: number;
+  locked: boolean;
+  /** The next caption belongs to the same clip, so the two can be joined. */
+  joinsNext: boolean;
+}
+
+/** Every caption in timeline order. Text that a trim left outside its clip is not on the timeline. */
+export function listCaptions(composition: Pick<CompositionView, 'tracks'>, tracks: 'all' | 'shown' = 'all'): TimelineCaption[] {
+  return composition.tracks
+    .filter((track) => track.kind === 'VIDEO' && (tracks === 'all' || !track.muted))
+    .flatMap((track) =>
+      track.clips.flatMap((clip) => {
+        const offset = clipStart(clip);
+        const length = rationalToSeconds(clip.duration);
+        const cues = clip.effects?.captions?.cues ?? [];
+        return cues.flatMap((cue, index) => {
+          if (cue.startSeconds >= length) return [];
+          const next = cues[index + 1];
+          return [
+            {
+              clipId: clip.id,
+              index,
+              text: cue.text,
+              start: offset + cue.startSeconds,
+              end: offset + Math.min(length, cue.endSeconds),
+              locked: track.locked,
+              joinsNext:
+                next !== undefined && next.startSeconds < length && cue.text.length + 1 + next.text.length <= MAX_CAPTION_CHARACTERS,
+            },
+          ];
+        });
+      }),
+    )
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+}
+
+function srtTime(milliseconds: number): string {
+  const pad = (value: number, width = 2) => String(value).padStart(width, '0');
+  const seconds = Math.floor(milliseconds / 1000);
+  return `${pad(Math.floor(seconds / 3600))}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)},${pad(milliseconds % 1000, 3)}`;
+}
+
+/** A SubRip file. Players read an empty line as the end of a caption and an arrow as its times, so neither may be in the text. */
+export function toSrt(captions: readonly Pick<TimelineCaption, 'start' | 'end' | 'text'>[]): string {
+  return captions
+    .map(({ start, end, text }) => ({
+      from: Math.round(start * 1000),
+      to: Math.round(end * 1000),
+      lines: text
+        .replace(/-->/g, '->')
+        .split(/\r\n|\r|\n/)
+        .map((line) => line.trim())
+        .filter(Boolean),
+    }))
+    .filter(({ from, to, lines }) => to > from && lines.length > 0)
+    .map(({ from, to, lines }, i) => `${i + 1}\r\n${srtTime(from)} --> ${srtTime(to)}\r\n${lines.join('\r\n')}\r\n`)
+    .join('\r\n');
+}
+
+/** The clip that captions for a selected clip go to: itself, or the picture that a selected sound clip is linked with. */
+export function captionTarget(
+  selected: { clip: ClipView; track: TrackView } | undefined,
+  composition: Pick<CompositionView, 'tracks'>,
+  groups: { clipIds: string[] }[],
+  assets: Pick<LocalMediaAsset, 'id' | 'kind'>[],
+): string | null {
+  if (!selected) return null;
+  const ids = groups.find((group) => group.clipIds.includes(selected.clip.id))?.clipIds ?? [];
+  const pool = [
+    selected,
+    ...composition.tracks.flatMap((track) => track.clips.filter((clip) => ids.includes(clip.id)).map((clip) => ({ clip, track }))),
+  ];
+  const isVideo = (clip: ClipView) => assets.some((asset) => asset.id === clip.assetId && asset.kind === 'VIDEO');
+  return pool.find(({ clip, track }) => track.kind === 'VIDEO' && isVideo(clip))?.clip.id ?? null;
+}
+
+const replace = (cues: readonly CaptionCue[], index: number, count: number, ...next: CaptionCue[]) => [
+  ...cues.slice(0, index),
+  ...next,
+  ...cues.slice(index + count),
+];
+
+/** Null when there is nothing to change. */
+export type CueChange = CaptionCue[] | null;
+
+export function setCueText(cues: readonly CaptionCue[], index: number, text: string): CueChange {
+  const cue = cues[index];
+  const next = text.trim().slice(0, MAX_CAPTION_CHARACTERS);
+  return cue && next && next !== cue.text ? replace(cues, index, 1, { ...cue, text: next }) : null;
+}
+
+export function removeCue(cues: readonly CaptionCue[], index: number): CueChange {
+  return cues[index] ? replace(cues, index, 1) : null;
+}
+
+export function joinCues(cues: readonly CaptionCue[], index: number): CueChange {
+  const [cue, next] = [cues[index], cues[index + 1]];
+  if (!cue || !next) return null;
+  const text = `${cue.text} ${next.text}`;
+  return text.length > MAX_CAPTION_CHARACTERS
+    ? null
+    : replace(cues, index, 2, { text, startSeconds: cue.startSeconds, endSeconds: Math.max(cue.endSeconds, next.endSeconds) });
+}
+
+/** Splits at the text cursor, or at the space nearest the middle. The time is shared out by the length of the text. */
+export function splitCue(cues: readonly CaptionCue[], index: number, cursor: number | null = null): CueChange {
+  const cue = cues[index];
+  if (!cue || cue.endSeconds - cue.startSeconds < 2 * MIN_CAPTION_SECONDS) return null;
+  const halves = (at: number) => [cue.text.slice(0, at).trim(), cue.text.slice(at).trim()] as const;
+  let [left, right] = halves(cursor ?? 0);
+  if (!left || !right) {
+    const middle = cue.text.length / 2;
+    const spaces = [...cue.text.matchAll(/\s+/g)].map((match) => match.index);
+    if (spaces.length === 0) return null;
+    [left, right] = halves(spaces.reduce((best, at) => (Math.abs(at - middle) < Math.abs(best - middle) ? at : best)));
+  }
+  const share = ((cue.endSeconds - cue.startSeconds) * left.length) / (left.length + right.length);
+  const at = Math.min(cue.endSeconds - MIN_CAPTION_SECONDS, Math.max(cue.startSeconds + MIN_CAPTION_SECONDS, cue.startSeconds + share));
+  return replace(cues, index, 1, { ...cue, endSeconds: at, text: left }, { ...cue, startSeconds: at, text: right });
+}
+
+/**
+ * Moves one edge of a caption. Captions made from speech touch each other, so a neighbour in the way gives up some
+ * of its time instead of blocking the change.
+ */
+export function moveCueEdge(
+  cues: readonly CaptionCue[],
+  index: number,
+  edge: 'start' | 'end',
+  seconds: number,
+  clipLength: number,
+): CaptionCue[] | string {
+  const cue = cues[index];
+  if (!cue) return 'This caption is no longer there.';
+  const shortest = MIN_CAPTION_SECONDS - 1e-6;
+  if (edge === 'start') {
+    if (seconds < -1e-6) return 'The clip starts later than that.';
+    if (Math.min(cue.endSeconds, clipLength) - seconds < shortest) return 'A caption must start before it ends.';
+    const before = cues[index - 1];
+    if (before && seconds - before.startSeconds < shortest) return 'The caption before this one is in the way.';
+    const moved = replace(cues, index, 1, { ...cue, startSeconds: Math.max(0, seconds) });
+    return before && before.endSeconds > seconds ? replace(moved, index - 1, 1, { ...before, endSeconds: seconds }) : moved;
+  }
+  if (seconds > clipLength + 1e-6) return 'The clip ends before that.';
+  if (seconds - cue.startSeconds < shortest) return 'A caption must end after it starts.';
+  const after = cues[index + 1];
+  if (after && after.endSeconds - seconds < shortest) return 'The next caption is in the way.';
+  const moved = replace(cues, index, 1, { ...cue, endSeconds: seconds });
+  return after && after.startSeconds < seconds ? replace(moved, index + 1, 1, { ...after, startSeconds: seconds }) : moved;
+}

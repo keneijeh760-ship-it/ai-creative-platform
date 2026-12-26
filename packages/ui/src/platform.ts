@@ -1,4 +1,9 @@
-import type { CompositionView, MediaIndex, TimelineEditAction } from '@acp/contracts';
+import type { ClipEffects, CompositionView, MediaIndex, TimelineEditAction } from '@acp/contracts';
+import type { FrameShapeId } from '../../media-local/src/frame-layout';
+import type { AgentApi } from './agent/types';
+import type { CaptionApi } from './editor/captionTypes';
+import type { AppInfoApi, SpeechSetupApi } from './setup/types';
+import type { LicenceApi } from './licence/types';
 
 /**
  * Everything the shared UI needs from its host. The Electron app implements this over its preload bridge;
@@ -122,6 +127,28 @@ export interface LocalHistoryView {
   retentionPolicy: 'retain-all-committed-operations';
 }
 
+/** What the on-device director will really do. `mock` output must never be presented as AI. Never carries key material. */
+export interface LocalDirectorStatus {
+  mode: 'mock' | 'vision';
+  modelKey: string;
+  credentialsConfigured: boolean;
+  fallbackToMock: boolean;
+  /** Why the user's plan gives no AI now. Missing when there is nothing to say. */
+  problem?: string;
+}
+
+/** Peak amplitudes (0..1) for drawing waveforms, evenly spaced over the whole source. */
+export interface LocalWaveformView {
+  assetId: string;
+  durationSeconds: number;
+  peaks: number[];
+}
+
+/** Where a host keeps local projects, for sentences such as "Saved on this computer". */
+export function storagePlace(platform: Pick<PlatformAdapter, 'kind'>): string {
+  return platform.kind === 'web' ? 'in this browser' : 'on this computer';
+}
+
 export interface PlatformAdapter {
   readonly kind: 'desktop' | 'web';
   readonly apiBaseUrl: string;
@@ -130,6 +157,15 @@ export interface PlatformAdapter {
   setRefreshToken(token: string): Promise<void>;
   clearRefreshToken(): Promise<void>;
   readonly persistsSession: boolean;
+  /** Only hosts that can run agents next to the user's files have this. */
+  readonly agents?: AgentApi;
+  readonly captions?: CaptionApi;
+  /** Only hosts that can download and run the speech program have this. */
+  readonly speech?: SpeechSetupApi;
+  /** Crash reports and licences of an installed app. */
+  readonly appInfo?: AppInfoApi;
+  /** Only hosts that can use a paid plan have this. */
+  readonly licence?: LicenceApi;
   saveFile(url: string, suggestedName: string): Promise<{ saved: boolean; path: string | null }>;
   importLocalMedia?(projectId: string): Promise<LocalMediaAsset[]>;
   listLocalMedia?(projectId: string): Promise<LocalMediaAsset[]>;
@@ -153,12 +189,28 @@ export interface PlatformAdapter {
   cancelLocalRender?(jobId: string): Promise<void>;
   exportLocalRender?(jobId: string): Promise<{ saved: boolean; path: string | null }>;
   listLocalProjects?(): Promise<LocalProjectList>;
-  createLocalProject?(name: string): Promise<LocalProjectManifest>;
+  createLocalProject?(name: string, shape?: FrameShapeId): Promise<LocalProjectManifest>;
   renameLocalProject?(projectId: string, name: string): Promise<LocalProjectManifest>;
   getLocalProject?(projectId: string): Promise<LocalProjectManifest>;
+  /** Removes the project and its copies of media for good. Hosts that keep originals in place may leave it out. */
+  deleteLocalProject?(projectId: string): Promise<void>;
   getLocalProjectContent?(projectId: string): Promise<LocalProjectContentView>;
   importLocalProjectMedia?(projectId: string): Promise<LocalMediaAsset[]>;
-  addLocalClip?(projectId: string, payload: { assetId: string; trackKind?: 'VIDEO' | 'AUDIO'; start?: { numerator: number; denominator: number } }): Promise<LocalAddClipResultView>;
+  /** Puts a sound that ships with the app among the media of a project. Adding it again gives the same item. */
+  addLocalSound?(projectId: string, soundId: string): Promise<LocalMediaAsset>;
+  addLocalClip?(
+    projectId: string,
+    payload: {
+      assetId: string;
+      trackKind?: 'VIDEO' | 'AUDIO';
+      /** Place on this exact track; it must match `trackKind`. */
+      trackId?: string;
+      start?: { numerator: number; denominator: number };
+      duration?: { numerator: number; denominator: number };
+      inPoint?: { numerator: number; denominator: number };
+      outPoint?: { numerator: number; denominator: number };
+    },
+  ): Promise<LocalAddClipResultView>;
   moveLocalClip?(projectId: string, payload: { clipId: string; start: { numerator: number; denominator: number }; trackId?: string }): Promise<LocalProjectContentView>;
   trimLocalClip?(
     projectId: string,
@@ -182,11 +234,22 @@ export interface PlatformAdapter {
     | { status: 'needs_confirmation'; fileName: string; reason: string }
   >;
   confirmLocalProjectRelink?(projectId: string, assetId: string, confirmed: boolean): Promise<LocalMediaAsset | null>;
-  addLocalTrack?(projectId: string, payload: { kind: 'VIDEO' | 'AUDIO'; name?: string }): Promise<LocalProjectContentView>;
+  addLocalTrack?(projectId: string, payload: { kind: 'VIDEO' | 'AUDIO'; name?: string; role?: 'SFX' }): Promise<LocalProjectContentView>;
   renameLocalTrack?(projectId: string, payload: { trackId: string; name: string }): Promise<LocalProjectContentView>;
   reorderLocalTracks?(projectId: string, payload: { trackIds: string[] }): Promise<LocalProjectContentView>;
   removeLocalTrack?(projectId: string, payload: { trackId: string; relocateToTrackId?: string }): Promise<LocalProjectContentView>;
   linkLocalClips?(projectId: string, payload: { clipIds: string[] }): Promise<LocalProjectContentView>;
   unlinkLocalClips?(projectId: string, payload: { clipIds?: string[]; groupId?: string }): Promise<LocalProjectContentView>;
   repairLocalLinks?(projectId: string): Promise<LocalProjectContentView>;
+  getLocalDirectorStatus?(): Promise<LocalDirectorStatus>;
+  /** Aborts the in-flight director run for this project; that run rejects with "Edit request cancelled". */
+  cancelLocalEditAgent?(projectId: string): Promise<void>;
+  /** Null when the source has no audio stream. */
+  getLocalWaveform?(projectId: string, assetId: string): Promise<LocalWaveformView | null>;
+  setLocalClipEffects?(projectId: string, payload: { clipId: string; effects: ClipEffects | null }): Promise<LocalProjectContentView>;
+  setLocalTrackState?(projectId: string, payload: { trackId: string; muted?: boolean; locked?: boolean }): Promise<LocalProjectContentView>;
+  /** Shape of the video, how every clip fills it, or both, as one undo step. */
+  setLocalFrame?(projectId: string, payload: { baseRevision: number; shape?: FrameShapeId; framing?: 'fit' | 'fill' }): Promise<LocalProjectContentView>;
+  /** All-or-nothing: one journal entry, one undo. Rejects when `baseRevision` is stale or an action is unsupported. */
+  applyLocalEditBatch?(projectId: string, payload: { baseRevision: number; actions: TimelineEditAction[] }): Promise<LocalProjectContentView>;
 }

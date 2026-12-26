@@ -12,7 +12,8 @@
       "dependsOn": ["^build"]
     },
     "test": {
-      "dependsOn": ["^build"]
+      "dependsOn": ["^build"],
+      "passThroughEnv": ["ELECTRON_OVERRIDE_DIST_PATH"]
     },
     "dev": {
       "dependsOn": ["^build"],

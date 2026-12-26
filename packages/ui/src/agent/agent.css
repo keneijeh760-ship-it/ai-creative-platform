@@ -1,0 +1,95 @@
+/* Jobs in the assistant's conversation. */
+.agent-turn {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.agent-turn p,
+.agent-turn ul,
+.agent-card ul,
+.agent-card h3 {
+  margin: 0;
+}
+.agent-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: var(--s2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  overflow-wrap: anywhere;
+}
+.agent-dim {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.agent-block {
+  display: block;
+}
+.agent-warning {
+  color: var(--warning);
+  font-size: 12px;
+}
+.agent-warning svg {
+  vertical-align: -2px;
+}
+.agent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.agent-details {
+  padding-left: 16px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.agent-preview {
+  margin: 8px 0 0;
+  padding: 8px;
+  max-height: 180px;
+  overflow: auto;
+  background: var(--bg-sunken);
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.agent-steps {
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.agent-steps li {
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  gap: 8px;
+}
+.agent-steps [data-status='done'] svg {
+  color: var(--success);
+}
+.agent-steps [data-status='failed'] svg,
+.agent-steps [data-status='denied'] svg {
+  color: var(--warning);
+}
+.agent-steps {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.agent-steps-all summary {
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.agent-steps-all[open] {
+  display: grid;
+  gap: 8px;
+}
+/* The editor flattens every button but the primary one, which leaves dark text on a dark button here. */
+.agent-card .btn-danger {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
+}

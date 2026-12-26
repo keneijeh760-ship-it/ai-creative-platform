@@ -9,6 +9,7 @@ export interface CompileInput {
   paths: Record<string, string>;
   outFile: string;
   workDir: string;
+  signal?: AbortSignal;
 }
 
 function snapshotFromProposal(proposal: LocalEditProposal): CompositionRenderSnapshot {
@@ -71,11 +72,12 @@ export async function compileLocalPreview(input: CompileInput): Promise<{ outFil
   await fs.mkdir(input.workDir, { recursive: true });
   const snapshot = snapshotFromProposal(input.proposal);
   const segmentCount = snapshot.tracks.reduce((count, track) => count + track.clips.length, 0);
-  if (segmentCount === 0) throw new Error('No segments to compile');
+  if (segmentCount === 0) throw new Error('This edit changes the existing timeline. Apply it to see the result.');
   await compileComposition({
     snapshot,
     paths: input.paths,
     outFile: input.outFile,
+    signal: input.signal,
   });
   return { outFile: input.outFile, segmentCount };
 }

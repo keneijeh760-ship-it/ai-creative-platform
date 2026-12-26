@@ -1,6 +1,6 @@
 import {
-  addRational,
-  compareRational,
+  ClipCaptions,
+  ClipEffects,
   rationalSeconds,
   type ClipView,
   type RationalTime,
@@ -10,9 +10,9 @@ import {
 } from '@acp/contracts';
 import { LocalProjectError } from './local-projects';
 import type { LocalLinkGroup, LocalProjectContent } from './local-project-content';
+import { ZERO, addRational, compareRational, subtractRational } from './local-rational';
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const ZERO: RationalTime = { numerator: 0, denominator: 1 };
 const MAX_TRACK_NAME = 80;
 
 export interface LocalAddTrackPayload {
@@ -134,6 +134,132 @@ export function parseUnlinkClipsPayload(value: unknown): LocalUnlinkClipsPayload
   }
   if (!payload.groupId && !payload.clipIds) throw new LocalProjectError('Choose a link group or clips to unlink.', 'INVALID_INPUT');
   return payload;
+}
+
+export interface LocalSetClipEffectsPayload {
+  clipId: string;
+  effects: ClipEffects | null;
+}
+
+export interface LocalSetTrackStatePayload {
+  trackId: string;
+  muted?: boolean;
+  locked?: boolean;
+}
+
+/** Effects read back from disk: absent stays null so projects saved before effects existed still open. */
+export function parseStoredEffects(value: unknown): ClipEffects | null {
+  if (value == null) return null;
+  const parsed = ClipEffects.safeParse(value);
+  if (!parsed.success) throw new LocalProjectError('This local project content is corrupt and was left unchanged.', 'CORRUPT');
+  return parsed.data;
+}
+
+export function parseSetClipEffectsPayload(value: unknown): LocalSetClipEffectsPayload {
+  if (!value || typeof value !== 'object') throw new LocalProjectError('Invalid SetClipEffects payload', 'INVALID_INPUT');
+  const record = value as Record<string, unknown>;
+  const clipId = assertUuid(record.clipId, 'Invalid clip id');
+  if (record.effects === null) return { clipId, effects: null };
+  const parsed = ClipEffects.safeParse(record.effects);
+  if (!parsed.success) throw new LocalProjectError('Those clip settings are out of range.', 'INVALID_INPUT');
+  return { clipId, effects: compactEffects(parsed.data) };
+}
+
+export function parseSetTrackStatePayload(value: unknown): LocalSetTrackStatePayload {
+  if (!value || typeof value !== 'object') throw new LocalProjectError('Invalid SetTrackState payload', 'INVALID_INPUT');
+  const record = value as Record<string, unknown>;
+  const payload: LocalSetTrackStatePayload = { trackId: assertUuid(record.trackId, 'Invalid track id') };
+  for (const key of ['muted', 'locked'] as const) {
+    if (record[key] === undefined) continue;
+    if (typeof record[key] !== 'boolean') throw new LocalProjectError('Invalid track state', 'INVALID_INPUT');
+    payload[key] = record[key];
+  }
+  if (payload.muted === undefined && payload.locked === undefined) throw new LocalProjectError('Choose whether to mute or lock the track.', 'INVALID_INPUT');
+  return payload;
+}
+
+/** Applies to this clip only. Linked partners keep their own look and level. */
+export function applySetClipEffects(
+  current: LocalProjectContent,
+  payload: LocalSetClipEffectsPayload,
+): { content: LocalProjectContent; inverse: Record<string, unknown> } {
+  const found = findClip(current, payload.clipId);
+  if (!found) throw new LocalProjectError('That clip was not found.', 'NOT_FOUND');
+  if (found.track.locked) throw new LocalProjectError('That track is locked', 'INVALID_INPUT');
+  return {
+    content: { ...replaceClipInContent(current, { ...found.clip, effects: payload.effects }), revision: current.revision + 1 },
+    inverse: { type: 'SetClipEffects', payload: { clipId: found.clip.id, effects: found.clip.effects } },
+  };
+}
+
+export interface LocalSetCaptionsPayload {
+  baseRevision: number;
+  clips: { clipId: string; captions: ClipCaptions }[];
+}
+
+export function parseSetCaptionsPayload(value: unknown): LocalSetCaptionsPayload {
+  const invalid = (): never => {
+    throw new LocalProjectError('Invalid captions', 'INVALID_INPUT');
+  };
+  const { baseRevision, clips } = (value ?? {}) as Record<string, unknown>;
+  if (typeof baseRevision !== 'number' || !Number.isInteger(baseRevision) || !Array.isArray(clips) || clips.length === 0 || clips.length > 200) return invalid();
+  return {
+    baseRevision,
+    clips: clips.map((item) => {
+      const { clipId, captions } = (item ?? {}) as Record<string, unknown>;
+      const parsed = ClipCaptions.safeParse(captions);
+      return typeof clipId === 'string' && parsed.success ? { clipId, captions: parsed.data } : invalid();
+    }),
+  };
+}
+
+/** Replaces the captions of these clips and keeps every other effect. */
+export function withCaptions(current: LocalProjectContent, clips: LocalSetCaptionsPayload['clips']): LocalProjectContent {
+  return clips.reduce(
+    (content, { clipId, captions }) => applySetClipEffects(content, { clipId, effects: { ...findClip(content, clipId)?.clip.effects, captions } }).content,
+    current,
+  );
+}
+
+export function applySetTrackState(
+  current: LocalProjectContent,
+  payload: LocalSetTrackStatePayload,
+): { content: LocalProjectContent; inverse: Record<string, unknown> } {
+  const track = requireTrack(current, payload.trackId);
+  const next = { ...track, muted: payload.muted ?? track.muted, locked: payload.locked ?? track.locked };
+  return {
+    content: withTracks(
+      current,
+      current.composition.tracks.map((item) => (item.id === track.id ? next : item)),
+    ),
+    inverse: { type: 'SetTrackState', payload: { trackId: track.id, muted: track.muted, locked: track.locked } },
+  };
+}
+
+/** Caption cues are relative to the clip start, so a split divides them. A cue across the cut shows on both sides. */
+export function splitEffects(effects: ClipEffects | null, leftDuration: RationalTime): { left: ClipEffects | null; right: ClipEffects | null } {
+  if (!effects?.captions) return { left: effects, right: effects };
+  const at = leftDuration.numerator / leftDuration.denominator;
+  const { captions, ...rest } = effects;
+  const withCues = (cues: typeof captions.cues): ClipEffects | null =>
+    compactEffects(cues.length > 0 ? { ...rest, captions: { ...captions, cues } } : rest);
+  return {
+    left: withCues(captions.cues.filter((cue) => cue.startSeconds < at).map((cue) => ({ ...cue, endSeconds: Math.min(cue.endSeconds, at) }))),
+    right: withCues(
+      captions.cues
+        .filter((cue) => cue.endSeconds > at)
+        .map((cue) => ({ ...cue, startSeconds: Math.max(0, cue.startSeconds - at), endSeconds: cue.endSeconds - at })),
+    ),
+  };
+}
+
+/** Keeps captions on their words when the start of a clip moves inside its source. */
+export function shiftCaptions(effects: ClipEffects | null, by: RationalTime): ClipEffects | null {
+  return effects?.captions && by.numerator !== 0 ? splitEffects(effects, by).right : effects;
+}
+
+function compactEffects(effects: ClipEffects): ClipEffects | null {
+  return Object.values(effects).some((value) => value !== undefined) ? effects : null;
 }
 
 export function applyAddTrack(
@@ -485,11 +611,11 @@ export function syncLinkedClipIds(content: LocalProjectContent): LocalProjectCon
   };
 }
 
-function restoreInverse(current: LocalProjectContent): Record<string, unknown> {
+export function restoreInverse(current: LocalProjectContent): Record<string, unknown> {
   return {
     type: 'RestoreTimeline',
     payload: {
-      tracks: current.composition.tracks.map((track) => ({ ...track, clips: track.clips.map((clip) => ({ ...clip, effects: null })) })),
+      tracks: current.composition.tracks,
       linkGroups: current.linkGroups,
     },
   };
@@ -503,7 +629,7 @@ function withTracks(current: LocalProjectContent, tracks: TrackView[]): LocalPro
   return withLinks(current, tracks, current.linkGroups);
 }
 
-function withLinks(current: LocalProjectContent, tracks: TrackView[], linkGroups: LocalLinkGroup[]): LocalProjectContent {
+export function withLinks(current: LocalProjectContent, tracks: TrackView[], linkGroups: LocalLinkGroup[]): LocalProjectContent {
   return syncLinkedClipIds({
     ...current,
     revision: current.revision + 1,
@@ -512,7 +638,7 @@ function withLinks(current: LocalProjectContent, tracks: TrackView[], linkGroups
   });
 }
 
-function requireTrack(current: LocalProjectContent, trackId: string): TrackView {
+export function requireTrack(current: LocalProjectContent, trackId: string): TrackView {
   const track = current.composition.tracks.find((item) => item.id === trackId);
   if (!track) throw new LocalProjectError('That track was not found.', 'NOT_FOUND');
   return track;
@@ -536,7 +662,7 @@ function parseTrackName(value: unknown): string {
   return name;
 }
 
-function groupForClip(current: LocalProjectContent, clipId: string): LocalLinkGroup | undefined {
+export function groupForClip(current: LocalProjectContent, clipId: string): LocalLinkGroup | undefined {
   return current.linkGroups.find((group) => group.clipIds.includes(clipId));
 }
 
@@ -544,7 +670,7 @@ function allClips(current: LocalProjectContent): ClipView[] {
   return current.composition.tracks.flatMap((track) => track.clips);
 }
 
-function findClip(current: LocalProjectContent, clipId: string): { track: TrackView; clip: ClipView } | null {
+export function findClip(current: LocalProjectContent, clipId: string): { track: TrackView; clip: ClipView } | null {
   for (const track of current.composition.tracks) {
     const clip = track.clips.find((item) => item.id === clipId);
     if (clip) return { track, clip };
@@ -552,7 +678,7 @@ function findClip(current: LocalProjectContent, clipId: string): { track: TrackV
   return null;
 }
 
-function replaceClipInContent(current: LocalProjectContent, clip: ClipView): LocalProjectContent {
+export function replaceClipInContent(current: LocalProjectContent, clip: ClipView): LocalProjectContent {
   return {
     ...current,
     composition: {
@@ -627,21 +753,29 @@ function trimLinkedPartner(
   if (outPoint != null || compareRational(slip, ZERO) !== 0 || compareRational(duration, clip.duration) !== 0 || compareRational(inPoint, clip.inPoint) !== 0) {
     outPoint = outPoint == null && compareRational(slip, ZERO) === 0 ? null : addRational(inPoint, duration);
   }
-  return { ...clip, start, duration, inPoint, outPoint };
+  return { ...clip, start, duration, inPoint, outPoint, effects: shiftCaptions(clip.effects, subtractRational(inPoint, clip.inPoint)) };
 }
 
 function overlaps(start: RationalTime, end: RationalTime, rangeStart: RationalTime, rangeEnd: RationalTime): boolean {
   return compareRational(start, rangeEnd) < 0 && compareRational(rangeStart, end) < 0;
 }
 
-function assertSourceBounds(current: LocalProjectContent, assetId: string, inPoint: RationalTime, duration: RationalTime): void {
+export function assertSourceBounds(
+  current: LocalProjectContent,
+  assetId: string,
+  inPoint: RationalTime,
+  duration: RationalTime,
+  outPoint: RationalTime | null = null,
+  message = 'Trim exceeds the source media boundaries.',
+): void {
   const asset = current.assets.find((item) => item.id === assetId);
   if (!asset) throw new LocalProjectError('That local media is not in this project.', 'NOT_FOUND');
-  if (asset.durationSeconds == null || !(asset.durationSeconds > 0)) return;
+  // Stills can be held for any length, whatever single-frame duration a probe reports for them.
+  if (asset.kind === 'IMAGE' || asset.durationSeconds == null || !(asset.durationSeconds > 0)) return;
   const mediaEnd = rationalSeconds(asset.durationSeconds);
-  const sourceEnd = addRational(inPoint, duration);
+  const sourceEnd = outPoint ?? addRational(inPoint, duration);
   if (compareRational(inPoint, mediaEnd) > 0 || compareRational(sourceEnd, mediaEnd) > 0) {
-    throw new LocalProjectError('Trim exceeds the source media boundaries.', 'INVALID_INPUT');
+    throw new LocalProjectError(message, 'INVALID_INPUT');
   }
 }
 
@@ -677,7 +811,7 @@ function parseClipSnapshot(value: unknown): ClipView {
     inPoint: parseRational(record.inPoint),
     outPoint: record.outPoint == null ? null : parseRational(record.outPoint),
     label: typeof record.label === 'string' ? record.label : null,
-    effects: null,
+    effects: parseStoredEffects(record.effects),
   };
 }
 
@@ -688,10 +822,6 @@ function parseRational(value: unknown): RationalTime {
     throw new LocalProjectError('Invalid timeline position', 'INVALID_INPUT');
   }
   return { numerator: record.numerator as number, denominator: record.denominator as number };
-}
-
-function subtractRational(a: RationalTime, b: RationalTime): RationalTime {
-  return { numerator: a.numerator * b.denominator - b.numerator * a.denominator, denominator: a.denominator * b.denominator };
 }
 
 function assertUuid(value: unknown, message: string): string {

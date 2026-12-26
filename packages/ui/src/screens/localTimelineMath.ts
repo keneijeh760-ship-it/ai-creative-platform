@@ -2,8 +2,8 @@ import type { CompositionView, RationalTime } from '@acp/contracts';
 import { rationalSeconds, rationalToSeconds } from '@acp/contracts';
 
 export const DEFAULT_PX_PER_SEC = 48;
-export const MIN_PX_PER_SEC = 8;
-export const MAX_PX_PER_SEC = 240;
+export const MIN_PX_PER_SEC = 1;
+export const MAX_PX_PER_SEC = 600;
 export const SNAP_PX = 8;
 export const SNAP_RELEASE_PX = 12;
 

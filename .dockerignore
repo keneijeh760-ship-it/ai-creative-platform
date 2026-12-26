@@ -1,0 +1,27 @@
+# Nothing goes to a Docker build unless it is named here, so a secret or a large file cannot slip into an image.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!apps
+apps/desktop/*
+!apps/desktop/src
+!packages
+!services
+
+**/node_modules
+**/dist
+**/dist-installer
+**/.venv
+**/.turbo
+**/__pycache__
+**/coverage
+**/test-results
+**/playwright-report
+**/e2e
+**/.env
+**/.env.*
+apps/api/test
+apps/api/src/generated
+services/ai-worker/tests
