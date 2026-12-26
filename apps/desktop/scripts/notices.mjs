@@ -54,6 +54,11 @@ export function noticesText(files, ffmpegVersion) {
       return `${RULE}\n${entry.name} (inside the FFmpeg files)\n${RULE}\n\n${texts.join('\n\n')}\n`;
     });
 
+  const fontFolder = resolve(desktop, '../../packages/media-local/fonts');
+  const fonts = readdirSync(fontFolder)
+    .filter((name) => name.endsWith('-OFL.txt'))
+    .map((name) => `${RULE}\n${name.replace('-OFL.txt', '')}, a caption font\nLicence: SIL Open Font License 1.1\n${RULE}\n\n${readFileSync(join(fontFolder, name), 'utf8').trim()}\n`);
+
   return [
     'THIRD PARTY NOTICES FOR CLIPAIDE',
     '',
@@ -89,6 +94,7 @@ export function noticesText(files, ffmpegVersion) {
     'whisper.cpp b5130, MIT licence, Copyright (c) 2023-2026 The ggml authors, https://github.com/ggml-org/whisper.cpp',
     'Whisper base model for English, MIT licence, Copyright (c) 2022 OpenAI, https://github.com/openai/whisper',
     '',
+    ...fonts,
     ...npm,
   ].join('\r\n').replace(/\r?\n/g, '\r\n');
 }

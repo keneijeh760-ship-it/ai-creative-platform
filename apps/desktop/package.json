@@ -11,6 +11,7 @@
     "dev": "node scripts/dev.mjs",
     "start": "node scripts/start.mjs",
     "package:win": "node scripts/package-win.mjs",
+    "package:store": "node scripts/package-win.mjs --store",
     "check:installer": "node scripts/check-installer.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src scripts",
