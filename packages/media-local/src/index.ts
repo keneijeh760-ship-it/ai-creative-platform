@@ -11,6 +11,7 @@ export * from './captions-ass';
 export * from './frame-layout';
 export * from './visual-effects';
 export * from './sound-effects';
+export * from './stickers';
 export * from './editing-taste';
 export * from './wav';
 export * from './beats';

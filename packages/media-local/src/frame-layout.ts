@@ -56,6 +56,8 @@ export interface TextLook {
   box?: { color: string; opacity: number };
   upperCase?: boolean;
   highlight?: string;
+  highlightBox?: string;
+  wordsShown?: number;
   position?: { x: number; y: number };
   animation?: string;
 }
@@ -67,7 +69,7 @@ export const TEXT_ANIMATIONS = [
   { id: 'pop', label: 'Pop' },
   { id: 'stomp', label: 'Stomp' },
   { id: 'flicker', label: 'Flicker' },
-  { id: 'words', label: 'Word by word' },
+  { id: 'words', label: 'Build up word by word' },
   { id: 'typewriter', label: 'Typewriter' },
 ] as const;
 
@@ -140,6 +142,8 @@ export interface CaptionLayout {
   outlineColor: string;
   box: { color: string; opacity: number; padding: number } | null;
   highlight: string | null;
+  /** Behind the word that is being said. */
+  highlightBox: { color: string; padding: number } | null;
   /** Middle of the text on the same frame. Null puts it `bottom` above the lower edge. */
   middle: { x: number; y: number } | null;
 }
@@ -191,6 +195,7 @@ export function captionLayout(preset: CaptionStyle, frame: FrameSize, look: Text
     outlineColor: look.outline?.color ?? '#000000',
     box: look.box ? { ...look.box, padding: fontSize * 0.2 } : null,
     highlight: look.highlight ?? null,
+    highlightBox: look.highlightBox ? { color: look.highlightBox, padding: fontSize * 0.12 } : null,
     middle: look.position ? { x: look.position.x * frameWidth, y: look.position.y * frameHeight } : null,
   };
 }
@@ -204,9 +209,29 @@ export function shownText(text: string, look?: TextLook): string {
   return look?.upperCase ? text.toUpperCase() : text;
 }
 
-/** When each word is said, as shares of the time of a caption. Speech gives no times for words, so longer words get more. */
+export const wordsOf = (text: string): string[] => text.split(/\s+/).filter(Boolean);
+
+/** The same as the stored `TextMark`. */
+export interface WordMark {
+  from: number;
+  to: number;
+  color?: string;
+  font?: string;
+  size?: number;
+}
+
+/** A text with its times and what is known about its words. */
+export interface TextPart {
+  startSeconds: number;
+  endSeconds: number;
+  text: string;
+  wordStarts?: readonly number[];
+  marks?: readonly WordMark[];
+}
+
+/** When each word is said, as shares of the time of a caption, for a text without known times. Longer words get more. */
 export function wordShares(text: string): { start: number; end: number }[] {
-  const lengths = text.split(/\s+/).filter(Boolean).map((word) => word.length + 2);
+  const lengths = wordsOf(text).map((word) => word.length + 2);
   const total = lengths.reduce((sum, length) => sum + length, 0);
   let at = 0;
   return lengths.map((length) => {
@@ -216,19 +241,111 @@ export function wordShares(text: string): { start: number; end: number }[] {
   });
 }
 
+/** Two words are never said at the same moment, or the first one would not be seen. */
+const SHORTEST_WORD = 0.06;
+
+/** When each word of a text begins, in seconds since the text appeared. The first is there from the start. */
+export function wordTimes(part: TextPart): number[] {
+  const { startSeconds, endSeconds, text, wordStarts } = part;
+  const length = endSeconds - startSeconds;
+  const shares = wordShares(text);
+  const count = shares.length;
+  const known = wordStarts?.length === count ? wordStarts : null;
+  const least = Math.min(SHORTEST_WORD, length / count / 2);
+  let last = 0;
+  return shares.map((share, i) => {
+    if (i === 0) return 0;
+    const at = known ? known[i]! - startSeconds : share.start * length;
+    return (last = Math.max(last + least, Math.min(at, length - (count - i) * least)));
+  });
+}
+
+/** What the marks say about one word. A later mark wins. */
+export function markOf(marks: readonly WordMark[] | undefined, word: number): Omit<WordMark, 'from' | 'to'> {
+  const found: Omit<WordMark, 'from' | 'to'> = {};
+  for (const { from, to, ...look } of marks ?? []) if (word >= from && word <= to) Object.assign(found, look);
+  return found;
+}
+
+/** Some of the words of a text, from `from` up to but not including `to`, with their times and marks. */
+export function sliceWords(part: TextPart, from: number, to: number): Pick<TextPart, 'text' | 'wordStarts' | 'marks'> {
+  const words = wordsOf(part.text);
+  const marks = (part.marks ?? []).flatMap((mark) => (mark.to < from || mark.from >= to ? [] : [{ ...mark, from: Math.max(0, mark.from - from), to: Math.min(to - 1, mark.to) - from }]));
+  return {
+    text: words.slice(from, to).join(' '),
+    ...(part.wordStarts?.length === words.length ? { wordStarts: part.wordStarts.slice(from, to) } : {}),
+    ...(marks.length > 0 ? { marks } : {}),
+  };
+}
+
+/** Moves and stretches every time of a caption, also those of its words. */
+export function retimePart<Part extends TextPart>(part: Part, by: number, shift = 0): Part {
+  const at = (seconds: number) => Math.max(0, seconds * by + shift);
+  return { ...part, startSeconds: at(part.startSeconds), endSeconds: at(part.endSeconds), ...(part.wordStarts ? { wordStarts: part.wordStarts.map(at) } : {}) };
+}
+
 /**
- * Breaks a caption into the lines libass would: fill each line, then move single words down while that makes two
- * neighbouring lines more equal.
+ * Cuts a caption in two at a moment. Words with known times go to the side they are said on. Without them the whole text
+ * shows on both sides.
  */
+export function cutPart<Part extends TextPart>(part: Part, at: number): { before: Part | null; after: Part | null } {
+  if (at <= part.startSeconds) return { before: null, after: part };
+  if (at >= part.endSeconds) return { before: part, after: null };
+  const [before, after] = [{ ...part, endSeconds: at }, { ...part, startSeconds: at }];
+  const { wordStarts } = part;
+  const count = wordsOf(part.text).length;
+  if (wordStarts?.length !== count) return { before, after };
+  const said = wordStarts.filter((start) => start < at - 1e-6).length;
+  const half = (whole: Part, from: number, to: number): Part | null => {
+    if (from >= to) return null;
+    const { marks: _marks, ...rest } = whole;
+    return { ...(rest as Part), ...sliceWords(part, from, to) };
+  };
+  // The first word is on from the start of the caption, whatever its own time says.
+  return { before: half(before, 0, Math.max(1, said)), after: half(after, Math.max(1, said), count) };
+}
+
+/** The texts a caption is shown as, one after another: itself, or a few words at a time. */
+export function shownParts(part: TextPart, look?: TextLook): TextPart[] {
+  const count = wordsOf(part.text).length;
+  const step = look?.wordsShown;
+  if (!step || count <= step) return [part];
+  const times = wordTimes(part);
+  const starts = times.map((at) => part.startSeconds + at);
+  return Array.from({ length: Math.ceil(count / step) }, (_, i) => ({
+    ...sliceWords({ ...part, wordStarts: starts }, i * step, Math.min(count, (i + 1) * step)),
+    startSeconds: starts[i * step]!,
+    endSeconds: starts[(i + 1) * step] ?? part.endSeconds,
+  }));
+}
+
+export const titlePart = ({ startSeconds, durationSeconds, text, marks }: { startSeconds: number; durationSeconds: number; text: string; marks?: readonly WordMark[] }): TextPart => ({
+  startSeconds,
+  endSeconds: startSeconds + durationSeconds,
+  text,
+  ...(marks ? { marks } : {}),
+});
+
+/** What a caption shows at a moment, on the clock of its cues. */
+export function captionAt(cues: readonly TextPart[], look: TextLook | undefined, seconds: number): TextPart | undefined {
+  const at = (part: TextPart) => seconds >= part.startSeconds && seconds < part.endSeconds;
+  const cue = cues.find(at);
+  return cue && shownParts(cue, look).find(at);
+}
+
+/** Breaks a caption into the lines libass would. See `wrapWords`. */
 export function wrapCaption(text: string, maxWidth: number, measure: (line: string) => number): string[] {
-  return text.split('\n').flatMap((paragraph) => {
-    const lines: string[][] = [[]];
-    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
+  return text.split('\n').flatMap((paragraph) => wrapWords(wordsOf(paragraph), maxWidth, (words) => measure(words.join(' '))).map((words) => words.join(' ')));
+}
+
+/** Fills each line, then moves single words down while that makes two neighbouring lines more equal. */
+export function wrapWords<Word>(words: readonly Word[], maxWidth: number, width: (line: Word[]) => number): Word[][] {
+    const lines: Word[][] = [[]];
+    for (const word of words) {
       const line = lines[lines.length - 1]!;
-      if (line.length > 0 && measure([...line, word].join(' ')) > maxWidth) lines.push([word]);
+      if (line.length > 0 && width([...line, word]) > maxWidth) lines.push([word]);
       else line.push(word);
     }
-    const width = (words: string[]) => measure(words.join(' '));
     for (let moved = true; moved; ) {
       moved = false;
       for (let i = 0; i + 1 < lines.length; i++) {
@@ -242,8 +359,7 @@ export function wrapCaption(text: string, maxWidth: number, measure: (line: stri
         moved = true;
       }
     }
-    return lines.map((words) => words.join(' '));
-  });
+    return lines;
 }
 
 const covered = new Map<string, Set<number>>();
@@ -262,7 +378,7 @@ function charactersOf(id: string): Set<number> {
 }
 
 /** Hebrew, Arabic and other writing from right to left. Cutting such a line in pieces would put them in the wrong order. */
-const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+export const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
 
 /**
  * A text in pieces that are each drawn with one font. A letter that the chosen font lacks comes, with its marks, from the
@@ -287,7 +403,13 @@ export function fontRuns(text: string, font: TextFont): { text: string; font: Te
 /** Letters of `font` at this size look as large as those of the chosen font. */
 export const runFontSize = (layout: CaptionLayout, font: TextFont) => (layout.fontSize * font.size) / layout.font.size;
 
+/** One word in pieces that are each drawn with one font at one size. */
+export function wordRuns(layout: CaptionLayout, word: string, look: Omit<WordMark, 'from' | 'to'> = {}): { text: string; font: TextFont; size: number }[] {
+  return fontRuns(word, markedFont(look.font, layout.font)).map((run) => ({ ...run, size: runFontSize(layout, run.font) * (look.size ?? 1) }));
+}
+const markedFont = (id: string | undefined, font: TextFont) => TEXT_FONTS.find((item) => item.id === id) ?? font;
+
 /** Every font a text needs. */
-export function fontsFor(text: string, look: TextLook | undefined, font: TextFont): TextFont[] {
-  return [...new Set([font, ...fontRuns(shownText(text, look), font).map((run) => run.font)])];
+export function fontsFor(text: string, look: TextLook | undefined, font: TextFont, marks?: readonly WordMark[]): TextFont[] {
+  return [...new Set([font, ...wordsOf(shownText(text, look)).flatMap((word, i) => fontRuns(word, markedFont(markOf(marks, i).font, font)).map((run) => run.font))])];
 }

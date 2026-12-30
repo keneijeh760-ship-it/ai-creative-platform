@@ -12,7 +12,7 @@ import {
   type TrackRole,
   type TrackView,
 } from '@acp/contracts';
-import { keyframeAt } from '@acp/media-local';
+import { cutPart, keyframeAt, retimePart } from '@acp/media-local';
 import { LocalProjectError } from './local-projects';
 import type { LocalLinkGroup, LocalProjectContent } from './local-project-content';
 import { ZERO, addRational, compareRational, subtractRational, toSourceTime, toTimelineTime } from './local-rational';
@@ -272,7 +272,7 @@ export function splitEffects(effects: ClipEffects | null, leftDuration: Rational
   return { left: without(halves.left, 'fadeOutSeconds'), right: without(halves.right, 'fadeInSeconds') };
 }
 
-/** Captions and keyframes are relative to the clip start, so a split divides them. A caption across the cut shows on both sides. */
+/** Captions and keyframes are relative to the clip start, so a split divides them. See `cutPart` for a caption across the cut. */
 function splitTimed(effects: ClipEffects | null, leftDuration: RationalTime): { left: ClipEffects | null; right: ClipEffects | null } {
   if (!effects?.captions && !effects?.keyframes) return { left: effects, right: effects };
   const at = leftDuration.numerator / leftDuration.denominator;
@@ -287,11 +287,11 @@ function splitTimed(effects: ClipEffects | null, leftDuration: RationalTime): { 
   const later = [...(at > 0 ? cut : []), ...keys.filter((key) => key.at > at)].slice(0, MAX_KEYFRAMES);
   return {
     left: half(
-      cues.filter((cue) => cue.startSeconds < at).map((cue) => ({ ...cue, endSeconds: Math.min(cue.endSeconds, at) })),
+      cues.flatMap((cue) => cutPart(cue, at).before ?? []),
       [...keys.filter((key) => key.at < at).slice(0, MAX_KEYFRAMES - 1), ...cut],
     ),
     right: half(
-      cues.filter((cue) => cue.endSeconds > at).map((cue) => ({ ...cue, startSeconds: Math.max(0, cue.startSeconds - at), endSeconds: cue.endSeconds - at })),
+      cues.flatMap((cue) => cutPart(cue, at).after ?? []).map((cue) => retimePart(cue, 1, -at)),
       later.map((key) => ({ ...key, at: key.at - at })),
     ),
   };
@@ -305,7 +305,7 @@ export function retimeEffects(effects: ClipEffects | null, by: number): ClipEffe
   const { captions, keyframes } = effects;
   return {
     ...effects,
-    ...(captions ? { captions: { ...captions, cues: captions.cues.map((cue) => ({ ...cue, startSeconds: cue.startSeconds * by, endSeconds: cue.endSeconds * by })) } } : {}),
+    ...(captions ? { captions: { ...captions, cues: captions.cues.map((cue) => retimePart(cue, by)) } } : {}),
     ...(keyframes ? { keyframes: keyframes.map((key) => ({ ...key, at: key.at * by })) } : {}),
   };
 }

@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { DEFAULT_TRANSITION_SECONDS, isKey, VIDEO_EFFECTS, type VideoEffectId } from '../../../media-local/src/visual-effects';
 import { clipEnd, clipStart, normaliseEffects, type PlaybackPlan, visibleLayers } from './composition';
 import type { PlaybackClock } from './playback';
+import { type Template, templateChange } from './templates';
 import type { LocalEditorCommands } from './useLocalEditor';
 
 type Item = { clip: ClipView; track: TrackView };
@@ -132,6 +133,14 @@ export function useVisuals({
     [change, copied, selected],
   );
 
+  const applyTemplate = useCallback(
+    async (template: Template) => {
+      if (!composition || !templateChange(template, composition)) return onNotice('Put a video or picture on the timeline first.');
+      if (await commands.setVisuals((now) => templateChange(template, now) ?? {})) onNotice(`${template.label} is on your video. Undo takes it off.`);
+    },
+    [commands, composition, onNotice],
+  );
+
   const selectTitle = useCallback(
     (id: string | null) => {
       if (id) onSelect([]);
@@ -171,7 +180,7 @@ export function useVisuals({
   );
 
   return useMemo(
-    () => ({ clock, shown: selected[0]?.clip ?? null, setFilter, setTransition, setMotion, toggleEffect, setSpeed, holdFrame, copyEffects, pasteEffects, canPaste: copied !== null, titles, title, selectTitle, addTitle, updateTitle, removeTitle, copyTitle }),
-    [addTitle, clock, copied, holdFrame, setSpeed, copyEffects, pasteEffects, copyTitle, removeTitle, selectTitle, selected, setFilter, setMotion, setTransition, title, titles, toggleEffect, updateTitle],
+    () => ({ clock, shown: selected[0]?.clip ?? null, setFilter, setTransition, setMotion, toggleEffect, setSpeed, holdFrame, applyTemplate, copyEffects, pasteEffects, canPaste: copied !== null, titles, title, selectTitle, addTitle, updateTitle, removeTitle, copyTitle }),
+    [addTitle, clock, copied, holdFrame, setSpeed, copyEffects, pasteEffects, copyTitle, removeTitle, selectTitle, selected, setFilter, setMotion, setTransition, title, titles, toggleEffect, updateTitle, applyTemplate],
   );
 }

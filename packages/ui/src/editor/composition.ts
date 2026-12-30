@@ -105,8 +105,9 @@ export function planPlayback(composition: CompositionView, assets: LocalMediaAss
       const end = clipEnd(clip);
       duration = Math.max(duration, end);
       if (track.muted) continue;
-      if (track.role === 'BROLL') brollWindows.push({ start, end });
       const asset = byId.get(clip.assetId) ?? null;
+      // A sticker is not B-roll: nothing has to go quiet for it.
+      if (track.role === 'BROLL' && !(asset?.kind === 'IMAGE' && clip.effects?.layout)) brollWindows.push({ start, end });
       const online = asset?.bindingStatus === 'available';
       const inPoint = rationalToSeconds(clip.inPoint);
       const speed = clipSpeed(clip);
@@ -240,9 +241,9 @@ export function textFamilies(composition: CompositionView): string[] {
     ...new Set([
       ...captions.flatMap((item) => {
         const { font } = captionLayout(item.preset, composition, item.style);
-        return item.cues.flatMap((cue) => fontsFor(cue.text, item.style, font));
+        return item.cues.flatMap((cue) => fontsFor(cue.text, item.style, font, cue.marks));
       }),
-      ...(composition.titles ?? []).flatMap((title) => fontsFor(title.text, title.style, titleLayout(composition, title.style).font)),
+      ...(composition.titles ?? []).flatMap((title) => fontsFor(title.text, title.style, titleLayout(composition, title.style).font, title.marks)),
     ].map((font) => font.family)),
   ];
 }
@@ -331,6 +332,9 @@ export function normaliseEffects(effects: ClipEffects): ClipEffects | null {
     if (effects.keyframes?.length) next.keyframes = effects.keyframes;
     if (effects.blend) next.blend = effects.blend;
     if (effects.mask) next.mask = effects.mask;
+    const { corners, border, shadow } = effects.frame ?? {};
+    const frame = { ...(corners ? { corners } : {}), ...(border && border.width > 0 ? { border } : {}), ...(shadow ? { shadow } : {}) };
+    if (Object.keys(frame).length > 0) next.frame = frame;
   }
   return Object.keys(next).length > 0 ? next : null;
 }

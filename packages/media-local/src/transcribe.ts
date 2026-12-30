@@ -19,6 +19,8 @@ export interface CaptionLine {
   startSeconds: number;
   endSeconds: number;
   text: string;
+  /** When each word is said, on the clock of the clip. */
+  wordStarts: number[];
 }
 
 export class TranscriberMissingError extends Error {
@@ -134,9 +136,10 @@ export function toCaptions(words: readonly TranscriptWord[], clip: { inPointSeco
     if (joins) {
       last.text += ` ${word.text}`;
       last.endSeconds = Math.max(last.endSeconds, endSeconds);
+      last.wordStarts.push(startSeconds);
       count += 1;
     } else {
-      cues.push({ startSeconds, endSeconds, text: word.text });
+      cues.push({ startSeconds, endSeconds, text: word.text, wordStarts: [startSeconds] });
       count = 1;
     }
   }
@@ -158,7 +161,7 @@ function joinFlashes(cues: readonly CaptionLine[]): CaptionLine[] {
   for (const cue of cues) {
     const last = joined.at(-1);
     if (last && last.endSeconds - last.startSeconds < FLASH_SECONDS && cue.startSeconds - last.endSeconds < 0.05)
-      Object.assign(last, { text: `${last.text} ${cue.text}`, endSeconds: cue.endSeconds });
+      Object.assign(last, { text: `${last.text} ${cue.text}`, endSeconds: cue.endSeconds, wordStarts: [...last.wordStarts, ...cue.wordStarts] });
     else joined.push({ ...cue });
   }
   // Nothing comes after the last one, so without any length it goes with the words before it.
@@ -167,7 +170,7 @@ function joinFlashes(cues: readonly CaptionLine[]): CaptionLine[] {
     const before = joined.at(-2);
     if (before) {
       joined.pop();
-      Object.assign(before, { text: `${before.text} ${last.text}`, endSeconds: last.endSeconds });
+      Object.assign(before, { text: `${before.text} ${last.text}`, endSeconds: last.endSeconds, wordStarts: [...before.wordStarts, ...last.wordStarts] });
     } else last.startSeconds = Math.max(0, last.endSeconds - FLASH_SECONDS);
   }
   return joined;

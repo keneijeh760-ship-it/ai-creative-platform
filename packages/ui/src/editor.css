@@ -2511,6 +2511,9 @@ button.as-chip:hover {
 .ed-stage {
   isolation: isolate;
 }
+.ed-rim {
+  background: center / contain no-repeat;
+}
 .ed-layer > .ed-backdrop {
   position: absolute;
   z-index: -1;
@@ -2534,4 +2537,73 @@ button.as-chip:hover {
 .ed-look-frame[data-sample='backdrop'] img {
   width: 40%;
   margin-inline: auto;
+}
+
+.ed-stickers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.ed-stickers button {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  padding: 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: #3a3f47;
+}
+.ed-stickers button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.ed-stickers img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.ed-template-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ed-template-list button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-align: left;
+}
+.ed-template-list button:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.ed-template-list strong {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.ed-words > div[role='group'] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.ed-words > div[role='group'] button {
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: #3a3f47;
+  color: var(--text);
+  font-size: 12px;
+}
+.ed-words > div[role='group'] button[aria-pressed='true'] {
+  border-color: var(--accent);
 }

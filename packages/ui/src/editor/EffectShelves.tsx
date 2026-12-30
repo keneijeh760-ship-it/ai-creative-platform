@@ -18,15 +18,17 @@ import {
 import { Button } from '../components/primitives';
 import type { LocalMediaAsset } from '../platform';
 import { frameAt, useFilmFrames } from './mediaArtwork';
+import { TEMPLATES } from './templates';
 import { TITLE_PRESETS } from './textPresets';
 import { useFontsInView } from './TextStyleFields';
 import type { Visuals } from './useVisuals';
 import { rationalToSeconds } from '@acp/contracts';
 
-export type EffectShelf = 'text' | 'filters' | 'transitions' | 'effects';
+export type EffectShelf = 'templates' | 'text' | 'filters' | 'transitions' | 'effects';
 
 export const EffectShelves = memo(function EffectShelves({ shelf, visuals, assets }: { shelf: EffectShelf; visuals: Visuals; assets: LocalMediaAsset[] }) {
   if (shelf === 'text') return <TextShelf visuals={visuals} />;
+  if (shelf === 'templates') return <TemplateShelf visuals={visuals} />;
   return <PictureShelf shelf={shelf} visuals={visuals} assets={assets} />;
 });
 
@@ -83,7 +85,45 @@ function TextShelf({ visuals }: { visuals: Visuals }) {
   );
 }
 
-function PictureShelf({ shelf, visuals, assets }: { shelf: Exclude<EffectShelf, 'text'>; visuals: Visuals; assets: LocalMediaAsset[] }) {
+function TemplateShelf({ visuals }: { visuals: Visuals }) {
+  const samples = useFontsInView<HTMLUListElement>();
+  return (
+    <div className="ed-media-scroll ed-shelf">
+      <p className="ed-hint">Gives your whole video one style: colors, movement, cuts and words. Your clips, sound and own text stay. Change any part afterwards.</p>
+      <ul ref={samples} className="ed-template-list">
+        {TEMPLATES.map((template) => {
+          const { text, style } = template.texts[0]!;
+          const font = textFont(style.font);
+          return (
+            <li key={template.id}>
+              <button type="button" data-family={font.family} aria-label={`Use ${template.label}`} onClick={() => void visuals.applyTemplate(template)}>
+                <span
+                  className="ed-text-sample"
+                  style={
+                    {
+                      fontFamily: `"${font.family}"`,
+                      fontWeight: font.weight,
+                      color: style.color ?? '#fff',
+                      textTransform: style.upperCase ? 'uppercase' : undefined,
+                      '--edge': style.box ? 'transparent' : (style.outline?.color ?? '#000'),
+                      '--box': style.box?.color ?? 'transparent',
+                    } as CSSProperties
+                  }
+                >
+                  <span>{text}</span>
+                </span>
+                <strong>{template.label}</strong>
+                <span>{template.about}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function PictureShelf({ shelf, visuals, assets }: { shelf: Exclude<EffectShelf, 'text' | 'templates'>; visuals: Visuals; assets: LocalMediaAsset[] }) {
   const id = useId();
   const clip = visuals.shown;
   const asset = assets.find((item) => item.id === clip?.assetId) ?? assets.find((item) => item.kind !== 'AUDIO' && item.bindingStatus === 'available') ?? null;

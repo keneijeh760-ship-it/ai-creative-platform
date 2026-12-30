@@ -949,6 +949,7 @@ export class LocalMediaStore {
             keyframes: clip.effects?.keyframes,
             blend: clip.effects?.blend,
             mask: clip.effects?.mask,
+            frame: clip.effects?.frame,
             hasAudio: source.hasAudio,
             audioChannels: source.audioChannels,
           };

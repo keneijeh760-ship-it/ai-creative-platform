@@ -3,6 +3,7 @@
  * Every sound here is calculated, so nobody else holds rights in them. The same input always gives the same files.
  * The recordings in RECORDED came from other people. They are listed in `sound-sources.md` and are never written here.
  */
+import { Buffer } from 'node:buffer';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -70,6 +71,29 @@ const bell = (seconds, hertz, ring, partials = [[1, 1, 1], [2.76, 0.45, 0.5], [5
 
 const tick = (seed, hertz = 3200) => wind(0.05, () => hertz, 1.2, (t) => attack(t, 0.0005) * decay(t, 0.006), seed);
 const saturate = (part, drive) => part.map((x) => Math.tanh(x * drive));
+
+/**
+ * Phone speakers hardly play anything below 300 Hz, so a deep sound disappears on them. This adds overtones of the sound
+ * above that, `share` times as strong as the sound itself. They follow its loudness, and the deep part does not change.
+ */
+function forPhones(part, share) {
+  const top = part.reduce((most, x) => Math.max(most, Math.abs(x)), 0);
+  const step = 1 - Math.exp((-2 * Math.PI * 300) / RATE);
+  const lows = [0, 0];
+  let loud = 0;
+  const over = part.map((x) => {
+    loud = Math.max(Math.abs(x) / top, loud * (1 - 1 / (0.03 * RATE)));
+    let y = Math.tanh((6 * x) / top + 0.8) - Math.tanh(0.8);
+    for (let i = 0; i < 2; i++) {
+      lows[i] += (y - lows[i]) * step;
+      y -= lows[i];
+    }
+    return y * loud;
+  });
+  const power = (list) => Math.sqrt(list.reduce((sum, x) => sum + x * x, 0));
+  const gain = (share * power(part)) / power(over);
+  return part.map((x, i) => x + over[i] * gain);
+}
 
 /** The same sound again and again, each time softer. */
 const echoes = (part, seconds, gap, keep) =>
@@ -268,6 +292,9 @@ const SOUNDS = {
   bleep: () => sweep(0.8, () => 1000, (t) => attack(t, 0.004) * attack(0.8 - t, 0.004)),
 };
 
+/** Sounds that are nearly all bass, and how strong their overtones are. */
+const PHONE_SHARE = { boom: 0.4, drop: 0.35, thud: 0.4, heartbeat: 0.35, suspense: 0.3, echohit: 0.35, explosion: 0.35, punch: 0.3, trailer: 0.3, riserhit: 0.3 };
+
 /** Mono, 16 bit, no higher than -3 dB and no louder than -14 dB on average, with the last 5 ms faded so nothing ends in a click. */
 function wav(sound) {
   const top = sound.reduce((most, x) => Math.max(most, Math.abs(x)), 0);
@@ -294,7 +321,7 @@ function wav(sound) {
 mkdirSync(folder, { recursive: true });
 for (const [name, make] of Object.entries(SOUNDS)) {
   if (RECORDED.includes(name)) throw new Error(`${name} is a recording. Give the new sound another name.`);
-  const sound = make();
+  const sound = PHONE_SHARE[name] ? forPhones(make(), PHONE_SHARE[name]) : make();
   writeFileSync(`${folder}${name}.wav`, wav(sound));
   const level = Math.sqrt(sound.reduce((sum, x) => sum + x * x, 0) / sound.length) / sound.reduce((most, x) => Math.max(most, Math.abs(x)), 0);
   console.log(`${name.padEnd(13)} ${(sound.length / RATE).toFixed(2)} s, average ${(20 * Math.log10(level)).toFixed(1)} dB under the peak`);

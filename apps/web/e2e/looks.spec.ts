@@ -22,8 +22,27 @@ test('mixing and shapes look the same in all three places', async ({ page }) => 
   const tops = [on('multiply'), on('screen'), on('add'), on('overlay'), on('hard_light', { mask: { id: 'circle', x: 0.5, y: 0.5, size: 0.9 } }), shape('heart'), shape('star', { invert: true }), shape('rounded', { feather: 0.3 })];
   const short = [...bars.slice(0, 3), 'smptebars=size=1280x720:rate=30:duration=0.5', ...bars.slice(4)];
   await compareEngines(page, 'Mixes', {
-    files: { 'bars.mp4': short, 'colours.mp4': [...colours.slice(0, 3), 'gradients=size=1280x720:rate=30:duration=4:speed=0.00001:seed=4', ...colours.slice(4)] },
+    files: { 'bars.mp4': short, 'colours.mp4': [...colours.slice(0, 3), 'gradients=size=1280x720:rate=30:duration=4:speed=0.00001:n=2:c0=0x9a6a3c:c1=0x2f6f8f:x0=0:y0=0:x1=1279:y1=719', ...colours.slice(4)] },
     clips: [{ file: 'colours.mp4', startSeconds: 0, seconds: 4 }, ...tops.map((effects, i) => ({ file: 'bars.mp4', onTop: true, startSeconds: i * 0.5, seconds: 0.5, effects }))],
     frames: tops.map((_, i) => i * 15 + 7),
+  });
+});
+
+test('borders, round corners and shadows look the same in all three places', async ({ page }) => {
+  const layout = { x: 0.5, y: 0.5, scale: 0.6 };
+  const border = { color: '#ffffff', width: 0.04 };
+  const tops = [
+    { layout, frame: { corners: 0.3, border, shadow: 0.7 } },
+    { layout: { ...layout, rotation: 15, flipX: true, opacity: 0.7 }, frame: { border: { color: '#ff3366', width: 0.08 } }, look: { id: 'duo_peach' } },
+    { layout, mask: { id: 'circle', x: 0.4, y: 0.5, size: 0.9 }, frame: { border, shadow: 1 } },
+    { layout, frame: { corners: 1, shadow: 1 } },
+    { layout, frame: { corners: 0.2, border, shadow: 0.8 }, keyframes: [{ at: 0, x: 0.3, y: 0.4, scale: 0.3, opacity: 1 }, { at: 0.5, x: 0.7, y: 0.6, scale: 0.7, opacity: 1 }] },
+  ];
+  const short = [...bars.slice(0, 3), 'smptebars=size=1280x720:rate=30:duration=0.5', ...bars.slice(4)];
+  await compareEngines(page, 'Frames', {
+    files: { 'bars.mp4': short, 'colours.mp4': [...colours.slice(0, 3), 'gradients=size=1280x720:rate=30:duration=2.5:speed=0.00001:n=2:c0=0x9a6a3c:c1=0x2f6f8f:x0=0:y0=0:x1=1279:y1=719', ...colours.slice(4)] },
+    clips: [{ file: 'colours.mp4', startSeconds: 0, seconds: 2.5 }, ...tops.map((effects, i) => ({ file: 'bars.mp4', onTop: true, startSeconds: i * 0.5, seconds: 0.5, effects }))],
+    frames: tops.map((_, i) => i * 15 + 7),
+    whole: true,
   });
 });

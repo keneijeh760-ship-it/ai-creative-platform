@@ -464,14 +464,85 @@ export const MASKS: readonly { id: string; label: string; shape: Shape }[] = [
 
 /** The longer side of the picture of a mask. It is made larger smoothly. */
 const MASK_DETAIL = 720;
+/** For exports, where the thin line of a border has to stay sharp. */
+export const FRAME_DETAIL = 1440;
+
+type Turned = { flipX?: boolean; flipY?: boolean };
+
+export interface Frame {
+  corners?: number;
+  border?: { color: string; width: number };
+  shadow?: number;
+}
+
+/** How far a shadow reaches, as a share of the shorter side. */
+const SHADOW_REACH = 0.15;
+
+export interface FramedPicture {
+  /** What the picture itself shows, or null for all of it. */
+  shape: { width: number; height: number; alpha: Uint8Array } | null;
+  /** Border and shadow, drawn over the picture. `margin` is how far it goes beyond the picture, as a share of the shorter side. */
+  rim: { width: number; height: number; margin: number; rgba: Uint8ClampedArray<ArrayBuffer> } | null;
+}
+
+/** The shape, border and shadow of a picture on top, for every engine. */
+export function framePicture(mask: Mask | null | undefined, frame: Frame | null | undefined, picture: { width: number; height: number }, turned: Turned = {}, detail = MASK_DETAIL): FramedPicture {
+  const known = MASKS.find((item) => item.id === mask?.id)?.shape;
+  if (!(picture.width > 0 && picture.height > 0)) return { shape: null, rim: null };
+  const border = frame?.border && frame.border.width > 0 ? frame.border : null;
+  const corners = known ? 0 : (frame?.corners ?? 0);
+  const shadow = frame?.shadow ?? 0;
+  const clear = mask && known && border ? { ...mask, feather: 0 } : mask;
+  if (!border && !shadow && !corners) return { shape: maskPicture(mask, picture, turned), rim: null };
+
+  const longest = Math.max(picture.width, picture.height);
+  const width = Math.max(2, Math.round((picture.width / longest) * detail));
+  const height = Math.max(2, Math.round((picture.height / longest) * detail));
+  const shorter = Math.min(width, height);
+  /** Points to the edge of what shows, below 0 inside. */
+  const distance = (x: number, y: number) => {
+    const round = (corners * shorter) / 2;
+    const whole = box(x - width / 2, y - height / 2, width / 2, height / 2, round);
+    if (!mask || !known) return whole;
+    const reach = (mask.size * shorter) / 2;
+    const [u, v] = [turned.flipX ? width - x : x, turned.flipY ? height - y : y];
+    const inside = reach * known((u - mask.x * width) / reach, (v - mask.y * height) / reach, width / shorter, height / shorter);
+    return Math.max(whole, mask.invert ? -inside : inside);
+  };
+  const share = (value: number) => Math.min(1, Math.max(0, value));
+  let shape = known ? maskPicture(clear, picture, turned, detail) : null;
+  if (corners > 0) {
+    shape = { width, height, alpha: new Uint8Array(width * height) };
+    for (let i = 0; i < shape.alpha.length; i++) shape.alpha[i] = Math.round(255 * share(0.5 - distance((i % width) + 0.5, Math.floor(i / width) + 0.5)));
+  }
+  if (!border && !shadow) return { shape, rim: null };
+
+  const reach = SHADOW_REACH * shorter;
+  const edge = shadow > 0 ? Math.ceil(reach) : 0;
+  const [wide, high] = [width + 2 * edge, height + 2 * edge];
+  const rgba = new Uint8ClampedArray(wide * high * 4);
+  const color = border ? [1, 3, 5].map((at) => Number.parseInt(border.color.slice(at, at + 2), 16)) : [0, 0, 0];
+  const thick = (border?.width ?? 0) * shorter;
+  for (let i = 0; i < wide * high; i++) {
+    const far = distance((i % wide) - edge + 0.5, Math.floor(i / wide) - edge + 0.5);
+    const line = border ? share(0.5 - far) * share(far + thick + 0.5) : 0;
+    // It lies around the picture, not behind it, so that it does not show through one that is see-through.
+    const dark = far < reach ? shadow * share(1 - far / reach) ** 2 * share(far + 0.5) : 0;
+    const alpha = line + dark * (1 - line);
+    // Without a shadow every point has the colour of the border, so that its edge stays clean when it is made larger.
+    color.forEach((value, channel) => (rgba[i * 4 + channel] = shadow > 0 && alpha > 0 ? (value * line) / alpha : value));
+    rgba[i * 4 + 3] = 255 * alpha;
+  }
+  return { shape, rim: { width: wide, height: high, margin: edge / shorter, rgba } };
+}
 
 /** How much of a picture of this shape shows at every point, from 0 to 255. Null for a mask this version does not know. */
-export function maskPicture(mask: Mask | null | undefined, picture: { width: number; height: number }, turned: { flipX?: boolean; flipY?: boolean } = {}): { width: number; height: number; alpha: Uint8Array } | null {
+export function maskPicture(mask: Mask | null | undefined, picture: { width: number; height: number }, turned: Turned = {}, detail = MASK_DETAIL): { width: number; height: number; alpha: Uint8Array } | null {
   const shape = MASKS.find((item) => item.id === mask?.id)?.shape;
   if (!mask || !shape || !(picture.width > 0 && picture.height > 0)) return null;
   const longest = Math.max(picture.width, picture.height);
-  const width = Math.max(2, Math.round((picture.width / longest) * MASK_DETAIL));
-  const height = Math.max(2, Math.round((picture.height / longest) * MASK_DETAIL));
+  const width = Math.max(2, Math.round((picture.width / longest) * detail));
+  const height = Math.max(2, Math.round((picture.height / longest) * detail));
   const shorter = Math.min(width, height);
   const reach = (mask.size * shorter) / 2;
   const soft = Math.max(1.5 / reach, mask.feather ?? 0);

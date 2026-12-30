@@ -11,7 +11,8 @@ import {
   flashesAt,
   layoutAt,
   lookMatrix,
-  maskPicture,
+  FRAME_DETAIL,
+  framePicture,
   motionAt,
   motionOf,
   type Placement,
@@ -159,7 +160,8 @@ export class Compositor {
   private blur: PixelPass | null = null;
   private small: OffscreenCanvasRenderingContext2D | null = null;
   private smallBlur: PixelPass | null = null;
-  private mask: { key: string; canvas: OffscreenCanvas } | null = null;
+  /** By what they look like. Several pictures on top can show at once. */
+  private readonly frames = new Map<string, { shape: OffscreenCanvas | null; rim: { canvas: OffscreenCanvas; margin: number } | null }>();
 
   constructor(
     readonly width: number,
@@ -187,13 +189,13 @@ export class Compositor {
   private layer({ picture, effects, seconds, length, moves }: DrawnLayer): void {
     const { width, height } = this;
     let from = (this.own ??= surface(width, height, true));
-    const layout = effects?.layout;
+    const layout = effects?.layout && layoutAt(effects.layout, effects.keyframes, seconds);
     from.clearRect(0, 0, width, height);
     if (!layout) {
       from.fillStyle = '#000';
       from.fillRect(0, 0, width, height);
     }
-    this.place(from, picture!, effects, seconds);
+    this.place(from, picture!, effects, layout);
     /** Puts the result of a calculation back on the canvas of this layer. */
     const back = (canvas: OffscreenCanvas) => {
       from.clearRect(0, 0, width, height);
@@ -220,6 +222,7 @@ export class Compositor {
         }),
       );
     }
+    if (layout) this.rim(from, picture!, effects!, layout);
     let dimmed = fadeAt(seconds, length, effects?.fadeInSeconds, effects?.fadeOutSeconds);
     if (!layout) {
       const motion = motionOf(effects?.motion);
@@ -262,7 +265,7 @@ export class Compositor {
     const { context } = this;
     context.save();
     if (layout) context.globalCompositeOperation = blendOf(effects?.blend)?.canvas ?? 'source-over';
-    context.globalAlpha = moves.reduce((all, move) => all * move.opacity, dimmed);
+    context.globalAlpha = moves.reduce((all, move) => all * move.opacity, dimmed * (layout?.opacity ?? 1));
     for (const move of [...moves].reverse()) this.transform(context, move);
     const hidden = moves.find((move) => move.hidden)?.hidden;
     if (hidden) {
@@ -274,23 +277,18 @@ export class Compositor {
     context.restore();
   }
 
-  private place(context: OffscreenCanvasRenderingContext2D, picture: Picture, effects: ClipEffects | null, seconds: number): void {
+  private place(context: OffscreenCanvasRenderingContext2D, picture: Picture, effects: ClipEffects | null, layout: ClipEffects['layout']): void {
     const { width, height } = this;
     const fit = Math.min(width / picture.width, height / picture.height);
     const w = picture.width * fit;
     const h = picture.height * fit;
-    const layout = effects?.layout && layoutAt(effects.layout, effects.keyframes, seconds);
     if (layout) {
       context.save();
-      context.globalAlpha = layout.opacity ?? 1;
-      context.translate(layout.x * width, layout.y * height);
-      context.rotate(((layout.rotation ?? 0) * Math.PI) / 180);
-      context.scale(layout.scale * (layout.flipX ? -1 : 1), layout.scale * (layout.flipY ? -1 : 1));
+      this.put(context, layout);
       picture.draw(context, -w / 2, -h / 2, w, h);
-      const mask = this.maskOf(effects.mask, picture);
+      const mask = this.frameOf(effects!, picture).shape;
       if (mask) {
         // Only this picture is on the canvas, so everything outside the shape goes.
-        context.globalAlpha = 1;
         context.globalCompositeOperation = 'destination-in';
         context.drawImage(mask, -w / 2, -h / 2, w, h);
       }
@@ -309,19 +307,46 @@ export class Compositor {
     );
   }
 
-  private maskOf(mask: ClipEffects['mask'], { width, height }: Picture): OffscreenCanvas | null {
-    if (!mask) return null;
-    const key = JSON.stringify([mask, width, height]);
-    if (this.mask?.key !== key) {
-      const shape = maskPicture(mask, { width, height });
-      if (!shape) return null;
-      const context = surface(shape.width, shape.height, true);
-      const pixels = context.createImageData(shape.width, shape.height);
-      shape.alpha.forEach((value, i) => (pixels.data[i * 4 + 3] = value));
-      context.putImageData(pixels, 0, 0);
-      this.mask = { key, canvas: context.canvas };
+  /** Moves the middle of the canvas to where a picture on top goes, turned and sized like it. */
+  private put(context: OffscreenCanvasRenderingContext2D, layout: NonNullable<ClipEffects['layout']>): void {
+    context.translate(layout.x * this.width, layout.y * this.height);
+    context.rotate(((layout.rotation ?? 0) * Math.PI) / 180);
+    context.scale(layout.scale * (layout.flipX ? -1 : 1), layout.scale * (layout.flipY ? -1 : 1));
+  }
+
+  /** Border and shadow. Drawn after the colours of the picture, which are not theirs. */
+  private rim(context: OffscreenCanvasRenderingContext2D, picture: Picture, effects: ClipEffects, layout: NonNullable<ClipEffects['layout']>): void {
+    const { rim } = this.frameOf(effects, picture);
+    if (!rim) return;
+    const fit = Math.min(this.width / picture.width, this.height / picture.height);
+    const [w, h] = [picture.width * fit, picture.height * fit];
+    const edge = rim.margin * Math.min(w, h);
+    context.save();
+    this.put(context, layout);
+    context.drawImage(rim.canvas, -w / 2 - edge, -h / 2 - edge, w + 2 * edge, h + 2 * edge);
+    context.restore();
+  }
+
+  private frameOf({ mask, frame }: ClipEffects, { width, height }: Picture) {
+    const key = JSON.stringify([mask, frame, width, height]);
+    let found = this.frames.get(key);
+    if (!found) {
+      const paint = (size: { width: number; height: number }, data: (pixels: Uint8ClampedArray) => void) => {
+        const context = surface(size.width, size.height, true);
+        const pixels = context.createImageData(size.width, size.height);
+        data(pixels.data);
+        context.putImageData(pixels, 0, 0);
+        return context.canvas;
+      };
+      const { shape, rim } = framePicture(mask, frame, { width, height }, {}, frame ? FRAME_DETAIL : undefined);
+      found = {
+        shape: shape && paint(shape, (pixels) => shape.alpha.forEach((value, i) => (pixels[i * 4 + 3] = value))),
+        rim: rim && { margin: rim.margin, canvas: paint(rim, (pixels) => pixels.set(rim.rgba)) },
+      };
+      if (this.frames.size >= 8) this.frames.delete(this.frames.keys().next().value!);
+      this.frames.set(key, found);
     }
-    return this.mask!.canvas;
+    return found;
   }
 
   /** The picture itself, larger than the frame and blurred. */

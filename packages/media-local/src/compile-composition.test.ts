@@ -318,7 +318,8 @@ describe('compileComposition with real FFmpeg', { timeout: 60_000 }, () => {
       { kind: 'VIDEO', clips: [clip('broken', 0, 1, { hasAudio: false, audioChannels: null })] },
     ]);
     await expect(broken).rejects.toThrow(/^(?!.*(not available|acp compile)).+/);
-    expect(await fs.readdir(join(root, 'broken-out'))).toEqual([]);
+    // It is refused before a folder is made for it.
+    expect(await fs.readdir(join(root, 'broken-out')).catch(() => [])).toEqual([]);
   });
 
   it('corrects colour like the eq filter did', async () => {

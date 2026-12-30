@@ -6,6 +6,7 @@ import {
   DEFAULT_STILL_DURATION,
   rationalSeconds,
   TextTitles,
+  ClipEffects,
   clipSpeed,
   type ClipView,
   type CommandPayload,
@@ -1190,7 +1191,7 @@ function applyRecoveredHistory(journal: LocalProjectJournal): void {
   }
 }
 
-export type LocalAddClipPayload = CommandPayload<'AddClip'> & { trackId?: string; label?: string };
+export type LocalAddClipPayload = CommandPayload<'AddClip'> & { trackId?: string; label?: string; effects?: ClipEffects };
 
 export function parseAddClipPayload(value: unknown): Omit<LocalAddClipPayload, 'trackKind'> & { trackKind?: TrackKind } {
   if (!value || typeof value !== 'object') throw new LocalProjectError('Invalid AddClip payload', 'INVALID_INPUT');
@@ -1210,6 +1211,11 @@ export function parseAddClipPayload(value: unknown): Omit<LocalAddClipPayload, '
   if (record.duration !== undefined) payload.duration = parseRational(record.duration, 'Invalid clip duration');
   if (record.inPoint !== undefined) payload.inPoint = parseRational(record.inPoint, 'Invalid clip in point');
   if (record.outPoint !== undefined) payload.outPoint = parseRational(record.outPoint, 'Invalid clip out point');
+  if (record.effects !== undefined) {
+    const effects = ClipEffects.safeParse(record.effects);
+    if (!effects.success) throw new LocalProjectError('Invalid clip effects', 'INVALID_INPUT');
+    payload.effects = effects.data;
+  }
   return payload;
 }
 
@@ -1267,7 +1273,7 @@ export function applyAddClip(
     inPoint,
     outPoint: payload.outPoint ?? null,
     label: payload.label ?? asset.fileName,
-    effects: null,
+    effects: payload.effects ?? null,
   };
   const composition: CompositionView = {
     ...current.composition,

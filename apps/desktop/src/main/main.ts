@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { soundEffect } from '@acp/media-local';
+import { soundEffect, stickerOf } from '@acp/media-local';
 import { BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent, app, dialog, ipcMain, net, protocol, safeStorage, session, shell } from 'electron';
 import { type DesktopConfig, IPC } from '../shared/bridge';
 import { parseAddClipInput, parseConfirmFlag, parseLocalAddClipResult, parseLocalAssetId, parseLocalCheckpointResult, parseLocalEditInput, parseLocalHistoryView, parseLocalProjectContentView } from '../shared/local-content-view';
@@ -21,7 +21,7 @@ import { LocalProjectStore } from './local-projects';
 import { keepRecording, parseRecording } from './local-recordings';
 import { bringSounds } from './local-batch-sounds';
 import { parseBatchForSounds } from './local-edit-batch';
-import { keepSound } from './local-sounds';
+import { keepSound, keepSticker } from './local-sounds';
 import { decodeUrlPath, localMediaError, parseFrameRequest, resolveInside, serveMediaFile } from './media-protocol';
 import { hardenSessions, hasOrigin } from './session-permissions';
 import { SessionStore } from './session-store';
@@ -65,11 +65,15 @@ const contentAsset = ({ id, kind, fileName, mimeType, sha256, durationSeconds, w
   id, kind, fileName, mimeType, sha256, durationSeconds, width, height,
 });
 
+/** A sound or a sticker that ships with the app. */
 async function addSound(projectId: string, soundId: unknown) {
   if (!localMedia || !localContent) throw new Error('Local project content store not ready');
   const sound = soundEffect(soundId);
-  if (!sound) throw new Error('That sound is not in this version.');
-  const file = await keepSound(sound, join(__dirname, '../sounds'), join(app.getPath('userData'), 'sounds'));
+  const sticker = stickerOf(soundId);
+  if (!sound && !sticker) throw new Error('That sound or sticker is not in this version.');
+  const file = sticker
+    ? await keepSticker(sticker, join(__dirname, '../stickers'), join(app.getPath('userData'), 'stickers'))
+    : await keepSound(sound!, join(__dirname, '../sounds'), join(app.getPath('userData'), 'sounds'));
   const [asset] = await localMedia.importPaths(projectId, [file]);
   await localContent.recordImportedAssets(projectId, [contentAsset(asset!)]);
   return asset!;

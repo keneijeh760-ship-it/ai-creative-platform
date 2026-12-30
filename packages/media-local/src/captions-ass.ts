@@ -2,19 +2,21 @@ import {
   type CaptionLayout,
   captionLayout,
   type CaptionStyle,
-  fontRuns,
   fontsFor,
   type FrameSize,
   lettersOf,
-  runFontSize,
+  markOf,
   shownText,
   type TextFont,
   type TextLook,
   textMove,
   titleLayout,
   typingStep,
-  wordShares,
-  wrapCaption,
+  type WordMark,
+  wordRuns,
+  wordsOf,
+  wordTimes,
+  wrapWords,
 } from './frame-layout';
 
 export interface AssCaptionCue {
@@ -23,6 +25,9 @@ export interface AssCaptionCue {
   text: string;
   /** Whole time of the text, when this cue is only the part of it inside a section. */
   whole?: { startSeconds: number; endSeconds: number };
+  /** On the same clock as the cue. */
+  wordStarts?: readonly number[];
+  marks?: readonly WordMark[];
 }
 
 export interface AssCaptionTrack {
@@ -60,7 +65,7 @@ export function captionFamilies(tracks: AssCaptionTrack[]): Set<string> {
   return new Set(
     tracks.flatMap((track) => {
       const { font } = layoutFor(track, { width: 1920, height: 1080 });
-      return track.cues.flatMap((cue) => fontsFor(cue.text, track.style, font)).map(({ family }) => family);
+      return track.cues.flatMap((cue) => fontsFor(cue.text, track.style, font, cue.marks)).map(({ family }) => family);
     }),
   );
 }
@@ -79,39 +84,59 @@ function styleLine(name: string, layout: CaptionLayout): string {
 /** Width of a line of text in one font, for 1 em. */
 export type MeasureText = (text: string, font: TextFont) => number;
 
-const fontTags = (layout: CaptionLayout, font: TextFont) =>
-  `\\fn${font.family}\\fs${num(runFontSize(layout, font) * (font.ascent + font.descent))}\\b${font.weight > 400 ? 1 : 0}`;
+const fontTags = (font: TextFont, size: number) => `\\fn${font.family}\\fs${num(size * (font.ascent + font.descent))}\\b${font.weight > 400 ? 1 : 0}`;
 
-/** The text for libass, where a letter that the font lacks names the font it comes from. */
-function written(text: string, layout: CaptionLayout): string {
-  return fontRuns(text, layout.font)
-    .map((run) => (run.font === layout.font ? escapeAss(run.text) : `{${fontTags(layout, run.font)}}${escapeAss(run.text)}{${fontTags(layout, layout.font)}}`))
+/** A word for libass. Pieces in another font or size name them, and then go back to those of the text. */
+function written(word: string, layout: CaptionLayout, look: ReturnType<typeof markOf>): string {
+  return wordRuns(layout, word, look)
+    .map((run) =>
+      run.font === layout.font && run.size === layout.fontSize
+        ? escapeAss(run.text)
+        : `{${fontTags(run.font, run.size)}}${escapeAss(run.text)}{${fontTags(layout.font, layout.fontSize)}}`,
+    )
     .join('');
 }
 
-/** The lines as the preview breaks them. libass would break them again while the text changes its size. */
-function broken(text: string, layout: CaptionLayout, measure: MeasureText): string {
-  const width = (line: string) => fontRuns(line, layout.font).reduce((sum, run) => sum + measure(run.text, run.font) * runFontSize(layout, run.font), 0);
-  return wrapCaption(text, layout.frameWidth - 2 * layout.side, width).join('\n');
+/** The lines as the preview breaks them, for a text that libass would break in another way. */
+function broken(text: string, layout: CaptionLayout, marks: AssCaptionCue['marks'], measure: MeasureText): string {
+  const space = measure(' ', layout.font) * layout.fontSize;
+  const wide = (word: string, i: number) => wordRuns(layout, word, markOf(marks, i)).reduce((sum, run) => sum + measure(run.text, run.font) * run.size, 0);
+  let index = 0;
+  return text
+    .split('\n')
+    .map((paragraph) => {
+      const words = wordsOf(paragraph).map((word) => ({ word, width: wide(word, index++) }));
+      const lines = wrapWords(words, layout.frameWidth - 2 * layout.side, (line) => line.reduce((sum, item) => sum + item.width, space * (line.length - 1)));
+      return lines.map((line) => line.map(({ word }) => word).join(' ')).join('\n');
+    })
+    .join('\n');
+}
+
+/** The styles of one text. Three are needed when a box follows the spoken word, because the layers lie over each other. */
+interface EventStyles {
+  text: string;
+  word?: string;
+  box?: string;
 }
 
 /** One or more events for a cue: whatever cannot change inside an event starts a new one. */
-function events(cue: AssCaptionCue, layout: CaptionLayout, look: TextLook | undefined, style: string, layer: number, measure?: MeasureText): string[] {
+function events(cue: AssCaptionCue, layout: CaptionLayout, look: TextLook | undefined, styles: EventStyles, layer: number, measure?: MeasureText): string[] {
   const whole = cue.whole ?? cue;
   const length = whole.endSeconds - whole.startSeconds;
   const move = textMove(look, length);
   const plain = shownText(cue.text, look);
-  const text = move?.size && measure ? broken(plain, layout, measure) : plain;
+  const ownLines = Boolean(measure && (move?.size || cue.marks?.length));
+  const text = ownLines ? broken(plain, layout, cue.marks, measure!) : plain;
   const byWord = look?.animation === 'words';
   const typing = look?.animation === 'typewriter' ? typingStep(text, length) : null;
   const letters = lettersOf(text.replace(/\s/g, '')).length;
-  const shares = layout.highlight || byWord ? wordShares(text) : [];
+  const times = layout.highlight || layout.highlightBox || byWord ? wordTimes({ ...whole, text, wordStarts: cue.wordStarts }) : [];
 
   // Hundredths of a second, which is what the format can store.
   const stamp = (seconds: number) => Math.round(seconds * 100);
   const [from, to] = [stamp(cue.startSeconds), stamp(cue.endSeconds)];
   const moments = [
-    ...shares.map((share) => share.start * length),
+    ...times,
     ...(typing ? Array.from({ length: letters }, (_, i) => i * typing) : []),
     ...(move?.off ?? []).flat(),
   ].map((seconds) => stamp(whole.startSeconds + seconds));
@@ -120,7 +145,7 @@ function events(cue: AssCaptionCue, layout: CaptionLayout, look: TextLook | unde
   // Text without a place of its own hangs from the lower edge.
   const x = layout.middle?.x ?? layout.frameWidth / 2;
   const y = layout.middle?.y ?? layout.frameHeight - layout.bottom;
-  const hide = layout.box ? '\\1a&HFF&' : '\\alpha&HFF&';
+  const hide = layout.box && !styles.box ? '\\1a&HFF&' : '\\alpha&HFF&';
   return cuts.slice(0, -1).flatMap((start, index) => {
     const end = cuts[index + 1]!;
     const local = (start + end) / 200 - whole.startSeconds;
@@ -141,30 +166,48 @@ function events(cue: AssCaptionCue, layout: CaptionLayout, look: TextLook | unde
       const size = (value: number) => `\\fscx${num(value * 100)}\\fscy${num(value * 100)}`;
       tags += size(sizes[ahead - 1]![1]) + sizes.slice(ahead).map(([at, value], i) => `\\t(${ms(sizes[ahead - 1 + i]![0])},${ms(at)},${size(value)})`).join('');
     }
-    if (move?.size && measure) tags += '\\q2';
+    if (ownLines) tags += '\\q2';
 
-    const share = local / length;
-    const current = shares.findIndex((word) => share < word.end);
+    const current = times.filter((at) => at <= local).length - 1;
     const typed = typing ? Math.floor(local / typing + 1e-6) + 1 : Number.POSITIVE_INFINITY;
-    let word = -1;
-    let before = 0;
-    const body =
-      shares.length === 0 && !typing
-        ? written(text, layout)
-        : text.replace(/\S+/g, (piece) => {
-            word += 1;
-            const parts = lettersOf(piece);
-            const shown = byWord && word > current ? 0 : Math.max(0, Math.min(parts.length, typed - before));
-            before += parts.length;
-            const [seen, unseen] = [parts.slice(0, shown).join(''), parts.slice(shown).join('')];
-            const colourful = layout.highlight && word === current && seen;
-            return (
-              (colourful ? `{\\1c&H${bgr(layout.highlight!)}&}${written(seen, layout)}{\\1c&H${bgr(layout.color)}&}` : seen && written(seen, layout)) +
-              // Everything after a hidden letter is hidden too, so it stays off for the rest of the event.
-              (unseen ? `{${hide}}${written(unseen, layout)}` : '')
-            );
-          }).replace(/\n/g, '\\N');
-    return [`Dialogue: ${layer},${assTimestamp(start / 100)},${assTimestamp(end / 100)},${style},,0,0,0,,${tags ? `{${tags}}` : ''}${body}`];
+    /** The text, with every word written by `write`, which also gets how many of its letters are there. */
+    const body = (write: (word: string, index: number, parts: string[], shown: number) => string) => {
+      let word = -1;
+      let before = 0;
+      return text
+        .replace(/\S+/g, (piece) => {
+          word += 1;
+          const parts = lettersOf(piece);
+          const shown = byWord && word > current ? 0 : Math.max(0, Math.min(parts.length, typed - before));
+          before += parts.length;
+          return write(piece, word, parts, shown);
+        })
+        .replace(/\n/g, '\\N');
+    };
+    const line = (style: string, over: number, more: string, words: string) =>
+      `Dialogue: ${layer + over},${assTimestamp(start / 100)},${assTimestamp(end / 100)},${style},,0,0,0,,${tags || more ? `{${tags}${more}}` : ''}${words}`;
+    const letterLine = line(
+      styles.text,
+      styles.word ? 2 : 0,
+      '',
+      body((_, i, parts, shown) => {
+        const own = markOf(cue.marks, i);
+        const [seen, unseen] = [parts.slice(0, shown).join(''), parts.slice(shown).join('')];
+        const color = layout.highlight && i === current ? layout.highlight : own.color;
+        return (
+          (color && seen ? `{\\1c&H${bgr(color)}&}${written(seen, layout, own)}{\\1c&H${bgr(layout.color)}&}` : seen && written(seen, layout, own)) +
+          // Everything after a hidden letter is hidden too, so it stays off for the rest of the event.
+          (unseen ? `{${hide}}${written(unseen, layout, own)}` : '')
+        );
+      }),
+    );
+    if (!styles.word) return [letterLine];
+    const boxes = styles.box ? [line(styles.box, 0, '\\1a&HFF&', body((word, i) => written(word, layout, markOf(cue.marks, i))))] : [];
+    const spoken = body((word, i, _, shown) => {
+      const own = written(word, layout, markOf(cue.marks, i));
+      return i === current && shown > 0 ? `{\\3a&H00&}${own}{\\3a&HFF&}` : own;
+    });
+    return [...boxes, line(styles.word, 1, '\\alpha&HFF&', spoken), letterLine];
   });
 }
 
@@ -175,12 +218,21 @@ export function buildAssDocument(tracks: AssCaptionTrack[], frame: FrameSize = {
   const lines: string[] = [];
   for (const track of tracks) {
     const layout = layoutFor(track, frame);
-    const key = track.style || track.preset === 'title' ? JSON.stringify(layout) : track.preset;
-    const plain = track.preset === 'hormozi_pop' ? 'Hormozi' : 'CleanLower';
-    let line = styles.get(key);
-    if (!line) styles.set(key, (line = styleLine(key === track.preset ? plain : `Text${styles.size}`, layout)));
-    const name = line.slice('Style: '.length, line.indexOf(','));
-    for (const cue of track.cues) lines.push(...events(cue, layout, track.style, name, track.preset === 'title' ? 1 : 0, measure));
+    const nameOf = (drawn: CaptionLayout, key = JSON.stringify(drawn)) => {
+      const plain = track.preset === 'hormozi_pop' ? 'Hormozi' : 'CleanLower';
+      let line = styles.get(key);
+      if (!line) styles.set(key, (line = styleLine(key === track.preset ? plain : `Text${styles.size}`, drawn)));
+      return line.slice('Style: '.length, line.indexOf(','));
+    };
+    const { highlightBox, box } = layout;
+    const names: EventStyles = !highlightBox
+      ? { text: nameOf(layout, track.style || track.preset === 'title' ? undefined : track.preset) }
+      : {
+          ...(box ? { box: nameOf(layout) } : {}),
+          word: nameOf({ ...layout, box: { ...highlightBox, opacity: 1 } }),
+          text: nameOf(box ? { ...layout, box: null, outline: 0, shadow: 0 } : layout, box ? undefined : `${JSON.stringify(layout)} letters`),
+        };
+    for (const cue of track.cues) lines.push(...events(cue, layout, track.style, names, track.preset === 'title' ? 3 : 0, measure));
   }
   return [
     '[Script Info]',

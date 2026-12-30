@@ -23,6 +23,7 @@ export interface AddClipInput {
   inPoint?: RationalTime;
   outPoint?: RationalTime;
   duration?: RationalTime;
+  effects?: ClipEffects;
 }
 
 export interface VisualsChange {
@@ -155,8 +156,8 @@ export function useLocalEditor(projectId: string) {
       addTrack: (kind: 'VIDEO' | 'AUDIO') => edit(() => platform.addLocalTrack!(projectId, { kind })),
       addEffectsTrack: () =>
         edit(() => platform.addLocalTrack!(projectId, { kind: 'AUDIO', role: 'SFX', name: 'Sound effects' })),
-      /** Brings a sound of the app into the project, not onto the timeline yet. */
-      addSound: (soundId: SoundEffectId) =>
+      /** Brings a sound or sticker of the app into the project, not onto the timeline yet. */
+      addSound: (soundId: SoundEffectId | `sticker:${string}`) =>
         attempt(async () => {
           const asset = await platform.addLocalSound!(projectId, soundId);
           await refresh();

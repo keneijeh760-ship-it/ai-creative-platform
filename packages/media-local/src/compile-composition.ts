@@ -4,7 +4,7 @@ import { dirname, extname, join, resolve } from 'node:path';
 import { type AssCaptionTrack, buildAssDocument, captionFamilies } from './captions-ass';
 import { captionMeasure, copyCaptionFonts } from './caption-fonts';
 import { FfmpegCancelledError, runFfmpeg } from './ffmpeg';
-import type { TextLook } from './frame-layout';
+import { shownParts, type TextLook, type TextPart, type WordMark } from './frame-layout';
 import { getMediaEngine } from './native-engine';
 import { probeMedia } from './probe';
 import {
@@ -22,7 +22,8 @@ import {
   keyframeAt,
   type LookSettings,
   lookMatrix,
-  maskPicture,
+  FRAME_DETAIL,
+  framePicture,
   motionOf,
   type Motion,
   type Move,
@@ -43,7 +44,7 @@ export interface CompositionClipTransform {
 
 export interface CompositionClipCaptions {
   preset: 'hormozi_pop' | 'clean_lower';
-  cues: Array<{ startSeconds: number; endSeconds: number; text: string }>;
+  cues: TextPart[];
   style?: TextLook;
 }
 
@@ -77,6 +78,7 @@ export interface CompositionTitle {
   durationSeconds: number;
   text: string;
   style?: TextLook;
+  marks?: WordMark[];
 }
 
 export interface CompositionClipSnapshot {
@@ -111,7 +113,9 @@ export interface CompositionClipSnapshot {
   hasAudio?: boolean;
   /** Channel count of that stream. Probed when omitted, so mono sources keep their level in the stereo mix. */
   audioChannels?: number | null;
-  /** Of the source, as it is shown. Probed when a mask needs it. */
+  /** Around a picture on top. */
+  frame?: { corners?: number; border?: { color: string; width: number }; shadow?: number } | null;
+  /** Of the source, as it is shown. Probed when a mask or frame needs it. */
   pictureSize?: { width: number; height: number };
 }
 
@@ -228,7 +232,7 @@ function soundIsDetached(clip: CompositionClipSnapshot, audioClips: CompositionC
 /** A mask is round in the picture, so it has to know the shape of the picture. */
 async function fillPictureSizes(clips: CompositionClipSnapshot[], paths: Record<string, string>, signal?: AbortSignal): Promise<void> {
   for (const clip of clips) {
-    if (!clip.layout || !clip.mask || clip.pictureSize) continue;
+    if (!clip.layout || (!clip.mask && !clip.frame) || clip.pictureSize) continue;
     const { width, height } = await probeMedia(paths[clip.assetId]!, { signal });
     if (width && height) clip.pictureSize = { width, height };
   }
@@ -419,6 +423,8 @@ interface OpacityFiles {
   flashes: { color: string; file: string; first: number }[];
   /** A grey picture of what a mask shows. */
   mask: string | null;
+  /** A picture of the border and shadow, with how far it goes beyond the clip. */
+  rim: { file: string; margin: number } | null;
 }
 
 const opacityFilter = (name: string, first: number) => `colorchannelmixer@${name}=aa=${first.toFixed(4)}`;
@@ -446,10 +452,12 @@ async function writeOpacityFiles(folder: string, prefix: string, input: number, 
   const keys = clip.layout ? clip.keyframes : null;
   const changing = keys?.some((key) => key.opacity !== keys[0]!.opacity);
   const flashes = clip.layout ? [] : flashesAt(clip.videoEffects, secondsAt(0));
-  const shape = clip.layout && clip.pictureSize ? maskPicture(clip.mask, clip.pictureSize, clip.layout) : null;
+  const { shape, rim } = clip.layout && clip.pictureSize ? framePicture(clip.mask, clip.frame, clip.pictureSize, clip.layout, clip.frame ? FRAME_DETAIL : undefined) : { shape: null, rim: null };
+  if (rim) await fs.writeFile(join(folder, `${prefix}-rim${input}.pam`), Buffer.concat([Buffer.from(`P7\nWIDTH ${rim.width}\nHEIGHT ${rim.height}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n`, 'latin1'), Buffer.from(rim.rgba.buffer)]));
   if (shape) await fs.writeFile(join(folder, `${prefix}-mask${input}.pgm`), Buffer.concat([Buffer.from(`P5\n${shape.width} ${shape.height}\n255\n`, 'latin1'), shape.alpha]));
   return {
     mask: shape ? `${prefix}-mask${input}.pgm` : null,
+    rim: rim ? { file: `${prefix}-rim${input}.pam`, margin: rim.margin } : null,
     keys: changing ? await write(`keys${input}`, (seconds) => keyframeAt(keys!, seconds).opacity) : null,
     flashes: await Promise.all(
       flashes.map(async ({ color, opacity }, i) => ({ color, first: opacity, file: await write(`flash${input}x${i}`, (seconds) => flashesAt(clip.videoEffects, seconds)[i]!.opacity) })),
@@ -522,6 +530,20 @@ function pictureChain(input: number, source: PlannedSource, window: FrameWindow,
         `[${c}2][${m}2]blend=all_mode=multiply,format=gray[${c}3]`,
       );
       steps.push(`[${a}][${c}3]alphamerge`, 'format=gbrap');
+      open = '';
+    }
+    if (opacity.rim) {
+      const edge = `round(min(iw,ih)*${opacity.rim.margin})`;
+      const [a, b, r] = ['a', 'b', 'r'].map((part) => `r${input}${part}`);
+      if (opacity.rim.margin > 0) steps.push(`pad=w='iw+2*${edge}':h='ih+2*${edge}':x='${edge}':y='${edge}':color=black@0`);
+      steps.push('format=gbrap');
+      close(`r${input}`);
+      chains.push(
+        `[r${input}]split[${a}][${b}]`,
+        `movie=${opacity.rim.file},format=gbrap,settb=${rate.denominator}/${rate.numerator},loop=loop=-1:size=1:start=0,setpts=N,trim=end_frame=${frames}[${r}]`,
+        `[${r}][${b}]scale=rw:rh:flags=bilinear,format=gbrap[${r}2]`,
+      );
+      steps.push(`[${a}][${r}2]overlay=0:0:format=gbrp`, 'format=gbrap');
       open = '';
     }
     if (layout.rotation) {
@@ -659,10 +681,12 @@ function soundChain(input: number, source: PlannedSource, window: FrameWindow, d
 function captionTracks(sources: PlannedSource[], titles: CompositionTitle[], window: FrameWindow, rate: FrameRate): AssCaptionTrack[] {
   const windowStart = toSeconds(window.startFrame, rate);
   /** The part of a text between two moments, in the time of this section. */
-  const cut = (text: string, start: number, end: number, from: number, to: number) => ({
+  const cut = ({ text, wordStarts, marks, startSeconds: start, endSeconds: end }: TextPart, from: number, to: number) => ({
     startSeconds: Math.max(from, start) - windowStart,
     endSeconds: Math.min(to, end) - windowStart,
     text,
+    ...(wordStarts ? { wordStarts: wordStarts.map((at) => at - windowStart) } : {}),
+    ...(marks ? { marks } : {}),
     whole: { startSeconds: start - windowStart, endSeconds: end - windowStart },
   });
   const captions = sources.flatMap((source): AssCaptionTrack[] => {
@@ -670,12 +694,13 @@ function captionTracks(sources: PlannedSource[], titles: CompositionTitle[], win
     if (!source.drawn || !own?.cues.length) return [];
     const range = visibleRange(source, window);
     const cues = own.cues
-      .map((cue) => cut(cue.text, at + cue.startSeconds, at + cue.endSeconds, toSeconds(range.startFrame, rate), toSeconds(range.endFrame, rate)))
+      .flatMap((cue) => shownParts({ ...cue, startSeconds: at + cue.startSeconds, endSeconds: at + cue.endSeconds, ...(cue.wordStarts ? { wordStarts: cue.wordStarts.map((word) => at + word) } : {}) }, own.style))
+      .map((cue) => cut(cue, toSeconds(range.startFrame, rate), toSeconds(range.endFrame, rate)))
       .filter((cue) => cue.endSeconds > cue.startSeconds);
     return cues.length > 0 ? [{ preset: own.preset, cues, ...(own.style ? { style: own.style } : {}) }] : [];
   });
   const texts = titles.flatMap((title): AssCaptionTrack[] => {
-    const cue = cut(title.text, title.startSeconds, title.startSeconds + title.durationSeconds, windowStart, toSeconds(window.endFrame, rate));
+    const cue = cut({ ...title, endSeconds: title.startSeconds + title.durationSeconds }, windowStart, toSeconds(window.endFrame, rate));
     return cue.endSeconds > cue.startSeconds ? [{ preset: 'title', cues: [cue], ...(title.style ? { style: title.style } : {}) }] : [];
   });
   return [...captions, ...texts];
@@ -822,7 +847,8 @@ export async function compileComposition(input: CompileCompositionInput): Promis
   const titles = snapshot.titles ?? [];
   const duckWindows = tracks
     .filter((track) => track.kind === 'VIDEO' && track.role === 'BROLL' && !track.muted)
-    .flatMap((track) => track.clips.map(span));
+    // A sticker is not B-roll: nothing has to go quiet for it.
+    .flatMap((track) => track.clips.filter((clip) => !(clip.sourceKind === 'IMAGE' && clip.layout)).map(span));
 
   const outFile = resolve(input.outFile);
   const outDir = dirname(outFile);
@@ -910,8 +936,11 @@ export async function compileComposition(input: CompileCompositionInput): Promis
               `color=c=0x${blend.neutral.slice(1)}:s=${width}x${height}:r=${fps},format=gbrp,setsar=1,trim=end_frame=${frames}[n${i}]`,
               `[v${i}]format=gbrap[r${i}]`,
               `[n${i}][r${i}]overlay=0:0:format=gbrp:eof_action=pass[f${i}x]`,
-              `[${picture}]format=gbrp[u${i}x]`,
-              `[u${i}x][f${i}x]blend=all_mode=${blend.ffmpeg}:${shown},${toYuv('yuv420p', canvas)}[vo${i}]`,
+              // Every trip to RGB and back costs a little colour, so the picture keeps its own frames outside the mix.
+              `[${picture}]split[k${i}x][u${i}x]`,
+              `[u${i}x]format=gbrp[u${i}y]`,
+              `[u${i}y][f${i}x]blend=all_mode=${blend.ffmpeg},${toYuv('yuv420p', canvas)}[m${i}x]`,
+              `[k${i}x][m${i}x]overlay=0:0:eof_action=pass:${shown}[vo${i}]`,
             );
           } else filters.push(`[${picture}][v${i}]overlay=0:0:eof_action=pass:${shown}[vo${i}]`);
           picture = `vo${i}`;

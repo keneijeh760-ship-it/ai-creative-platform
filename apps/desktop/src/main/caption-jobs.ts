@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { clipSpeed, type ClipView, rationalToSeconds, type TrackView } from '@acp/contracts';
-import { speechStatus, toClipCaptions, TranscriberMissingError, type TranscriptWord } from '@acp/media-local';
+import { retimePart, speechStatus, toClipCaptions, TranscriberMissingError, type TranscriptWord } from '@acp/media-local';
 import type { CaptionJobInput, CaptionJobView } from '@acp/ui';
 import { userFacingError } from './ipc-validation';
 import type { LocalMediaStore } from './local-media';
@@ -95,7 +95,7 @@ export class CaptionJobs {
         const speed = clipSpeed(clip);
         if (speed === 0) return [];
         const cues = toClipCaptions(spoken, { inPointSeconds: rationalToSeconds(clip.inPoint), durationSeconds: rationalToSeconds(clip.duration) * speed }).map(
-          (cue) => ({ ...cue, startSeconds: cue.startSeconds / speed, endSeconds: cue.endSeconds / speed }),
+          (cue) => retimePart(cue, 1 / speed),
         );
         return cues.length > 0 ? [{ clipId: clip.id, captions: { preset: input.preset, cues } }] : [];
       });

@@ -75,12 +75,15 @@ const FRAME = { width: 1920, height: 1080 };
 export function TextStyleFields({
   style,
   preset,
+  timed = false,
   onPreview,
   onCommit,
   children,
 }: {
   style: TextStyle;
   preset: CaptionStyle;
+  /** The text is what somebody says. */
+  timed?: boolean;
   onPreview: (style: TextStyle) => void;
   onCommit: () => void;
   children?: React.ReactNode;
@@ -156,6 +159,24 @@ export function TextStyleFields({
         Color each word as it is said
       </label>
       {style.highlight ? <ColorField label="Word color" value={style.highlight} onPreview={(highlight) => set({ highlight })} onCommit={onCommit} /> : null}
+      <label className="ed-check">
+        <input type="checkbox" checked={style.highlightBox !== undefined} onChange={(e) => setNow({ highlightBox: e.target.checked ? '#e0218a' : undefined })} />
+        Put a box behind each word as it is said
+      </label>
+      {style.highlightBox ? <ColorField label="Word box color" value={style.highlightBox} onPreview={(highlightBox) => set({ highlightBox })} onCommit={onCommit} /> : null}
+      {timed ? (
+        <div className="ed-row">
+          <label htmlFor={`${id}-shown`}>Words at a time</label>
+          <select id={`${id}-shown`} className="ed-select" value={style.wordsShown ?? ''} onChange={(e) => setNow({ wordsShown: Number(e.target.value) || undefined })}>
+            <option value="">Whole caption</option>
+            {[1, 2, 3, 4].map((count) => (
+              <option key={count} value={count}>
+                {count === 1 ? 'One word' : `${count} words`}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
       <label className="ed-check">
         <input type="checkbox" checked={style.upperCase ?? false} onChange={(e) => setNow({ upperCase: e.target.checked || undefined })} />
         All capitals

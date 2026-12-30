@@ -34,7 +34,7 @@ export const STICKERS = [
 export type Sticker = (typeof STICKERS)[number];
 
 /** Stickers travel the same way as sounds, so their name says which of the two it is. */
-export const stickerKey = (sticker: Sticker) => `sticker:${sticker.id}`;
+export const stickerKey = (sticker: Sticker) => `sticker:${sticker.id}` as const;
 export const stickerFileName = (sticker: Sticker) => `${sticker.label} sticker.png`;
 
 export function stickerOf(key: unknown): Sticker | undefined {

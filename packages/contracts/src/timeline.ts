@@ -57,12 +57,31 @@ export const TextStyle = z
     upperCase: z.boolean().optional(),
     /** Colour of the word that is being said. */
     highlight: HexColor.optional(),
+    /** Colour of a box behind the word that is being said. */
+    highlightBox: HexColor.optional(),
+    /** How many words of a caption show at a time. Left out, all of them do. */
+    wordsShown: z.number().int().min(1).max(4).optional(),
     /** Middle of the text, as a share of the frame. */
     position: z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) }).strict().optional(),
     animation: z.string().min(1).max(40).optional(),
   })
   .strict();
 export type TextStyle = z.infer<typeof TextStyle>;
+
+/** Chosen words of a text with a look of their own. Words are counted from 0, and `to` is the last one. */
+export const TextMark = z
+  .object({
+    from: z.number().int().min(0).max(299),
+    to: z.number().int().min(0).max(299),
+    color: HexColor.optional(),
+    font: z.string().min(1).max(40).optional(),
+    /** Share of the size of the other words. */
+    size: z.number().min(0.4).max(4).optional(),
+  })
+  .strict()
+  .refine((mark) => mark.to >= mark.from, 'The last word must not come before the first');
+export type TextMark = z.infer<typeof TextMark>;
+const TextMarks = z.array(TextMark).max(40);
 
 /** Text of its own on the video, at timeline times. */
 export const TextTitle = z
@@ -72,6 +91,7 @@ export const TextTitle = z
     durationSeconds: z.number().min(0.1).max(3600),
     text: z.string().trim().min(1).max(300),
     style: TextStyle.optional(),
+    marks: TextMarks.optional(),
   })
   .strict();
 export type TextTitle = z.infer<typeof TextTitle>;
@@ -85,6 +105,9 @@ export const CaptionCue = z
     startSeconds: z.number().nonnegative(),
     endSeconds: z.number().positive(),
     text: z.string().trim().min(1).max(200),
+    /** When each word is said, on the same clock as the caption. Without one time for every word they are estimated. */
+    wordStarts: z.array(z.number().nonnegative()).max(200).optional(),
+    marks: TextMarks.optional(),
   })
   .strict()
   .refine((cue) => cue.endSeconds > cue.startSeconds, 'Caption end must be after start');
@@ -189,6 +212,18 @@ export const ClipMask = z
   .strict();
 export type ClipMask = z.infer<typeof ClipMask>;
 
+/** What goes around a picture on top. Sizes are shares of the shorter side of the picture. */
+export const ClipFrame = z
+  .object({
+    /** 1 is as round as it gets. A mask has corners of its own. */
+    corners: z.number().min(0).max(1).optional(),
+    border: z.object({ color: HexColor, width: z.number().min(0).max(0.2) }).strict().optional(),
+    /** Darkness of a soft shadow on all sides. */
+    shadow: z.number().min(0).max(1).optional(),
+  })
+  .strict();
+export type ClipFrame = z.infer<typeof ClipFrame>;
+
 export const ClipEffects = z
   .object({
     /** Changing it also changes the length of the clip, so it is only set together with that. */
@@ -205,7 +240,7 @@ export const ClipEffects = z
     motion: EffectName.optional(),
     videoEffects: z.array(ClipVideoEffect).max(12).optional(),
     layout: ClipLayout.optional(),
-    /** These three are for a picture on top. */
+    /** These four are for a picture on top. */
     keyframes: z
       .array(ClipKeyframe)
       .min(1)
@@ -214,6 +249,7 @@ export const ClipEffects = z
       .optional(),
     blend: EffectName.optional(),
     mask: ClipMask.optional(),
+    frame: ClipFrame.optional(),
   })
   .strict();
 export type ClipEffects = z.infer<typeof ClipEffects>;

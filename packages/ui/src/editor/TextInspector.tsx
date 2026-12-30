@@ -8,6 +8,8 @@ import type { LiveValue } from './playback';
 import type { LiveEffects } from './ProgramMonitor';
 import { PositionFields, TextStyleFields } from './TextStyleFields';
 import type { Visuals } from './useVisuals';
+import { moveMarks } from './wordMarks';
+import { WordStyler } from './WordStyler';
 
 /** Everything about one text on the video. Takes the place of the inspector while the text is selected. */
 export function TextInspector({
@@ -33,6 +35,7 @@ export function TextInspector({
   const preview = useCallback(
     (part: Partial<TextTitle>) => {
       const next = { ...(latest.current ?? title), ...part };
+      if (part.text !== undefined) next.marks = moveMarks(title.text, part.text, title.marks);
       latest.current = next;
       setDraft(next);
       if (next.text.trim()) live.set({ titles: titles.map((item) => (item.id === next.id ? next : item)) });
@@ -43,7 +46,7 @@ export function TextInspector({
     const next = latest.current;
     if (!next) return;
     const text = next.text.trim() || title.text;
-    await updateTitle(title.id, { text, style: next.style, startSeconds: next.startSeconds, durationSeconds: next.durationSeconds });
+    await updateTitle(title.id, { text, marks: moveMarks(title.text, text, title.marks), style: next.style, startSeconds: next.startSeconds, durationSeconds: next.durationSeconds });
     // Something else may have been changed while this was saved.
     if (latest.current !== next) return;
     latest.current = null;
@@ -70,6 +73,9 @@ export function TextInspector({
         />
         <Section title="Style">
           <TextStyleFields style={now.style ?? {}} preset="hormozi_pop" onPreview={style} onCommit={() => void commit()} />
+        </Section>
+        <Section title="Single words">
+          <WordStyler text={title.text} marks={title.marks} color={title.style?.color ?? '#ffffff'} onChange={(marks) => void updateTitle(title.id, { marks })} />
         </Section>
         <Section title="Position">
           <PositionFields style={now.style ?? {}} onPreview={style} onCommit={() => void commit()} />

@@ -4,6 +4,7 @@ import { Button } from '../components/primitives';
 import { Section, SliderField } from './Inspector';
 import { keyNear, MOST_KEYS, withKey, withoutKey, withoutKeys } from './keyframes';
 import { type PlaybackClock, useAtPlayhead } from './playback';
+import { ColorField } from './TextStyleFields';
 
 interface Fields {
   effects: ClipEffects;
@@ -73,6 +74,8 @@ export function LayoutFields({ effects, onPreview, onCommit, clock, start, lengt
   /** With keyframes, a change belongs to the moment under the playhead. */
   const place = (part: Partial<Pick<ClipLayout, 'x' | 'y' | 'scale' | 'opacity'>>) => (keyed ? onPreview((before) => withKey(before, now(), part)) : set(part));
   const shape = (part: Partial<NonNullable<ClipEffects['mask']>>) => onPreview((all) => (all.mask ? { ...all, mask: { ...all.mask, ...part } } : all));
+  const around = (part: Partial<NonNullable<ClipEffects['frame']>>) => onPreview((all) => ({ ...all, frame: { ...all.frame, ...part } }));
+  const line = effects.frame?.border;
   const away = keyed && moment === null;
   const choose = (change: (before: ClipEffects) => ClipEffects) => {
     onPreview(change);
@@ -163,6 +166,12 @@ export function LayoutFields({ effects, onPreview, onCommit, clock, start, lengt
             </label>
           </>
         ) : null}
+        {effects.mask ? null : (
+          <SliderField label="Round corners" unit="%" min={0} max={100} step={1} value={percent(effects.frame?.corners ?? 0)} origin={0} onPreview={(value) => around({ corners: value / 100 })} onCommit={onCommit} />
+        )}
+        <SliderField label="Border" unit="%" min={0} max={20} step={1} value={percent(line?.width ?? 0)} origin={0} onPreview={(value) => around({ border: { color: line?.color ?? '#ffffff', width: value / 100 } })} onCommit={onCommit} />
+        {line && line.width > 0 ? <ColorField label="Border color" value={line.color} onPreview={(color) => around({ border: { ...line, color } })} onCommit={onCommit} /> : null}
+        <SliderField label="Shadow" unit="%" min={0} max={100} step={1} value={percent(effects.frame?.shadow ?? 0)} origin={0} onPreview={(value) => around({ shadow: value / 100 })} onCommit={onCommit} />
         <div className="ed-row">
           <span>Mixing</span>
           <select

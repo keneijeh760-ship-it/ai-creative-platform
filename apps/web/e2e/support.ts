@@ -44,9 +44,9 @@ export async function readCounters(path: string): Promise<number[]> {
   });
 }
 
-/** A still as small RGB pixels, without the bottom part where captions go. */
-export async function readPixels(path: string): Promise<Buffer> {
-  const { stdout } = await run('ffmpeg', ['-v', 'error', '-i', path, '-vf', 'scale=320:180:flags=area,crop=320:130:0:0,format=rgb24', '-f', 'rawvideo', '-'], {
+/** A still as small RGB pixels, without the bottom part where captions go unless `whole` is set. */
+export async function readPixels(path: string, whole = false): Promise<Buffer> {
+  const { stdout } = await run('ffmpeg', ['-v', 'error', '-i', path, '-vf', `scale=320:180:flags=area,crop=320:${whole ? 180 : 130}:0:0,format=rgb24`, '-f', 'rawvideo', '-'], {
     encoding: 'buffer',
     maxBuffer: 1 << 26,
   });
@@ -175,7 +175,7 @@ export async function changeSaved(
               const added = pictures.flatMap((track: { clips: unknown[] }) => track.clips.splice(0));
               stored.clips.forEach((wanted, i) => {
                 const moved = added[i];
-                moved.start = { ...moved.start, numerator: Math.round(wanted.startSeconds * moved.start.denominator) };
+                moved.start = { numerator: Math.round(wanted.startSeconds * 30), denominator: 30 };
                 moved.effects = wanted.effects ?? null;
                 pictures[wanted.track ?? 0].clips.push(moved);
               });

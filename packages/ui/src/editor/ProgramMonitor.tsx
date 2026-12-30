@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { loadCaptionFonts } from '../captionFonts';
 import { Icon } from '../components/icons';
-import { captionLayout, titleLayout } from '../../../media-local/src/frame-layout';
+import { captionAt, captionLayout, titleLayout, titlePart } from '../../../media-local/src/frame-layout';
 import {
   backdropBlur,
   screenKey,
@@ -23,7 +23,7 @@ import {
   flashesAt,
   layoutAt,
   lookMatrix,
-  maskPicture,
+  framePicture,
   motionAt,
   motionOf,
   type Placement,
@@ -114,28 +114,39 @@ function colourSteps(effects: ClipEffects | null, width: number): string {
 const layoutStyle = ({ x, y, scale, rotation = 0, flipX, flipY }: ClipLayout) =>
   `translate(${(x - 0.5) * 100}%, ${(y - 0.5) * 100}%) rotate(${rotation}deg) scale(${scale * (flipX ? -1 : 1)}, ${scale * (flipY ? -1 : 1)})`;
 
-/** The shape of a mask as a picture for CSS. The same one is needed on every frame, so the last ones are kept. */
-const maskUrls = new Map<string, string>();
-function maskStyle(mask: ClipEffects['mask'], width: number, height: number): Record<string, string> {
-  if (!mask || !width || !height) return { 'mask-image': '', 'mask-size': '', 'mask-position': '', 'mask-repeat': '' };
-  const key = JSON.stringify([mask, width, height]);
-  let url = maskUrls.get(key);
-  if (url === undefined) {
-    const shape = maskPicture(mask, { width, height });
-    url = 'none';
-    if (shape) {
+/** Shape, border and shadow as pictures for CSS. The same ones are needed on every frame, so the last ones are kept. */
+const frameUrls = new Map<string, { shape: string; rim: { url: string; width: number; height: number; margin: number } | null }>();
+function framedOf({ mask, frame }: Pick<ClipEffects, 'mask' | 'frame'>, width: number, height: number) {
+  if ((!mask && !frame) || !width || !height) return null;
+  const key = JSON.stringify([mask, frame, width, height]);
+  let found = frameUrls.get(key);
+  if (!found) {
+    const paint = (size: { width: number; height: number }, data: (pixels: Uint8ClampedArray) => void) => {
       const canvas = document.createElement('canvas');
-      Object.assign(canvas, { width: shape.width, height: shape.height });
+      Object.assign(canvas, { width: size.width, height: size.height });
       const context = canvas.getContext('2d')!;
-      const pixels = context.createImageData(shape.width, shape.height);
-      shape.alpha.forEach((value, i) => (pixels.data[i * 4 + 3] = value));
+      const pixels = context.createImageData(size.width, size.height);
+      data(pixels.data);
       context.putImageData(pixels, 0, 0);
-      url = `url("${canvas.toDataURL()}")`;
-    }
-    if (maskUrls.size > 40) maskUrls.delete(maskUrls.keys().next().value!);
-    maskUrls.set(key, url);
+      return `url("${canvas.toDataURL()}")`;
+    };
+    const { shape, rim } = framePicture(mask, frame, { width, height });
+    found = {
+      shape: shape ? paint(shape, (pixels) => shape.alpha.forEach((value, i) => (pixels[i * 4 + 3] = value))) : '',
+      rim: rim && { width: rim.width, height: rim.height, margin: rim.margin, url: paint(rim, (pixels) => pixels.set(rim.rgba)) },
+    };
+    if (frameUrls.size > 40) frameUrls.delete(frameUrls.keys().next().value!);
+    frameUrls.set(key, found);
   }
-  return { 'mask-image': url, 'mask-size': 'contain', 'mask-position': 'center', 'mask-repeat': 'no-repeat' };
+  return found;
+}
+const maskStyle = (url: string | undefined): Record<string, string> =>
+  url ? { 'mask-image': url, 'mask-size': 'contain', 'mask-position': 'center', 'mask-repeat': 'no-repeat' } : { 'mask-image': '', 'mask-size': '', 'mask-position': '', 'mask-repeat': '' };
+
+/** Of the source itself, once it is known. */
+function sizeOf(node: HTMLElement, entry: PlanEntry): [number, number] {
+  const [wide, high] = node instanceof HTMLVideoElement ? [node.videoWidth, node.videoHeight] : node instanceof HTMLImageElement ? [node.naturalWidth, node.naturalHeight] : [0, 0];
+  return [wide || (entry.asset?.width ?? 0), high || (entry.asset?.height ?? 0)];
 }
 
 /** The picture of this moment, small, to be shown large and blurred behind the clip. */
@@ -149,7 +160,7 @@ function paintBackdrop(canvas: HTMLCanvasElement | null, node: HTMLElement, amou
   canvas.getContext('2d')?.drawImage(node as HTMLVideoElement | HTMLImageElement, (wide - width * cover) / 2, (high - height * cover) / 2, width * cover, height * cover);
 }
 
-const moving = (style: { highlight?: string; animation?: string } | undefined) => Boolean(style?.highlight || style?.animation);
+const moving = (style: TextStyle | undefined) => Boolean(style?.highlight || style?.highlightBox || style?.animation);
 
 function mountedAt(plan: PlaybackPlan, seconds: number): PlanEntry[] {
   return plan.entries.filter(
@@ -234,6 +245,12 @@ export function ProgramMonitor({
           const dimmed = fadeAt(local, length, effects?.fadeInSeconds, effects?.fadeOutSeconds);
           const layout = effects?.layout && layoutAt(effects.layout, effects.keyframes, local);
           if (layout) setStyle(node, { transform: layoutStyle(layout), 'transform-origin': '' });
+          const [wide, high] = sizeOf(node, entry);
+          const rim = layout && framedOf(effects!, wide, high)?.rim;
+          const { width: across, height: down } = latest.current.composition;
+          // The picture and its rim are both fitted into the frame, and the rim is the larger of the two.
+          const grow = rim ? (Math.min(across / wide, down / high) * (Math.min(wide, high) * 2 * rim.margin + wide)) / (Math.min(across / rim.width, down / rim.height) * rim.width) : 1;
+          setStyle(frame.querySelector<HTMLElement>('.ed-rim'), { 'background-image': rim ? rim.url : '', transform: rim ? layoutStyle({ ...layout!, scale: layout!.scale * grow }) : '' });
           setStyle(frame, { 'mix-blend-mode': (layout && blendOf(effects?.blend)?.css) ?? '' });
           const motion = layout ? undefined : motionOf(effects?.motion);
           const hidden = layer.moves.find((move) => move.hidden)?.hidden;
@@ -286,15 +303,15 @@ export function ProgramMonitor({
     const texts: { key: string; paint: (context: CanvasRenderingContext2D, width: number) => void; text: string }[] = [];
     for (const { entry } of layersNow) {
       const captions = seconds < entry.end ? effectsOf(entry)?.captions : undefined;
-      const cue = captions?.cues.find((item) => covers({ start: item.startSeconds, end: item.endSeconds }, seconds - entry.start));
+      const style = draft?.captionStyle ?? captions?.style;
+      const cue = captions && captionAt(captions.cues, style, seconds - entry.start);
       if (!captions || !cue) continue;
-      const style = draft?.captionStyle ?? captions.style;
       const local = seconds - entry.start - cue.startSeconds;
       texts.push({
         key: JSON.stringify([captions.preset, style, cue, moving(style) ? local : 0]),
         text: cue.text,
         paint: (context, width) =>
-          paintText(context, captionLayout(captions.preset, frame, style), cue.text, style, width, local, cue.endSeconds - cue.startSeconds),
+          paintText(context, captionLayout(captions.preset, frame, style), cue, style, width, local),
       });
     }
     for (const title of draft?.titles ?? frame.titles ?? []) {
@@ -303,7 +320,7 @@ export function ProgramMonitor({
       texts.push({
         key: JSON.stringify([title, moving(title.style) ? local : 0]),
         text: title.text,
-        paint: (context, width) => paintText(context, titleLayout(frame, title.style), title.text, title.style, width, local, title.durationSeconds),
+        paint: (context, width) => paintText(context, titleLayout(frame, title.style), titlePart(title), title.style, width, local),
       });
     }
     const canvas = caption.current;
@@ -352,8 +369,7 @@ export function ProgramMonitor({
       const style = layout ? null : transformStyle(effects?.transform);
       // A picture on top can move, so it is placed with the time.
       if (!layout) setStyle(node, { transform: style?.transform ?? '', 'transform-origin': style?.transformOrigin ?? '' });
-      const [wide, high] = node instanceof HTMLVideoElement ? [node.videoWidth, node.videoHeight] : node instanceof HTMLImageElement ? [node.naturalWidth, node.naturalHeight] : [0, 0];
-      setStyle(node, maskStyle(layout ? effects?.mask : undefined, wide || (entry.asset?.width ?? 0), high || (entry.asset?.height ?? 0)));
+      setStyle(node, maskStyle(layout ? framedOf(effects!, ...sizeOf(node, entry))?.shape : ''));
       const steps = colourSteps(effects, stage.current?.clientWidth ?? 0);
       const filter = filters.current.get(entry.clip.id);
       if (filter && filter.dataset.steps !== steps) {
@@ -569,6 +585,7 @@ function ClipMedia({
           />
         )}
       </div>
+      <div className="ed-cover ed-rim" />
       <div className="ed-cover ed-blur" />
       <div className="ed-cover ed-edges" />
       <div className="ed-cover ed-flash" />

@@ -200,7 +200,7 @@ export interface PlatformAdapter {
   deleteLocalProject?(projectId: string): Promise<void>;
   getLocalProjectContent?(projectId: string): Promise<LocalProjectContentView>;
   importLocalProjectMedia?(projectId: string): Promise<LocalMediaAsset[]>;
-  /** Puts a sound that ships with the app among the media of a project. Adding it again gives the same item. */
+  /** Puts a sound or, by its `stickerKey`, a sticker that ships with the app among the media of a project. Adding it again gives the same item. */
   addLocalSound?(projectId: string, soundId: string): Promise<LocalMediaAsset>;
   /** Keeps sound made in the editor, such as a voiceover, as media of the project. `data` is a WAV file. */
   addLocalRecording?(projectId: string, recording: { name: string; data: Uint8Array<ArrayBuffer> }): Promise<LocalMediaAsset>;
@@ -215,6 +215,7 @@ export interface PlatformAdapter {
       duration?: { numerator: number; denominator: number };
       inPoint?: { numerator: number; denominator: number };
       outPoint?: { numerator: number; denominator: number };
+      effects?: ClipEffects;
     },
   ): Promise<LocalAddClipResultView>;
   moveLocalClip?(projectId: string, payload: { clipId: string; start: { numerator: number; denominator: number }; trackId?: string }): Promise<LocalProjectContentView>;

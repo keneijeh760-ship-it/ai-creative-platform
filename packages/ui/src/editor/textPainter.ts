@@ -1,22 +1,25 @@
 import {
   type CaptionLayout,
-  fontRuns,
   lettersOf,
-  runFontSize,
+  markOf,
+  RIGHT_TO_LEFT,
   shownText,
   type TextFont,
   type TextLook,
   textMove,
+  type TextPart,
   typingStep,
-  wordShares,
-  wrapCaption,
+  wordRuns,
+  wordsOf,
+  wordTimes,
+  wrapWords,
 } from '../../../media-local/src/frame-layout';
 import { fadeAt } from '../../../media-local/src/visual-effects';
 
 type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
-function setFont(context: Context, layout: CaptionLayout, font: TextFont): void {
-  context.font = `${font.weight} ${runFontSize(layout, font)}px "${font.family}", Arial, sans-serif`;
+function setFont(context: Context, font: TextFont, size: number): void {
+  context.font = `${font.weight} ${size}px "${font.family}", Arial, sans-serif`;
   context.fontKerning = 'none';
 }
 
@@ -30,10 +33,11 @@ function sizeAt(steps: readonly (readonly [number, number])[] | undefined, secon
 
 /**
  * Draws a caption or a title. The preview and the browser export both use this, and it follows what FFmpeg makes of
- * `captions-ass`. `width` is the width of the canvas in pixels, `seconds` the time since the text appeared.
+ * `captions-ass`. `width` is the width of the canvas in pixels, `seconds` the time since this part of the text appeared.
  */
-export function paintText(context: Context, layout: CaptionLayout, raw: string, look: TextLook | undefined, width: number, seconds: number, length: number): void {
-  const text = shownText(raw, look);
+export function paintText(context: Context, layout: CaptionLayout, part: TextPart, look: TextLook | undefined, width: number, seconds: number): void {
+  const text = shownText(part.text, look);
+  const length = part.endSeconds - part.startSeconds;
   const move = textMove(look, length);
   if (move?.off?.some(([from, to]) => seconds >= from && seconds < to)) return;
   context.save();
@@ -43,19 +47,42 @@ export function paintText(context: Context, layout: CaptionLayout, raw: string, 
   context.textBaseline = 'alphabetic';
   context.lineJoin = 'round';
 
-  /** The text in pieces of one font, with their widths. */
-  const measured = (line: string) =>
-    fontRuns(line, layout.font).map((run) => {
-      setFont(context, layout, run.font);
-      const size = runFontSize(layout, run.font);
-      return { ...run, width: context.measureText(run.text).width, ascent: size * run.font.ascent, descent: size * run.font.descent };
+  const byWord = look?.animation === 'words';
+  const times = layout.highlight || layout.highlightBox || byWord ? wordTimes({ ...part, text }) : null;
+  const typed = look?.animation === 'typewriter' ? Math.floor(seconds / typingStep(text, length) + 1e-6) + 1 : Number.POSITIVE_INFINITY;
+  const current = times ? Math.max(0, times.filter((at) => at <= seconds + 1e-6).length - 1) : -1;
+  // Letters that join from right to left are drawn as a whole line, unless its words differ.
+  const whole = RIGHT_TO_LEFT.test(text) && !times && !part.marks?.length && typed === Number.POSITIVE_INFINITY;
+
+  /** Pieces of one font and size, with their widths. */
+  const measured = (word: string, index: number) =>
+    wordRuns(layout, word, markOf(part.marks, index)).map((run) => {
+      setFont(context, run.font, run.size);
+      return { ...run, width: context.measureText(run.text).width, ascent: run.size * run.font.ascent, descent: run.size * run.font.descent };
     });
-  const widthOf = (line: string) => measured(line).reduce((sum, run) => sum + run.width, 0);
-  const rows = wrapCaption(text, layout.frameWidth - 2 * layout.side, widthOf).map((line) => {
-    const runs = measured(line);
-    // A line is as tall as its tallest letters allow. An empty one has the height of the font.
-    const tallest = (key: 'ascent' | 'descent', own: number) => (runs.length > 0 ? Math.max(...runs.map((run) => run[key])) : own);
-    return { line, runs, width: runs.reduce((sum, run) => sum + run.width, 0), ascent: tallest('ascent', layout.ascent), descent: tallest('descent', layout.lineHeight - layout.ascent) };
+  setFont(context, layout.font, layout.fontSize);
+  const space = context.measureText(' ').width;
+  let count = 0;
+  const lineWidth = (line: { width: number }[]) => line.reduce((sum, word) => sum + word.width, space * (line.length - 1));
+  const lines = text.split('\n').flatMap((paragraph) => {
+    const words = wordsOf(paragraph).map((word) => {
+      const index = count++;
+      const runs = measured(word, index);
+      return { text: word, index, runs, width: runs.reduce((sum, run) => sum + run.width, 0) };
+    });
+    const wrapped = wrapWords(words, layout.frameWidth - 2 * layout.side, lineWidth);
+    if (!whole) return wrapped;
+    return wrapped.map((line) => {
+      const joined = line.map((word) => word.text).join(' ');
+      const runs = measured(joined, -1);
+      return joined ? [{ text: joined, index: -1, runs, width: runs.reduce((sum, run) => sum + run.width, 0) }] : [];
+    });
+  });
+  const rows = lines.map((words) => {
+    // A line is as tall as its tallest letters allow, and a space is one of them. An empty line has the height of the font.
+    const own = words.length === 1 ? [] : [{ ascent: layout.ascent, descent: layout.lineHeight - layout.ascent }];
+    const runs = [...words.flatMap((word) => word.runs), ...own];
+    return { words, width: words.length > 0 ? lineWidth(words) : 0, ascent: Math.max(...runs.map((run) => run.ascent)), descent: Math.max(...runs.map((run) => run.descent)) };
   });
   const height = rows.reduce((sum, row) => sum + row.ascent + row.descent, 0);
   const shown = move ? fadeAt(seconds, length, move.fadeIn, move.fadeOut) : 1;
@@ -71,30 +98,51 @@ export function paintText(context: Context, layout: CaptionLayout, raw: string, 
   context.translate(-middle, -anchor);
   context.lineWidth = (layout.outline * 2) / size;
 
-  const share = Math.min(1 - 1e-9, Math.max(0, seconds / length));
-  const byWord = look?.animation === 'words';
-  const current = layout.highlight || byWord ? wordShares(text).findIndex((word) => share < word.end) : -1;
-  const typed = look?.animation === 'typewriter' ? Math.floor(seconds / typingStep(text, length) + 1e-6) + 1 : Number.POSITIVE_INFINITY;
-
   let y = top;
+  let before = 0;
   const placed = rows.map((row) => {
     const base = y + row.ascent;
     y = base + row.descent;
-    return { ...row, left: middle - row.width / 2, base };
+    const backwards = RIGHT_TO_LEFT.test(row.words.map((word) => word.text).join(' '));
+    let x = middle - row.width / 2 + (backwards ? row.width : 0);
+    const words = row.words.map((word) => {
+      const left = backwards ? x - word.width : x;
+      x = backwards ? left - space : left + word.width + space;
+      const letters = lettersOf(word.text);
+      const seen = byWord && word.index > current ? 0 : Math.max(0, Math.min(letters.length, typed - before));
+      before += letters.length;
+      return { ...word, left, letters, seen };
+    });
+    return { words, base, left: middle - row.width / 2, width: row.width };
   });
+  const boxOf = (runs: { width: number; ascent: number; descent: number }[], left: number, base: number, padding: number) => {
+    let x = left;
+    for (const run of runs) {
+      context.rect(x - padding, base - run.ascent - padding, run.width + 2 * padding, run.ascent + run.descent + 2 * padding);
+      x += run.width;
+    }
+  };
   if (layout.box) {
     // One shape, so that a see-through box is not darker where two lines meet.
     const padding = layout.box.padding / size;
+    const gap = { width: space, ascent: layout.ascent, descent: layout.lineHeight - layout.ascent };
     context.beginPath();
-    for (const { runs, left, base } of placed) {
-      let x = left;
-      for (const run of runs) {
-        context.rect(x - padding, base - run.ascent - padding, run.width + 2 * padding, run.ascent + run.descent + 2 * padding);
-        x += run.width;
-      }
+    for (const { words, base } of placed) {
+      words.forEach((word, i) => {
+        boxOf(word.runs, word.left, base, padding);
+        if (i > 0) boxOf([gap], Math.min(word.left + word.width, words[i - 1]!.left + words[i - 1]!.width), base, padding);
+      });
     }
     context.globalAlpha = layout.box.opacity * shown;
     context.fillStyle = layout.box.color;
+    context.fill();
+  }
+  if (layout.highlightBox) {
+    const { color, padding } = layout.highlightBox;
+    context.beginPath();
+    for (const { words, base } of placed) for (const word of words) if (word.index === current && word.seen > 0) boxOf(word.runs, word.left, base, padding / size);
+    context.globalAlpha = shown;
+    context.fillStyle = color;
     context.fill();
   }
   // The shadow lies under the text of every line, and every outline under every letter.
@@ -104,44 +152,25 @@ export function paintText(context: Context, layout: CaptionLayout, raw: string, 
     const offset = pass === 'shadow' ? layout.shadow / size : 0;
     context.globalAlpha = shown * (pass === 'shadow' ? layout.shadowOpacity : 1);
     context.strokeStyle = pass === 'shadow' ? '#000' : layout.outlineColor;
-    let word = 0;
-    let letters = 0;
-    for (const { line, left, base } of placed) {
-      let x = left + offset;
-      const draw = (piece: string, visible: boolean, coloured: boolean) => {
-        for (const run of measured(piece)) {
-          if (visible) {
-            setFont(context, layout, run.font);
-            if (pass === 'letters') {
-              context.fillStyle = coloured ? layout.highlight! : layout.color;
-              context.fillText(run.text, x, base);
-            } else {
-              if (layout.outline > 0) context.strokeText(run.text, x, base + offset);
-              if (pass === 'shadow') {
-                context.fillStyle = '#000';
-                context.fillText(run.text, x, base + offset);
-              }
+    for (const { words, base } of placed) {
+      for (const word of words) {
+        if (word.seen === 0) continue;
+        const color = layout.highlight && word.index === current ? layout.highlight : (markOf(part.marks, word.index).color ?? layout.color);
+        let x = word.left + offset;
+        for (const run of word.seen < word.letters.length ? measured(word.letters.slice(0, word.seen).join(''), word.index) : word.runs) {
+          setFont(context, run.font, run.size);
+          if (pass === 'letters') {
+            context.fillStyle = color;
+            context.fillText(run.text, x, base);
+          } else {
+            if (layout.outline > 0) context.strokeText(run.text, x, base + offset);
+            if (pass === 'shadow') {
+              context.fillStyle = '#000';
+              context.fillText(run.text, x, base + offset);
             }
           }
           x += run.width;
         }
-      };
-      if (current < 0 && typed === Number.POSITIVE_INFINITY) {
-        draw(line, true, false);
-        continue;
-      }
-      for (const piece of line.split(/(\s+)/)) {
-        if (piece.trim() === '') {
-          draw(piece, true, false);
-          continue;
-        }
-        const parts = lettersOf(piece);
-        const seen = byWord && word > current ? 0 : Math.max(0, Math.min(parts.length, typed - letters));
-        const coloured = layout.highlight !== null && word === current;
-        if (seen > 0) draw(parts.slice(0, seen).join(''), true, coloured);
-        if (seen < parts.length) draw(parts.slice(seen).join(''), false, false);
-        letters += parts.length;
-        word += 1;
       }
     }
   }

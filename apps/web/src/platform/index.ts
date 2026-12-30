@@ -3,8 +3,10 @@ import { bringSounds } from '../../../desktop/src/main/local-batch-sounds';
 import { LocalProjectContentStore } from '../../../desktop/src/main/local-project-content';
 import { LocalProjectStore } from '../../../desktop/src/main/local-projects';
 import { soundEffect } from '../../../../packages/media-local/src/sound-effects';
+import { stickerOf } from '../../../../packages/media-local/src/stickers';
 import type { PlatformAdapter } from '../../../../packages/ui/src/platform';
 import { loadSound } from '../../../../packages/ui/src/sounds';
+import { loadSticker } from '../../../../packages/ui/src/stickers';
 import { Exporter } from './exports';
 import { exportName, saveFile } from './files';
 import { MediaStore } from './media-store';
@@ -44,9 +46,10 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
 
   const addSound = async (projectId: string, soundId: string) => {
     const sound = soundEffect(soundId);
-    if (!sound) throw new Error('That sound is not in this version.');
-    const file = await loadSound(sound).catch(() => {
-      throw new Error('That sound could not be loaded. Check the connection and try again.');
+    const sticker = stickerOf(soundId);
+    if (!sound && !sticker) throw new Error('That sound or sticker is not in this version.');
+    const file = await (sticker ? loadSticker(sticker) : loadSound(sound!)).catch(() => {
+      throw new Error('That file could not be loaded. Check the connection and try again.');
     });
     const asset = await media.adoptSound(projectId, file);
     await locked(projectId, () => contents.recordImportedAssets(projectId, [contentAsset(asset)]));

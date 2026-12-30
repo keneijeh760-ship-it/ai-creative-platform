@@ -13,6 +13,7 @@ import {
   MAX_CAPTION_CHARACTERS,
   moveCueEdge,
   removeCue,
+  setCueMarks,
   setCueText,
   splitCue,
   type TimelineCaption,
@@ -26,6 +27,7 @@ import type { LiveEffects } from './ProgramMonitor';
 import { CAPTION_LOOKS } from './textPresets';
 import { TextStyleFields } from './TextStyleFields';
 import type { CaptionTools } from './useCaptions';
+import { WordStyler } from './WordStyler';
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
@@ -191,7 +193,7 @@ export function CaptionsPanel({
             </div>
             <details className="ed-more">
               <summary>Font, colors and animation</summary>
-              <TextStyleFields style={draft ?? first.style ?? {}} preset={style} onPreview={preview} onCommit={() => void keep()} />
+              <TextStyleFields style={draft ?? first.style ?? {}} preset={style} timed onPreview={preview} onCommit={() => void keep()} />
             </details>
           </section>
         ) : null}
@@ -239,6 +241,7 @@ export function CaptionsPanel({
                   position={position}
                   current={position === current}
                   fps={fps}
+                  color={first?.style?.color ?? '#ffffff'}
                   edit={edit}
                   onAct={act}
                   onJump={jump}
@@ -393,6 +396,7 @@ const CaptionRow = memo(function CaptionRow({
   position,
   current,
   fps,
+  color,
   edit,
   onAct,
   onJump,
@@ -401,12 +405,15 @@ const CaptionRow = memo(function CaptionRow({
   position: number;
   current: boolean;
   fps: number;
+  /** Of the words that have no color of their own. */
+  color: string;
   edit: CaptionTools['edit'];
   onAct: (caption: TimelineCaption, position: number, action: 'split' | 'join' | 'delete', cursor: number | null) => Promise<void>;
   onJump: (caption: TimelineCaption) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [styling, setStyling] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   /** The cursor when the text was last left. A caption nobody has clicked in is split in the middle. */
   const cursor = useRef<number | null>(null);
@@ -452,6 +459,7 @@ const CaptionRow = memo(function CaptionRow({
           {position + 1}
         </button>
         <span>
+          <IconButton icon="text" size={14} label={`Style words of ${name}`} tip="Color, font and size of single words" pressed={styling} disabled={locked} onClick={() => setStyling((now) => !now)} />
           <IconButton icon="split" size={14} label={`Split ${name}`} tip="Split at the text cursor" disabled={locked || !/\S\s+\S/.test(draft ?? caption.text)} onClick={() => act('split')} />
           <IconButton icon="link" size={14} label={`Join ${name} with the next`} tip="Join with the next caption" disabled={locked || !caption.joinsNext} onClick={() => act('join')} />
           <IconButton icon="trash" size={14} label={`Delete ${name}`} tip="Delete" disabled={locked} onClick={() => act('delete')} />
@@ -487,6 +495,9 @@ const CaptionRow = memo(function CaptionRow({
           }
         }}
       />
+      {styling && !locked ? (
+        <WordStyler text={caption.text} marks={caption.marks} color={color} onChange={(marks) => void edit(clipId, (cues) => setCueMarks(cues, index, marks))} />
+      ) : null}
       <fieldset className="ed-fieldset cp-times" disabled={locked}>
         <legend className="sr-only">Times of {name}</legend>
         {(['start', 'end'] as const).map((edge) => (

@@ -147,6 +147,8 @@ const glyphs = {
   ),
   transition: <path d="M4 5.5h7v13H4zM13 5.5h7v13h-7M8 12h8M13.5 9.5 16 12l-2.5 2.5" />,
   effects: <path d="M11 4.5 12.8 10l5.5 1.8-5.5 1.8L11 19l-1.8-5.4L3.7 11.8 9.2 10 11 4.5ZM18.5 4v4M16.5 6h4M19 16.5v3M17.5 18h3" />,
+  sticker: <path d="M12.5 4H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-5.5M12.5 4 20 11.5M12.5 4v4.5a3 3 0 0 0 3 3H20" />,
+  template: <path d="M4.5 5h15v5h-15zM4.5 13h6.5v6H4.5zM14 13h5.5v6H14z" />,
   closeGaps: <path d="M3.5 6v12M20.5 6v12M6 12h4.5M8.5 9.5 11 12l-2.5 2.5M18 12h-4.5M15.5 9.5 13 12l2.5 2.5" />,
   menu: <path d="M4.5 7h15M4.5 12h15M4.5 17h15" />,
 } satisfies Record<string, ReactNode>;

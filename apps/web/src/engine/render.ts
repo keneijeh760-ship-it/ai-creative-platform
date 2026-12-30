@@ -13,7 +13,7 @@ import {
   VideoSampleSink,
   VideoSampleSource,
 } from 'mediabunny';
-import { captionLayout, titleLayout } from '../../../../packages/media-local/src/frame-layout';
+import { captionAt, captionLayout, titleLayout, titlePart } from '../../../../packages/media-local/src/frame-layout';
 import { fadeAt } from '../../../../packages/media-local/src/visual-effects';
 import { loadCaptionFonts } from '../../../../packages/ui/src/captionFonts';
 import { paintText } from '../../../../packages/ui/src/editor/textPainter';
@@ -255,14 +255,14 @@ export async function render(task: RenderTask, onProgress: (percent: number) => 
         const { clip } = plan.pictures[run]!;
         const local = seconds - clip.start;
         const captions = local < clip.length ? clip.effects?.captions : undefined;
-        const cue = captions?.cues.find((item) => local >= item.startSeconds && local < item.endSeconds);
+        const cue = captions && captionAt(captions.cues, captions.style, local);
         if (captions && cue)
-          paintText(compositor.context, captionLayout(captions.preset, plan, captions.style), cue.text, captions.style, width, local - cue.startSeconds, cue.endSeconds - cue.startSeconds);
+          paintText(compositor.context, captionLayout(captions.preset, plan, captions.style), cue, captions.style, width, local - cue.startSeconds);
       }
       for (const title of plan.titles) {
         const local = seconds - title.startSeconds;
         if (local >= 0 && local < title.durationSeconds)
-          paintText(compositor.context, titleLayout(plan, title.style), title.text, title.style, width, local, title.durationSeconds);
+          paintText(compositor.context, titleLayout(plan, title.style), titlePart(title), title.style, width, local);
       }
     };
     let reported = -1;

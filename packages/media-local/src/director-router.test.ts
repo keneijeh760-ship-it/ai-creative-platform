@@ -129,7 +129,7 @@ describe('cost-saving director', () => {
       expect(requests, instruction).toHaveLength(1);
       expect(requests[0]!.system).toContain(EDITING_TASTE);
       expect(requests[0]!.system).toMatch(/never hear the sound/);
-      expect(requests[0]!.system).toMatch(/montage \(.*?\): filter sunset, transition zoom_through/);
+      expect(requests[0]!.system).toMatch(/montage \(.*?\): filter sunset, transition dip_white/);
       expect(proposal).toMatchObject({ isMock: false, actions: [{ clipId: uuid(101) }] });
     }
   });

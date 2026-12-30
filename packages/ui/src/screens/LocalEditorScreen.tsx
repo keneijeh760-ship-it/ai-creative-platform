@@ -1,5 +1,6 @@
 import type { TrackView } from '@acp/contracts';
 import type { SoundEffect } from '../../../media-local/src/sound-effects';
+import { type Sticker, stickerKey } from '../../../media-local/src/stickers';
 import type { LocalMediaAsset } from '../platform';
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAgents } from '../agent/useAgents';
@@ -42,6 +43,7 @@ import { useVoiceover } from '../voice/useVoiceover';
 import { VoiceoverBar } from '../voice/VoiceoverBar';
 
 const STILL_FALLBACK_SECONDS = 3;
+const STICKER_SECONDS = 3;
 const NO_ASSETS: LocalMediaAsset[] = [];
 
 export function LocalEditorScreen({ projectId, onClose }: { projectId: string; onClose: () => void }) {
@@ -215,6 +217,25 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
       if (track) await place(asset, null, { trackId: track.id, start: at });
     },
     [clock, commands, composition, fps, place],
+  );
+  /** At the playhead, over everything that is there. */
+  const addSticker = useCallback(
+    async (sticker: Sticker) => {
+      const at = clock.getTime();
+      const asset = await commands.addSound(stickerKey(sticker));
+      if (!asset) return;
+      const pictures = (tracks: readonly TrackView[]) => tracks.filter((track) => track.kind === 'VIDEO').sort((a, b) => a.sortIndex - b.sortIndex);
+      // The highest track, so that no picture hides it. The first one holds the video itself.
+      const free = (tracks: readonly TrackView[]) => {
+        const top = pictures(tracks).slice(1).at(-1);
+        return top && !top.locked && !top.muted && Math.abs(nearestFreeStart(trackSpans(top, new Set()), at, STICKER_SECONDS) - at) < 0.5 / fps ? top : undefined;
+      };
+      const track = free(composition?.tracks ?? []) ?? free((await commands.addTrack('VIDEO'))?.composition.tracks ?? []);
+      if (!track) return;
+      const id = await commands.addClip({ asset, trackId: track.id, start: toTime(at, fps), duration: toTime(STICKER_SECONDS, fps), effects: { layout: { x: 0.5, y: 0.5, scale: 0.3 } } });
+      if (id) select([id]);
+    },
+    [clock, commands, composition, fps, select],
   );
   /** On the voiceover track where it was said, or on a new one when another recording is there already. */
   const saveVoiceover = useCallback(
@@ -395,6 +416,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
                 onImport={importMedia}
                 onDragAsset={onDrag}
                 onAddSound={addSound}
+                onAddSticker={addSticker}
                 visuals={visuals}
                 voiceover={platform.addLocalRecording ? { ...voiceover, start: recordVoiceover } : null}
               />

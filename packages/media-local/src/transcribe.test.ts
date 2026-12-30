@@ -48,8 +48,8 @@ describe('what is said', () => {
   it('never leaves out a word because it has no length', () => {
     const clip = { inPointSeconds: 0, durationSeconds: 5 };
     expect(toClipCaptions([word('No,', 1, 1.4), word('wait.', 2, 2), word('Again.', 2, 3)], clip).map((cue) => cue.text)).toEqual(['No,', 'wait. Again.']);
-    expect(toClipCaptions([word('Bye.', 1, 1.4), word('Now.', 5, 5)], clip)).toEqual([{ text: 'Bye. Now.', startSeconds: 1, endSeconds: 5 }]);
-    expect(toClipCaptions([word('Now.', 5, 5)], clip)).toEqual([{ text: 'Now.', startSeconds: 4.7, endSeconds: 5 }]);
+    expect(toClipCaptions([word('Bye.', 1, 1.4), word('Now.', 5, 5)], clip)).toMatchObject([{ text: 'Bye. Now.', startSeconds: 1, endSeconds: 5 }]);
+    expect(toClipCaptions([word('Now.', 5, 5)], clip)).toMatchObject([{ text: 'Now.', startSeconds: 4.7, endSeconds: 5 }]);
   });
 
   it('gives a long clip longer captions, so that one clip can hold them', () => {

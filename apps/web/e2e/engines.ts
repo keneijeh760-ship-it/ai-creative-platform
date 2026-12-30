@@ -29,7 +29,7 @@ export const BT709 = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-col
 export async function compareEngines(
   page: Page,
   name: string,
-  { files, clips, titles = [], frames, most = 3 }: { files: Record<string, string[]>; clips: TestClip[]; titles?: TestTitle[]; frames: number[]; most?: number },
+  { files, clips, titles = [], frames, most = 3, whole = false }: { files: Record<string, string[]>; clips: TestClip[]; titles?: TestTitle[]; frames: number[]; most?: number; whole?: boolean },
 ): Promise<void> {
   test.setTimeout(400_000);
   const dir = await workFolder();
@@ -75,7 +75,7 @@ export async function compareEngines(
       await ffmpeg('-i', path, '-vf', `select=eq(n\\,${frame}),scale=in_color_matrix=bt709`, '-frames:v', '1', join(dir, `${engine}-${frame}.png`));
     const inputs = ['preview', 'browser', 'desktop'].map((engine) => join(dir, `${engine}-${frame}.png`));
     await ffmpeg(...inputs.flatMap((path) => ['-i', path]), '-filter_complex', '[0]scale=960:540,setsar=1[a];[1]scale=960:540,setsar=1[b];[2]scale=960:540,setsar=1[c];[a][b][c]vstack=3', '-frames:v', '1', join(kept, `all-${frame}.png`));
-    const [preview, browser, desktop] = await Promise.all(inputs.map(readPixels));
+    const [preview, browser, desktop] = await Promise.all(inputs.map((path) => readPixels(path, whole)));
     const off = (a: Buffer, b: Buffer) => a.reduce((sum, value, i) => sum + Math.abs(value - b[i]!), 0) / a.length;
     const [one, two] = [off(preview!, browser!), off(browser!, desktop!)];
     report.push(`${name} frame ${frame}: preview to browser ${one.toFixed(2)}, browser to desktop ${two.toFixed(2)}`);

@@ -20,7 +20,7 @@ export const mainBuildOptions = {
 
 /** Files the main process reads itself. The renderer gets its own copies from Vite. */
 export function copyShared() {
-  for (const folder of ['fonts', 'sounds'])
+  for (const folder of ['fonts', 'sounds', 'stickers'])
     cpSync(fileURLToPath(new URL(`../../../packages/media-local/${folder}`, import.meta.url)), fileURLToPath(new URL(`../dist/${folder}`, import.meta.url)), { recursive: true });
 }
 

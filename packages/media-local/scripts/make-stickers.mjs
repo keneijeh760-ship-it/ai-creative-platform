@@ -29,9 +29,9 @@ const points = (count, outer, inner, turn = 0) =>
     const a = (Math.PI * i) / count - Math.PI / 2 + turn;
     return `${(256 + r * Math.cos(a)).toFixed(1)} ${(256 + r * Math.sin(a)).toFixed(1)}`;
   }).join('L')}Z`;
-const words = (text, size, color = '#fff', y = 256) =>
-  `<text x="256" y="${y}" font-family="Sticker" font-size="${size}" fill="${color}" text-anchor="middle" dominant-baseline="central">${text}</text>`;
-const badge = (shape, fill, text, size, color) => cut(shape, fill, words(text, size, color));
+const words = (text, size, color = '#fff', x = 256) =>
+  `<text x="${x}" y="256" font-family="Sticker" font-size="${size}" fill="${color}" text-anchor="middle" dominant-baseline="central">${text}</text>`;
+const badge = (shape, fill, text, size, color, x) => cut(shape, fill, words(text, size, color, x));
 const pill = (style) => `<rect x="50" y="156" width="412" height="200" rx="100" ${style}/>`;
 const tag = path('M60 170H350L452 256L350 342H60Z');
 const disc = (style) => `<circle cx="256" cy="256" r="190" ${style}/>`;
@@ -59,9 +59,9 @@ const DRAWN = {
   two: badge(disc, INK, '2', 260),
   three: badge(disc, INK, '3', 260),
   burst: cut(path(points(14, 200, 160)), RED),
-  new: badge(path(points(14, 200, 160)), RED, 'NEW', 122),
-  sale: badge(tag, RED, 'SALE', 124),
-  wow: badge(path(points(12, 206, 150, 0.1)), YELLOW, 'WOW', 116, INK),
+  new: badge(path(points(14, 200, 160)), RED, 'NEW', 112),
+  sale: badge(tag, RED, 'SALE', 112, '#fff', 226),
+  wow: badge(path(points(12, 206, 150, 0.1)), YELLOW, 'WOW', 84, INK),
   yes: badge(pill, GREEN, 'YES', 140),
   no: badge(pill, RED, 'NO', 140),
   tip: badge(pill, BLUE, 'TIP', 140),
