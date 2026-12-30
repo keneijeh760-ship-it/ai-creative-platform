@@ -119,6 +119,7 @@ export function describeEdits(actions: LocalTimelineEditAction[], content: Local
       case 'AddClip': return `Add ${names.get(action.assetId) ?? 'media'} at ${at(action.start)}`;
       case 'ApplyPrimitive': return `${{ punch_in: 'Zoom in on', color: 'Adjust the colour of', duck: 'Lower the sound of' }[action.name as 'punch_in' | 'color' | 'duck'] ?? 'Change'} ${clip(action.clipId)}`;
       case 'SetEffects': return `${describeLook(action.effects)} ${clip(action.clipId)}`;
+      case 'SetSpeed': return `Play ${clip(action.clipId)} at ${Number(action.speed.toFixed(2))}x speed`;
       case 'InsertOnTop': return `Put ${names.get(action.assetId) ?? 'media'} on top of the video at ${at(action.start)}`;
       case 'AddText': return `Add the text "${action.text}" at ${seconds(action.startSeconds)} for ${seconds(action.durationSeconds)}`;
       case 'RemoveText': return `Remove the text "${content.composition.titles?.find((title) => title.id === action.textId)?.text ?? ''}"`;

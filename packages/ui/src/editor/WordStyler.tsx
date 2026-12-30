@@ -23,6 +23,9 @@ export function WordStyler({ text, marks, color, onChange }: { text: string; mar
   return (
     <div className="ed-words">
       <p className="ed-hint">Select words, then change them.</p>
+      <Button variant="secondary" onClick={() => setChosen(chosen.size === words.length ? new Set() : new Set(words.keys()))}>
+        {chosen.size === words.length ? 'Select none' : 'Select all words'}
+      </Button>
       <div role="group" aria-label="Words">
         {words.map((word, i) => (
           <button

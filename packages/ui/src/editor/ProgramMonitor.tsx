@@ -23,7 +23,16 @@ import {
   flashesAt,
   layoutAt,
   lookMatrix,
+  focusAt,
   framePicture,
+  glitchAt,
+  GLOW,
+  glowLight,
+  GRAIN,
+  grainAt,
+  grainPicture,
+  lightPicture,
+  LIGHTS,
   motionAt,
   motionOf,
   type Placement,
@@ -48,6 +57,8 @@ import {
   visibleLayers,
 } from './composition';
 import { IconButton, LiveText, MenuButton } from './controls';
+import { hasGraphic } from '../../../media-local/src/graphics';
+import { paintGraphic } from './graphicPainter';
 import { paintText } from './textPainter';
 import { correctDrift, type LiveValue, type PlaybackClock, useTransport } from './playback';
 
@@ -73,12 +84,59 @@ function hasPicture(node: HTMLElement): boolean {
   return !(node instanceof HTMLVideoElement) || node.dataset.shown === 'true';
 }
 
-const moveStyle = ({ x, y, scale }: Pick<Placement, 'x' | 'y' | 'scale'>) =>
-  x === 0 && y === 0 && scale === 1 ? '' : `translate(${x * 100}%, ${y * 100}%) scale(${scale})`;
+const moveStyle = ({ x, y, scale, turn }: Pick<Placement, 'x' | 'y' | 'scale' | 'turn'>) =>
+  x === 0 && y === 0 && scale === 1 && !turn ? '' : `translate(${x * 100}%, ${y * 100}%) scale(${scale})${turn ? ` rotate(${turn}deg)` : ''}`;
 
 function setStyle(node: HTMLElement | SVGElement | null, values: Record<string, string>): void {
   if (!node) return;
   for (const [name, value] of Object.entries(values)) if (node.style.getPropertyValue(name) !== value) node.style.setProperty(name, value);
+}
+
+/** Every colour on its own, moved apart, and added together again. */
+function splitSteps(shift: number): string[] {
+  const only = (row: number) => Array.from({ length: 20 }, (_, i) => ((i < 15 ? i === row * 6 : i === 18) ? 1 : 0)).join(' ');
+  return [
+    '<feOffset dx="0" result="whole"/>',
+    ...[-shift, 0, shift].flatMap((dx, i) => [`<feOffset in="whole" dx="${dx}"/>`, `<feColorMatrix type="matrix" values="${only(i)}" result="c${i}"/>`]),
+    '<feComposite in="c0" in2="c1" operator="arithmetic" k2="1" k3="1" result="two"/>',
+    '<feComposite in="two" in2="c2" operator="arithmetic" k2="1" k3="1"/>',
+  ];
+}
+
+/** A blur of a full picture. At the edges less of it is there, which shows as opacity, and making that full again evens it out. */
+const blurSteps = (across: number, down: number) => [`<feGaussianBlur stdDeviation="${across.toFixed(3)} ${down.toFixed(3)}"/>`, '<feComponentTransfer><feFuncA type="linear" slope="1000"/></feComponentTransfer>'];
+
+/** What changes with the time: torn strips and the blur of a transition or of a changing focus. For full pictures only. */
+function movingSteps(effects: ClipEffects | null, moves: readonly Placement[], seconds: number, length: number, width: number, height: number): string {
+  const steps: string[] = [];
+  const glitch = glitchAt(effectAmount(effects?.videoEffects, 'glitch'), seconds);
+  if (glitch) {
+    steps.push(
+      ...glitch.strips.map((strip, i) => `<feOffset in="SourceGraphic" dx="${strip.x * width}" x="0" y="${strip.y * height}" width="${width}" height="${strip.height * height}" result="s${i}"/>`),
+      `<feMerge><feMergeNode in="SourceGraphic"/>${glitch.strips.map((_, i) => `<feMergeNode in="s${i}"/>`).join('')}</feMerge>`,
+      ...splitSteps(glitch.split * width),
+    );
+  }
+  const focus = focusAt(effects?.videoEffects, seconds, length);
+  const [across, down] = (['x', 'y'] as const).map((axis) => width * moves.reduce((sum, move) => sum + (move.smear?.[axis] ?? 0), focus));
+  if (across! > 0.05 || down! > 0.05) steps.push(...blurSteps(across!, down!));
+  return steps.join('');
+}
+
+/** Pictures of grain and light. The last ones are kept, because every change of the look asks for them again. */
+const pictureUrls = new Map<string, string>();
+function pictureUrl(key: string, make: () => { width: number; height: number; rgba: Uint8ClampedArray<ArrayBuffer> }): string {
+  let url = pictureUrls.get(key);
+  if (!url) {
+    const { width, height, rgba } = make();
+    const canvas = document.createElement('canvas');
+    Object.assign(canvas, { width, height });
+    canvas.getContext('2d')!.putImageData(new ImageData(rgba, width, height), 0, 0);
+    url = `url("${canvas.toDataURL()}")`;
+    if (pictureUrls.size > 6) pictureUrls.delete(pictureUrls.keys().next().value!);
+    pictureUrls.set(key, url);
+  }
+  return url;
 }
 
 /** The colour steps of a clip as an SVG filter, in the order the exports use. Empty when it changes no colour. */
@@ -98,15 +156,12 @@ function colourSteps(effects: ClipEffects | null, width: number): string {
   const look = lookMatrix(effects?.look);
   if (look) steps.push(`<feColorMatrix type="matrix" values="${svgMatrix(look)}"/>`);
   const shift = splitShift(effectAmount(effects?.videoEffects, 'split')) * width;
-  if (shift > 0) {
-    // Every colour on its own, moved apart, and added together again.
-    const only = (row: number) => Array.from({ length: 20 }, (_, i) => ((i < 15 ? i === row * 6 : i === 18) ? 1 : 0)).join(' ');
-    steps.push(
-      '<feOffset dx="0" result="whole"/>',
-      ...[-shift, 0, shift].flatMap((dx, i) => [`<feOffset in="whole" dx="${dx}"/>`, `<feColorMatrix type="matrix" values="${only(i)}" result="c${i}"/>`]),
-      '<feComposite in="c0" in2="c1" operator="arithmetic" k2="1" k3="1" result="two"/>',
-      '<feComposite in="two" in2="c2" operator="arithmetic" k2="1" k3="1"/>',
-    );
+  if (shift > 0) steps.push(...splitSteps(shift));
+  const glow = effects?.layout ? 0 : effectAmount(effects?.videoEffects, 'glow');
+  if (glow > 0) {
+    const { slope, offset } = glowLight(glow);
+    const line = (channel: string) => `<feFunc${channel} type="linear" slope="${slope}" intercept="${offset}"/>`;
+    steps.push('<feOffset dx="0" result="lit"/>', `<feComponentTransfer>${['R', 'G', 'B'].map(line).join('')}</feComponentTransfer>`, ...blurSteps(GLOW.spread * width, GLOW.spread * width), '<feBlend mode="screen" in2="lit"/>');
   }
   return steps.join('');
 }
@@ -252,13 +307,27 @@ export function ProgramMonitor({
           const grow = rim ? (Math.min(across / wide, down / high) * (Math.min(wide, high) * 2 * rim.margin + wide)) / (Math.min(across / rim.width, down / rim.height) * rim.width) : 1;
           setStyle(frame.querySelector<HTMLElement>('.ed-rim'), { 'background-image': rim ? rim.url : '', transform: rim ? layoutStyle({ ...layout!, scale: layout!.scale * grow }) : '' });
           setStyle(frame, { 'mix-blend-mode': (layout && blendOf(effects?.blend)?.css) ?? '' });
+          const { clientWidth, clientHeight } = stage.current!;
+          const moving = layout ? '' : movingSteps(effects, layer.moves, local, length, clientWidth, clientHeight);
+          const filter = filters.current.get(`move-${entry.clip.id}`);
+          if (filter && filter.dataset.steps !== moving) {
+            filter.dataset.steps = moving;
+            filter.innerHTML = moving;
+          }
+          const corners = layer.moves.find((move) => move.corners)?.corners;
+          setStyle(frame, { filter: moving ? `url("#move-${entry.clip.id}")` : '', 'border-radius': corners ? `${corners * clientWidth}px` : '' });
+          const place = grainAt(local);
+          setStyle(frame.querySelector<HTMLElement>('.ed-grain'), { 'background-position': `${place.x * 100}% ${place.y * 100}%` });
+          const lit = LIGHTS.filter((light) => effectAmount(effects?.videoEffects, light.id) > 0).map((light) => light.at(local));
+          setStyle(frame.querySelector<HTMLElement>('.ed-light'), { 'background-position': lit.map(({ x, y }) => `${x * 100}% ${y * 100}%`).join(', ') });
+          const circle = layer.moves.find((move) => move.circle !== undefined)?.circle;
           const motion = layout ? undefined : motionOf(effects?.motion);
           const hidden = layer.moves.find((move) => move.hidden)?.hidden;
           setStyle(frame, {
             'z-index': String(at + 1),
             transform: layer.moves.map(moveStyle).reverse().filter(Boolean).join(' '),
             opacity: String(layer.moves.reduce((all, move) => all * move.opacity, layout ? dimmed * (layout.opacity ?? 1) : 1)),
-            'clip-path': hidden ? `inset(${[hidden.top, hidden.right, hidden.bottom, hidden.left].map((share) => `${share * 100}%`).join(' ')})` : '',
+            'clip-path': hidden ? `inset(${[hidden.top, hidden.right, hidden.bottom, hidden.left].map((share) => `${share * 100}%`).join(' ')})` : circle !== undefined ? `circle(${((circle * 100) / Math.SQRT2).toFixed(3)}% at 50% 50%)` : '',
           });
           setStyle(frame.querySelector<HTMLElement>('.ed-layer'), {
             visibility: layer.shown && hasPicture(node) ? 'inherit' : 'hidden',
@@ -318,9 +387,10 @@ export function ProgramMonitor({
       const local = seconds - title.startSeconds;
       if (local < 0 || local >= title.durationSeconds) continue;
       texts.push({
-        key: JSON.stringify([title, moving(title.style) ? local : 0]),
+        key: JSON.stringify([title, title.graphic || moving(title.style) ? local : 0]),
         text: title.text,
-        paint: (context, width) => paintText(context, titleLayout(frame, title.style), titlePart(title), title.style, width, local),
+        paint: (context, width) =>
+          hasGraphic(title) ? paintGraphic(context, title, frame, width, local) : paintText(context, titleLayout(frame, title.style), titlePart(title), title.style, width, local),
       });
     }
     const canvas = caption.current;
@@ -371,7 +441,7 @@ export function ProgramMonitor({
       if (!layout) setStyle(node, { transform: style?.transform ?? '', 'transform-origin': style?.transformOrigin ?? '' });
       setStyle(node, maskStyle(layout ? framedOf(effects!, ...sizeOf(node, entry))?.shape : ''));
       const steps = colourSteps(effects, stage.current?.clientWidth ?? 0);
-      const filter = filters.current.get(entry.clip.id);
+      const filter = filters.current.get(`look-${entry.clip.id}`);
       if (filter && filter.dataset.steps !== steps) {
         filter.dataset.steps = steps;
         filter.innerHTML = steps;
@@ -382,6 +452,13 @@ export function ProgramMonitor({
       const amount = (id: 'blur' | 'vignette' | 'bars') => (layout ? 0 : effectAmount(effects?.videoEffects, id));
       const blur = amount('blur');
       setStyle(frame.querySelector<HTMLElement>('.ed-blur'), { 'backdrop-filter': blur > 0 ? `blur(${blurRadius(blur) * 100}cqw)` : '' });
+      const grain = layout ? 0 : effectAmount(effects?.videoEffects, 'grain');
+      setStyle(frame.querySelector<HTMLElement>('.ed-grain'), { 'background-image': grain > 0 ? pictureUrl(`grain ${grain} ${latest.current.composition.width}x${latest.current.composition.height}`, () => grainPicture(grain, latest.current.composition)) : '', 'background-size': `${GRAIN.size * 100}% ${GRAIN.size * 100}%` });
+      const lights = layout ? [] : LIGHTS.map((light) => ({ light, amount: effectAmount(effects?.videoEffects, light.id) })).filter(({ amount: strong }) => strong > 0);
+      setStyle(frame.querySelector<HTMLElement>('.ed-light'), {
+        'background-image': lights.map(({ light, amount: strong }) => pictureUrl(`${light.id} ${strong}`, () => lightPicture(light, strong))).join(', '),
+        'background-size': lights.map(({ light }) => `${light.size * 100}% ${light.size * 100}%`).join(', '),
+      });
       const edges = vignetteStops(amount('vignette')).map(({ at, opacity }) => `rgb(0 0 0 / ${opacity.toFixed(4)}) ${(at * 100).toFixed(2)}%`);
       const bar = barHeight(amount('bars')) * 100;
       const bars = `linear-gradient(#000 ${bar}%, transparent ${bar}%, transparent ${100 - bar}%, #000 ${100 - bar}%)`;
@@ -482,22 +559,22 @@ export function ProgramMonitor({
     <div className={`ed-monitor${zoom ? ' is-zoomed' : ''}`}>
       <div className="ed-stage" ref={stage} style={stageStyle} data-testid="program-stage">
         <svg width="0" height="0" aria-hidden="true" className="ed-looks">
-          {mounted.map((entry) =>
-            entry.hasPicture ? (
+          {mounted.flatMap((entry) =>
+            (entry.hasPicture ? ['look', 'move'] : []).map((kind) => (
               <filter
-                key={entry.clip.id}
-                id={`look-${entry.clip.id}`}
+                key={`${kind}-${entry.clip.id}`}
+                id={`${kind}-${entry.clip.id}`}
                 colorInterpolationFilters="sRGB"
                 x="0"
                 y="0"
                 width="100%"
                 height="100%"
                 ref={(node) => {
-                  if (node) filters.current.set(entry.clip.id, node);
-                  else filters.current.delete(entry.clip.id);
+                  if (node) filters.current.set(`${kind}-${entry.clip.id}`, node);
+                  else filters.current.delete(`${kind}-${entry.clip.id}`);
                 }}
               />
-            ) : null,
+            )),
           )}
         </svg>
         {mounted.map((entry) => (
@@ -587,6 +664,8 @@ function ClipMedia({
       </div>
       <div className="ed-cover ed-rim" />
       <div className="ed-cover ed-blur" />
+      <div className="ed-cover ed-grain" />
+      <div className="ed-cover ed-light" />
       <div className="ed-cover ed-edges" />
       <div className="ed-cover ed-flash" />
       <div className="ed-shade" />

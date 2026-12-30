@@ -1,4 +1,5 @@
 import type { Beats } from '../../../../packages/media-local/src/beats';
+import type { ExportOptions } from '../../../../packages/media-local/src/export-options';
 import type { AudioAnalysis } from './silence';
 import type { RenderPlan } from './render-plan';
 
@@ -33,6 +34,7 @@ export type Task =
   | {
       type: 'render';
       plan: RenderPlan;
+      options: Pick<ExportOptions, 'kind' | 'quality'>;
       files: Record<string, { file: File; kind: MediaFacts['kind'] }>;
       target: { folder: string; name: string };
     };

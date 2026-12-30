@@ -8,6 +8,8 @@ import {
   Mp4OutputFormat,
   Output,
   QUALITY_HIGH,
+  QUALITY_MEDIUM,
+  QUALITY_VERY_HIGH,
   StreamTarget,
   VideoSample,
   VideoSampleSink,
@@ -16,6 +18,8 @@ import {
 import { captionAt, captionLayout, titleLayout, titlePart } from '../../../../packages/media-local/src/frame-layout';
 import { fadeAt } from '../../../../packages/media-local/src/visual-effects';
 import { loadCaptionFonts } from '../../../../packages/ui/src/captionFonts';
+import { hasGraphic } from '../../../../packages/media-local/src/graphics';
+import { paintGraphic } from '../../../../packages/ui/src/editor/graphicPainter';
 import { paintText } from '../../../../packages/ui/src/editor/textPainter';
 import { Limiter, OUTPUT_RATE, Resampler, TimeStretch, toStereo } from './audio-dsp';
 import { Compositor, type DrawnLayer, type Picture } from './compositor';
@@ -26,6 +30,7 @@ import { openForWriting, writeFully } from './storage';
 
 type RenderTask = Extract<Task, { type: 'render' }>;
 const AUDIO = { numberOfChannels: 2, sampleRate: OUTPUT_RATE, bitrate: 192_000 };
+const VIDEO_QUALITY = { small: QUALITY_MEDIUM, standard: QUALITY_HIGH, high: QUALITY_VERY_HIGH };
 /** Same allowance as the preview: rounding in a file's time base must not land on the frame before. */
 const FRAME_TOLERANCE = 0.001;
 
@@ -156,9 +161,12 @@ async function* clipPictures(run: PictureRun, plan: RenderPlan, sink: VideoSampl
 
 export async function render(task: RenderTask, onProgress: (percent: number) => void): Promise<RenderOutput> {
   const { plan, files, target } = task;
-  const { width, height, fps, totalFrames, totalSamples } = plan;
-  if (!(await canEncodeVideo('avc', { width, height, bitrate: QUALITY_HIGH, frameRate: fps })))
-    throw new Error('This browser cannot create H.264 video at this size. Use the latest Edge or Chrome on this computer to export.');
+  const { width, height, fps, totalSamples } = plan;
+  const soundOnly = task.options.kind === 'SOUND';
+  const bitrate = VIDEO_QUALITY[task.options.quality];
+  const totalFrames = soundOnly ? 0 : plan.totalFrames;
+  if (!soundOnly && !(await canEncodeVideo('avc', { width, height, bitrate, frameRate: fps })))
+    throw new Error('This browser cannot create H.264 video at this size. Choose a smaller size, or use the latest Edge or Chrome on this computer to export.');
   await ensureAac();
 
   const inputs = new Map<string, Input>();
@@ -178,9 +186,9 @@ export async function render(task: RenderTask, onProgress: (percent: number) => 
       { chunked: true, chunkSize: 4 * 1024 * 1024 },
     ),
   });
-  const video = new VideoSampleSource({ codec: 'avc', bitrate: QUALITY_HIGH, keyFrameInterval: 2 });
+  const video = new VideoSampleSource({ codec: 'avc', bitrate, keyFrameInterval: 2 });
   const audio = new AudioSampleSource({ codec: 'aac', bitrate: AUDIO.bitrate });
-  output.addVideoTrack(video, { frameRate: fps });
+  if (!soundOnly) output.addVideoTrack(video, { frameRate: fps });
   output.addAudioTrack(audio);
 
   const readers = new Map<SoundRun, SoundReader>();
@@ -262,7 +270,8 @@ export async function render(task: RenderTask, onProgress: (percent: number) => 
       for (const title of plan.titles) {
         const local = seconds - title.startSeconds;
         if (local >= 0 && local < title.durationSeconds)
-          paintText(compositor.context, titleLayout(plan, title.style), titlePart(title), title.style, width, local);
+          if (hasGraphic(title)) paintGraphic(compositor.context, title, plan, width, local);
+          else paintText(compositor.context, titleLayout(plan, title.style), titlePart(title), title.style, width, local);
       }
     };
     let reported = -1;
@@ -292,7 +301,10 @@ export async function render(task: RenderTask, onProgress: (percent: number) => 
     } finally {
       for (const item of open.values()) await item.close();
     }
-    await mixUntil(totalSamples);
+    while (mixed < totalSamples) {
+      await mixUntil(Math.min(totalSamples, mixed + 10 * OUTPUT_RATE));
+      if (soundOnly) onProgress(Math.floor((mixed / totalSamples) * 99));
+    }
     await send(...limiter.flush());
     await output.finalize();
     handle.flush();

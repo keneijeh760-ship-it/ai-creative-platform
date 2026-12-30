@@ -7,6 +7,7 @@ import type { LocalMediaAsset, LocalMediaKind } from '../platform';
 import { useSession } from '../session';
 import { fileSize, kindLabel, shortDuration } from './composition';
 import { IconButton, MenuButton, Tabs } from './controls';
+import { CardShelf } from './CardShelf';
 import { type EffectShelf, EffectShelves } from './EffectShelves';
 import { SoundShelf } from './SoundShelf';
 import { StickerShelf } from './StickerShelf';
@@ -17,11 +18,12 @@ import { peakBetween } from './timelineArt';
 
 export const ASSET_DRAG_TYPE = 'application/x-acp-asset';
 
-type Shelf = 'files' | 'sounds' | 'stickers' | EffectShelf;
+type Shelf = 'files' | 'sounds' | 'stickers' | 'cards' | EffectShelf;
 const SHELVES: { id: Shelf; label: string; title: string; icon: IconName }[] = [
   { id: 'files', label: 'Files', title: 'Media', icon: 'film' },
   { id: 'sounds', label: 'Sounds', title: 'Sound effects', icon: 'audio' },
   { id: 'text', label: 'Text', title: 'Text', icon: 'text' },
+  { id: 'cards', label: 'Cards', title: 'Cards and marks', icon: 'card' },
   { id: 'stickers', label: 'Stickers', title: 'Stickers', icon: 'sticker' },
   { id: 'filters', label: 'Filters', title: 'Filters', icon: 'filter' },
   { id: 'transitions', label: 'Cuts', title: 'Transitions', icon: 'transition' },
@@ -120,7 +122,7 @@ export const MediaPool = memo(function MediaPool({
           </Button>
         ) : null}
       </header>
-      {shelf === 'sounds' ? <SoundShelf onAdd={onAddSound} voiceover={voiceover} /> : shelf === 'stickers' ? <StickerShelf onAdd={onAddSticker} /> : shelf === 'files' ? null : <EffectShelves key={shelf} shelf={shelf} visuals={visuals} assets={assets} />}
+      {shelf === 'sounds' ? <SoundShelf onAdd={onAddSound} voiceover={voiceover} /> : shelf === 'stickers' ? <StickerShelf onAdd={onAddSticker} /> : shelf === 'cards' ? <CardShelf visuals={visuals} assets={assets} /> : shelf === 'files' ? null : <EffectShelves key={shelf} shelf={shelf} visuals={visuals} assets={assets} />}
       {assets.length > 0 && shelf === 'files' ? (
         <>
           <Tabs

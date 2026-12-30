@@ -2,6 +2,7 @@ import type { ClipEffects } from '@acp/contracts';
 import { bringSounds } from '../../../desktop/src/main/local-batch-sounds';
 import { LocalProjectContentStore } from '../../../desktop/src/main/local-project-content';
 import { LocalProjectStore } from '../../../desktop/src/main/local-projects';
+import { parseExportOptions } from '../../../../packages/media-local/src/export-options';
 import { soundEffect } from '../../../../packages/media-local/src/sound-effects';
 import { stickerOf } from '../../../../packages/media-local/src/stickers';
 import type { PlatformAdapter } from '../../../../packages/ui/src/platform';
@@ -154,9 +155,9 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
     },
     findLocalBeats: (_projectId, assetId) => media.beats(assetId),
 
-    async renderLocalComposition(projectId, _revision, composition) {
+    async renderLocalComposition(projectId, _revision, composition, options) {
       const { name } = await projects.get(projectId);
-      return exporter.start(name, composition, await media.list(projectId, (await open(projectId)).assets));
+      return exporter.start(name, composition, await media.list(projectId, (await open(projectId)).assets), parseExportOptions(options));
     },
     getLocalRenderJob: (jobId) => Promise.resolve(exporter.get(jobId)),
     cancelLocalRender: (jobId) => Promise.resolve(exporter.cancel(jobId)),

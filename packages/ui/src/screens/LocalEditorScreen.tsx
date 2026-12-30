@@ -34,6 +34,8 @@ import { useCaptions } from '../editor/useCaptions';
 import { useExport } from '../editor/useExport';
 import { useLocalEditor } from '../editor/useLocalEditor';
 import { useVisuals } from '../editor/useVisuals';
+import { hasGraphic } from '../../../media-local/src/graphics';
+import { GraphicInspector } from '../editor/GraphicInspector';
 import { TextInspector } from '../editor/TextInspector';
 import { useTimelineActions } from '../editor/useTimelineActions';
 import { type FrameChange, Viewer, type ViewerMode } from '../editor/Viewer';
@@ -466,6 +468,8 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
                   onJump={showProgram}
                   onClose={toggleCaptions}
                 />
+              ) : visuals.title && hasGraphic(visuals.title) && selectedIds.length === 0 ? (
+                <GraphicInspector key={visuals.title.id} title={visuals.title} composition={composition} duration={plan.duration} live={live} visuals={visuals} />
               ) : visuals.title && selectedIds.length === 0 ? (
                 <TextInspector key={visuals.title.id} title={visuals.title} composition={composition} duration={plan.duration} live={live} visuals={visuals} />
               ) : (
@@ -583,7 +587,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
           revision={data.revision}
           plan={plan}
           state={exporter.state}
-          onStart={() => void exporter.start(data.revision, composition)}
+          onStart={(options) => void exporter.start(data.revision, composition, options)}
           onCancel={() => void exporter.cancel()}
           onSave={() => void exporter.save()}
           onClose={() => {

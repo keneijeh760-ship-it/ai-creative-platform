@@ -119,6 +119,7 @@ function toContractAction(action: TimelineAction, time: (value: number) => Ratio
     case 'AddSound':
       return { type: 'AddSound', soundId: action.soundId, start: time(action.startSeconds) };
     case 'SetEffects':
+    case 'SetSpeed':
     case 'AddText':
     case 'RemoveText':
     case 'RemoveClip':

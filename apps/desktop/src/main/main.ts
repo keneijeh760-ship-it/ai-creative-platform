@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { soundEffect, stickerOf } from '@acp/media-local';
+import { parseExportOptions, soundEffect, stickerOf } from '@acp/media-local';
 import { BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent, app, dialog, ipcMain, net, protocol, safeStorage, session, shell } from 'electron';
 import { type DesktopConfig, IPC } from '../shared/bridge';
 import { parseAddClipInput, parseConfirmFlag, parseLocalAddClipResult, parseLocalAssetId, parseLocalCheckpointResult, parseLocalEditInput, parseLocalHistoryView, parseLocalProjectContentView } from '../shared/local-content-view';
@@ -201,11 +201,11 @@ function registerIpc(): void {
     if (typeof proposalId !== 'string' || !proposalId) throw new Error('Invalid proposal id');
     return localMedia.exportProposal(assertProjectId(projectId), proposalId, BrowserWindow.fromWebContents(event.sender));
   });
-  handle(IPC.localRenderStart, async (event, projectId: unknown, revision: unknown, composition: unknown) => {
+  handle(IPC.localRenderStart, async (event, projectId: unknown, revision: unknown, composition: unknown, options: unknown) => {
     assertTrustedSender(event);
     if (!localMedia) throw new Error('Local media store not ready');
     if (!Number.isSafeInteger(revision) || (revision as number) < 0) throw new Error('Invalid composition snapshot');
-    return localMedia.startCompositionRender(assertProjectId(projectId), revision as number, parseRenderComposition(composition));
+    return localMedia.startCompositionRender(assertProjectId(projectId), revision as number, parseRenderComposition(composition), parseExportOptions(options));
   });
   handle(IPC.localRenderGet, (event, jobId: unknown) => {
     assertTrustedSender(event);
@@ -617,7 +617,7 @@ function serveLocalMedia(): void {
     if (url.host === 'preview') {
       const previewPath = localMedia.getPreviewPath(pathPart);
       if (!previewPath) return notFound();
-      return serveMediaFile(request, previewPath, 'video/mp4', rendererOrigin);
+      return serveMediaFile(request, previewPath, previewPath.endsWith('.m4a') ? 'audio/mp4' : 'video/mp4', rendererOrigin);
     }
     return notFound();
   });

@@ -1,11 +1,17 @@
+import type { FontFile } from './font-file';
 import {
+  bend,
+  blendColors,
   type CaptionLayout,
   captionLayout,
   type CaptionStyle,
+  drawnLook,
   fontsFor,
   type FrameSize,
+  gradientSpan,
   lettersOf,
   markOf,
+  RIGHT_TO_LEFT,
   shownText,
   type TextFont,
   type TextLook,
@@ -18,6 +24,8 @@ import {
   wordTimes,
   wrapWords,
 } from './frame-layout';
+import type { Graphic } from './graphics';
+import { type AssShape, graphicTracks } from './graphics-ass';
 
 export interface AssCaptionCue {
   startSeconds: number;
@@ -35,6 +43,10 @@ export interface AssCaptionTrack {
   preset: CaptionStyle | 'title';
   cues: AssCaptionCue[];
   style?: TextLook;
+  /** Makes a mark or a card of the one cue of this track. */
+  graphic?: Graphic;
+  /** Drawn instead of text. */
+  shape?: AssShape;
 }
 
 function assTimestamp(seconds: number): string {
@@ -78,55 +90,196 @@ function styleLine(name: string, layout: CaptionLayout): string {
   const colours = `${colour(layout.color)},&H000000FF,${edge},${box ? '&HFF000000' : shadow}`;
   const edges = `${box ? 3 : 1},${num(box ? box.padding : layout.outline)},${num(layout.shadow)}`;
   const margins = `${layout.side},${layout.side},${layout.bottom}`;
-  return `Style: ${name},${layout.family},${num(layout.lineHeight)},${colours},${layout.weight > 400 ? 1 : 0},0,0,0,100,100,0,0,${edges},${layout.middle ? 5 : 2},${margins},1`;
+  return `Style: ${name},${layout.family},${num(layout.lineHeight)},${colours},${layout.weight > 400 ? 1 : 0},0,0,0,100,100,${num(layout.spacing)},${num(-layout.angle)},${edges},${layout.middle ? 5 : 2},${margins},1`;
 }
 
 /** Width of a line of text in one font, for 1 em. */
-export type MeasureText = (text: string, font: TextFont) => number;
+export interface MeasureText {
+  (text: string, font: TextFont): number;
+  /** The font itself, for what is drawn as shapes. */
+  file?(font: TextFont): FontFile | undefined;
+}
 
 const fontTags = (font: TextFont, size: number) => `\\fn${font.family}\\fs${num(size * (font.ascent + font.descent))}\\b${font.weight > 400 ? 1 : 0}`;
 
+/** How a word is written into an event. */
+interface Pen {
+  measure?: MeasureText;
+  /** Emoji are drawn, and not only given room. The colour is what the letters after them go back to. */
+  color?: string;
+  /** Emoji have the box of the text behind them. */
+  boxed?: boolean;
+  /** Edge and shadow of the text, which emoji do not have. */
+  edge?: string;
+}
+
+const edgeOf = (layout: CaptionLayout) => `\\bord${num(layout.box ? layout.box.padding : layout.outline)}\\shad${num(layout.shadow)}`;
+
+/** An emoji as filled shapes inside the line. libass has no colour fonts, and this moves, turns and fades with the text. */
+function drawEmoji(text: string, font: TextFont, size: number, layout: CaptionLayout, pen: Pen): string {
+  const file = pen.measure?.file?.(font);
+  if (!file) return `{${fontTags(font, size)}}${escapeAss(text)}{${fontTags(layout.font, layout.fontSize)}}`;
+  const up = size * font.ascent;
+  const tall = size * (font.ascent + font.descent);
+  const gap = pen.measure!('\u00a0', layout.font) * layout.fontSize;
+  const jump = (width: number) => `{\\p0\\fsp${num(width - gap)}}\\h`;
+  let out = '';
+  for (const { advance, layers } of file.emoji(text)) {
+    const wide = advance * size;
+    // Points in two corners make every shape as large as the emoji, so that all of them start in the same place.
+    const frame = `m 0 0 l 0 0 0 0 m ${num(wide)} ${num(tall)} l ${num(wide)} ${num(tall)} ${num(wide)} ${num(tall)}`;
+    const shapes = pen.color ? layers.map((layer) => ({ ...layer, path: file.outline(layer.glyph, ([x, y]) => [x * size, up - y * size]) })) : [];
+    const start = `\\pbo${num(size * font.descent)}\\p1`;
+    const pieces = [
+      ...(pen.boxed || shapes.length === 0 ? [`{${pen.boxed ? '' : '\\bord0\\shad0'}${start}}${frame}`] : []),
+      ...shapes.map(({ color, opacity, path }) => `{\\bord0\\shad0${pen.boxed ? '\\3a&HFF&' : ''}\\1c&H${bgr(color)}&\\1a&H${hex((1 - opacity) * 255)}&${start}}${frame} ${path}`),
+    ];
+    out += pieces.join(jump(-wide));
+    if (layout.spacing !== 0) out += jump(layout.spacing);
+    const alpha = pen.boxed && layout.box ? `\\3a&H${hex((1 - layout.box.opacity) * 255)}&` : '';
+    out += `{\\p0\\pbo0\\fsp${num(layout.spacing)}${pen.edge ?? edgeOf(layout)}${alpha}${pen.color ? `\\1c&H${bgr(pen.color)}&\\1a&H00&` : ''}}`;
+  }
+  return out;
+}
+
 /** A word for libass. Pieces in another font or size name them, and then go back to those of the text. */
-function written(word: string, layout: CaptionLayout, look: ReturnType<typeof markOf>): string {
+function written(word: string, layout: CaptionLayout, look: ReturnType<typeof markOf>, pen: Pen): string {
   return wordRuns(layout, word, look)
     .map((run) =>
-      run.font === layout.font && run.size === layout.fontSize
-        ? escapeAss(run.text)
-        : `{${fontTags(run.font, run.size)}}${escapeAss(run.text)}{${fontTags(layout.font, layout.fontSize)}}`,
+      run.font.id === 'emoji'
+        ? drawEmoji(run.text, run.font, run.size, layout, pen)
+        : run.font === layout.font && run.size === layout.fontSize
+          ? escapeAss(run.text)
+          : `{${fontTags(run.font, run.size)}}${escapeAss(run.text)}{${fontTags(layout.font, layout.fontSize)}}`,
     )
     .join('');
 }
 
-/** The lines as the preview breaks them, for a text that libass would break in another way. */
-function broken(text: string, layout: CaptionLayout, marks: AssCaptionCue['marks'], measure: MeasureText): string {
-  const space = measure(' ', layout.font) * layout.fontSize;
-  const wide = (word: string, i: number) => wordRuns(layout, word, markOf(marks, i)).reduce((sum, run) => sum + measure(run.text, run.font) * run.size, 0);
-  let index = 0;
-  return text
-    .split('\n')
-    .map((paragraph) => {
-      const words = wordsOf(paragraph).map((word) => ({ word, width: wide(word, index++) }));
-      const lines = wrapWords(words, layout.frameWidth - 2 * layout.side, (line) => line.reduce((sum, item) => sum + item.width, space * (line.length - 1)));
-      return lines.map((line) => line.map(({ word }) => word).join(' ')).join('\n');
-    })
-    .join('\n');
+/** A letter in its place, as the preview draws it. */
+interface PlacedLetter {
+  text: string;
+  font: TextFont;
+  size: number;
+  word: number;
+  left: number;
+  width: number;
+  base: number;
 }
+
+interface PlacedText {
+  text: string;
+  height: number;
+  /** Width of the widest line. */
+  widest: number;
+  bases: number[];
+  letters: PlacedLetter[];
+}
+
+/** The lines as the preview breaks them, for a text that libass would break in another way, with the place of every letter. */
+function broken(text: string, layout: CaptionLayout, marks: AssCaptionCue['marks'], measure: MeasureText): PlacedText {
+  const space = measure(' ', layout.font) * layout.fontSize + layout.spacing;
+  let index = 0;
+  const lines = text.split('\n').flatMap((paragraph) => {
+    const words = wordsOf(paragraph).map((word) => {
+      const runs = wordRuns(layout, word, markOf(marks, index));
+      return { word, index: index++, runs, width: runs.reduce((sum, run) => sum + measure(run.text, run.font) * run.size + lettersOf(run.text).length * layout.spacing, 0) };
+    });
+    return wrapWords(words, layout.frameWidth - 2 * layout.side, (line) => line.reduce((sum, item) => sum + item.width, space * (line.length - 1)));
+  });
+  const rows = lines.map((line) => {
+    const runs = line.flatMap((item) => item.runs);
+    // An emoji steps back with a space of the font of the text, which makes the line as tall as that font.
+    if (line.length !== 1 || runs.some((run) => run.font.id === 'emoji')) runs.push({ text: ' ', font: layout.font, size: layout.fontSize });
+    return {
+      line,
+      width: line.reduce((sum, item) => sum + item.width, space * Math.max(0, line.length - 1)),
+      ascent: Math.max(...runs.map((run) => run.size * run.font.ascent)),
+      descent: Math.max(...runs.map((run) => run.size * run.font.descent)),
+    };
+  });
+  const height = rows.reduce((sum, row) => sum + row.ascent + row.descent, 0);
+  let y = gradientSpan(layout, height).top;
+  const bases: number[] = [];
+  const letters: PlacedLetter[] = [];
+  for (const row of rows) {
+    const base = y + row.ascent;
+    bases.push(base);
+    y = base + row.descent;
+    let x = (layout.middle?.x ?? layout.frameWidth / 2) - row.width / 2;
+    for (const item of row.line) {
+      for (const run of item.runs) {
+        for (const letter of lettersOf(run.text)) {
+          const width = measure(letter, run.font) * run.size;
+          letters.push({ text: letter, font: run.font, size: run.size, word: item.index, left: x, width, base });
+          x += width + layout.spacing;
+        }
+      }
+      x += space;
+    }
+  }
+  return { text: lines.map((line) => line.map(({ word }) => word).join(' ')).join('\n'), height, widest: Math.max(0, ...rows.map((row) => row.width)), bases, letters };
+}
+
+/** The outlines of all letters, turned like the text. libass leaves out what lies inside them. */
+function holes({ letters }: PlacedText, layout: CaptionLayout, measure: MeasureText): string {
+  const [cx, cy] = [layout.middle?.x ?? layout.frameWidth / 2, layout.middle?.y ?? layout.frameHeight - layout.bottom];
+  const turn = (layout.angle * Math.PI) / 180;
+  const [sin, cos] = [Math.sin(turn), Math.cos(turn)];
+  const paths = letters.flatMap(({ text, font, size, left, base }) => {
+    const file = font.id === 'emoji' ? undefined : measure.file?.(font);
+    let x = left;
+    return [...text].map((part) => {
+      const code = part.codePointAt(0)!;
+      const from = x;
+      x += (file?.advance(code) ?? 0) * size;
+      return (
+        file?.outline(file.glyph(code), ([px, py]) => {
+          const [dx, dy] = [from + px * size - cx, base - py * size - cy];
+          return [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos];
+        }) ?? ''
+      );
+    });
+  });
+  return `\\iclip(${paths.filter(Boolean).join(' ')})`;
+}
+
+/** What `\blur` calls 1 is this many pixels of standard deviation. */
+const BLUR = 2 / Math.sqrt(Math.log(256));
+
+/** Bands of one colour each, which together look like a smooth change. Each comes with its `\clip`. */
+function bands(layout: CaptionLayout, height: number): { color: string; clip: string }[] {
+  if (!layout.gradient) return [{ color: layout.color, clip: '' }];
+  const { top, bottom } = gradientSpan(layout, height);
+  const count = Math.max(2, Math.min(32, Math.round(height / 2)));
+  const edge = (i: number) => (i === 0 ? 0 : i === count ? layout.frameHeight : Math.max(0, Math.min(layout.frameHeight, Math.round(top + ((bottom - top) * i) / count))));
+  return Array.from({ length: count }, (_, i) => ({
+    color: blendColors(layout.color, layout.gradient!, (i + 0.5) / count),
+    clip: `\\clip(0,${edge(i)},${layout.frameWidth},${edge(i + 1)})`,
+  }));
+}
+
+const EMOJI = /[\p{Extended_Pictographic}\p{RI}\u20e3]/u;
 
 /** The styles of one text. Three are needed when a box follows the spoken word, because the layers lie over each other. */
 interface EventStyles {
   text: string;
+  glow?: string;
   word?: string;
   box?: string;
 }
 
 /** One or more events for a cue: whatever cannot change inside an event starts a new one. */
-function events(cue: AssCaptionCue, layout: CaptionLayout, look: TextLook | undefined, styles: EventStyles, layer: number, measure?: MeasureText): string[] {
+function events(cue: AssCaptionCue, layout: CaptionLayout, stored: TextLook | undefined, styles: EventStyles, layer: number, measure?: MeasureText): string[] {
+  const look = stored && drawnLook(stored);
   const whole = cue.whole ?? cue;
   const length = whole.endSeconds - whole.startSeconds;
   const move = textMove(look, length);
   const plain = shownText(cue.text, look);
-  const ownLines = Boolean(measure && (move?.size || cue.marks?.length));
-  const text = ownLines ? broken(plain, layout, cue.marks, measure!) : plain;
+  const special = layout.gradient || layout.cutout || layout.curve || EMOJI.test(plain);
+  const own = measure && (move?.size || cue.marks?.length || special) ? broken(plain, layout, cue.marks, measure) : null;
+  const text = own?.text ?? plain;
+  const straight = RIGHT_TO_LEFT.test(plain);
+  const parts = own ? bands(layout, own.height) : [{ color: layout.color, clip: '' }];
   const byWord = look?.animation === 'words';
   const typing = look?.animation === 'typewriter' ? typingStep(text, length) : null;
   const letters = lettersOf(text.replace(/\s/g, '')).length;
@@ -152,11 +305,13 @@ function events(cue: AssCaptionCue, layout: CaptionLayout, look: TextLook | unde
     if (move?.off?.some(([a, b]) => local > a && local < b)) return [];
     /** Milliseconds since this event began, for a moment of the whole text. */
     const ms = (seconds: number) => Math.round((whole.startSeconds + seconds) * 1000) - start * 10;
-    let tags = layout.middle || move?.size ? `\\pos(${num(x)},${num(y)})` : '';
+    let tags = layout.middle || move?.size || layout.angle ? `\\pos(${num(x)},${num(y)})` : '';
     if (move?.from && ms(move.arrive!) > 0)
       tags = `\\move(${num(x + move.from.x * layout.frameWidth)},${num(y + move.from.y * layout.lineHeight)},${num(x)},${num(y)},${ms(0)},${ms(move.arrive!)})`;
+    // The soft copy moves and tilts like the text, but comes and goes at other times.
+    const place = tags;
     if (move && (move.fadeIn > 0 || move.fadeOut > 0)) {
-      const [a, b, c, d] = [ms(0), ms(move.fadeIn), ms(length - move.fadeOut), ms(length)];
+      const [a, b, c, d] = [ms(move.soft?.sharp ?? 0), ms(move.soft?.until ?? move.fadeIn), ms(length - move.fadeOut), ms(length)];
       if (cuts.length === 2 && a === 0 && d === (end - start) * 10) tags += `\\fad(${b},${d - c})`;
       else if (b > 0 || c < (end - start) * 10) tags += `\\fade(255,0,255,${a},${b},${c},${d})`;
     }
@@ -166,7 +321,7 @@ function events(cue: AssCaptionCue, layout: CaptionLayout, look: TextLook | unde
       const size = (value: number) => `\\fscx${num(value * 100)}\\fscy${num(value * 100)}`;
       tags += size(sizes[ahead - 1]![1]) + sizes.slice(ahead).map(([at, value], i) => `\\t(${ms(sizes[ahead - 1 + i]![0])},${ms(at)},${size(value)})`).join('');
     }
-    if (ownLines) tags += '\\q2';
+    if (own) tags += '\\q2';
 
     const current = times.filter((at) => at <= local).length - 1;
     const typed = typing ? Math.floor(local / typing + 1e-6) + 1 : Number.POSITIVE_INFINITY;
@@ -184,30 +339,68 @@ function events(cue: AssCaptionCue, layout: CaptionLayout, look: TextLook | unde
         })
         .replace(/\n/g, '\\N');
     };
-    const line = (style: string, over: number, more: string, words: string) =>
-      `Dialogue: ${layer + over},${assTimestamp(start / 100)},${assTimestamp(end / 100)},${style},,0,0,0,,${tags || more ? `{${tags}${more}}` : ''}${words}`;
-    const letterLine = line(
-      styles.text,
-      styles.word ? 2 : 0,
-      '',
+    const line = (style: string, over: number, more: string, words: string, all = tags) =>
+      `Dialogue: ${layer + over},${assTimestamp(start / 100)},${assTimestamp(end / 100)},${style},,0,0,0,,${all || more ? `{${all}${more}}` : ''}${words}`;
+    /** The letters. `base` is the colour of words without one of their own, and `flat` is one colour for all of them. */
+    const letterBody = (base: string, { flat = false, off = hide, pen = {} }: { flat?: boolean; off?: string; pen?: Pen } = {}) =>
       body((_, i, parts, shown) => {
         const own = markOf(cue.marks, i);
         const [seen, unseen] = [parts.slice(0, shown).join(''), parts.slice(shown).join('')];
-        const color = layout.highlight && i === current ? layout.highlight : own.color;
+        const color = flat ? undefined : layout.highlight && i === current ? layout.highlight : own.color;
+        const word = () => written(seen, layout, own, { measure, ...pen, ...(pen.color ? { color: color ?? base } : {}) });
         return (
-          (color && seen ? `{\\1c&H${bgr(color)}&}${written(seen, layout, own)}{\\1c&H${bgr(layout.color)}&}` : seen && written(seen, layout, own)) +
+          (color && seen ? `{\\1c&H${bgr(color)}&}${word()}{\\1c&H${bgr(base)}&}` : seen && word()) +
           // Everything after a hidden letter is hidden too, so it stays off for the rest of the event.
-          (unseen ? `{${hide}}${written(unseen, layout, own)}` : '')
+          (unseen ? `{${off}}${written(unseen, layout, own, { measure, ...pen, color: undefined })}` : '')
         );
-      }),
-    );
-    if (!styles.word) return [letterLine];
-    const boxes = styles.box ? [line(styles.box, 0, '\\1a&HFF&', body((word, i) => written(word, layout, markOf(cue.marks, i))))] : [];
+      });
+    if (own && layout.cutout && !straight) return [line(styles.text, 0, `\\1a&HFF&${holes(own, layout, measure!)}`, body((word, i) => written(word, layout, markOf(cue.marks, i), { measure, boxed: true })))];
+    if (own && layout.curve && !straight) {
+      const bent = bend(layout, own.widest, own.bases, own.height);
+      return ['', '\\bord0\\shad0'].flatMap((bare, over) =>
+        own.letters.map((letter) => {
+          const { x: px, y: py, angle } = bent.at(letter.left + letter.width / 2 - x, letter.base);
+          const low = Math.max(letter.size * letter.font.descent, letter.font.id === 'emoji' ? layout.fontSize * layout.font.descent : 0);
+          const color = layout.highlight && letter.word === current ? layout.highlight : (markOf(cue.marks, letter.word).color ?? layout.color);
+          const place = `\\an1\\pos(${num(px - letter.width / 2)},${num(py + low)})\\org(${num(px)},${num(py)})\\frz${num(-angle)}\\1c&H${bgr(color)}&${bare}`;
+          const pen: Pen = { measure, ...(over ? { color } : {}), edge: '' };
+          const text =
+            letter.font.id === 'emoji'
+              ? drawEmoji(letter.text, letter.font, letter.size, layout, pen)
+              : `{${fontTags(letter.font, letter.size)}}${escapeAss(letter.text)}`;
+          return line(styles.text, over, place, text, tags.replace(/\\pos\([^)]*\)/, ''));
+        }),
+      );
+    }
+    const boxed = Boolean(layout.box && !styles.box);
+    const edge = styles.box ? '\\bord0\\shad0' : undefined;
+    const letterLines = parts.map(({ color, clip }) => line(styles.text, styles.word ? 2 : 0, clip && `${clip}\\1c&H${bgr(color)}&`, letterBody(color, { pen: { color, boxed, edge } })));
+    if (styles.glow) {
+      const pen = { edge: `\\bord${num(layout.glow!.reach)}\\shad0` };
+      letterLines.unshift(line(styles.glow, 0, `\\blur${num(layout.glow!.blur / BLUR)}`, letterBody(layout.glow!.color, { flat: true, off: '\\alpha&HFF&', pen })));
+    }
+    const soft = move?.soft;
+    if (soft && ms(soft.until) > 0) {
+      const blur = (layout.fontSize * soft.blur) / BLUR;
+      const [begin, done] = [ms(0), ms(soft.until)];
+      const fade = `\\fade(255,0,0,${begin},${ms(soft.seen)},${done},${done})`;
+      // Without an edge, the blur works on the letters themselves.
+      const bare = `\\bord0\\shad0\\3a&HFF&\\4a&HFF&\\blur${num(blur)}\\t(${begin},${done},\\blur0)${own ? '\\q2' : ''}`;
+      const last = Math.min(end, stamp(whole.startSeconds + soft.until));
+      if (last > start)
+        letterLines.push(
+          ...parts.map(({ color, clip }) =>
+            line(styles.text, styles.word ? 2 : 0, `${bare}${clip && `${clip}\\1c&H${bgr(color)}&`}`, letterBody(color, { pen: { edge: '\\bord0\\shad0' } }), `${place}${fade}`).replace(assTimestamp(end / 100), assTimestamp(last / 100)),
+          ),
+        );
+    }
+    if (!styles.word) return letterLines;
+    const boxes = styles.box ? [line(styles.box, 0, '\\1a&HFF&', body((word, i) => written(word, layout, markOf(cue.marks, i), { measure, boxed: true })))] : [];
     const spoken = body((word, i, _, shown) => {
-      const own = written(word, layout, markOf(cue.marks, i));
+      const own = written(word, layout, markOf(cue.marks, i), { measure, boxed: true, edge: `\\bord${num(layout.highlightBox!.padding)}\\shad0` });
       return i === current && shown > 0 ? `{\\3a&H00&}${own}{\\3a&HFF&}` : own;
     });
-    return [...boxes, line(styles.word, 1, '\\alpha&HFF&', spoken), letterLine];
+    return [...boxes, line(styles.word, 1, '\\alpha&HFF&', spoken), ...letterLines];
   });
 }
 
@@ -216,7 +409,14 @@ export function buildAssDocument(tracks: AssCaptionTrack[], frame: FrameSize = {
   const { frameWidth, frameHeight } = captionLayout('clean_lower', frame);
   const styles = new Map<string, string>();
   const lines: string[] = [];
-  for (const track of tracks) {
+  const all = tracks.flatMap((track) => {
+    const cue = track.cues[0];
+    if (!track.graphic || !cue) return [track];
+    const { startSeconds, endSeconds } = cue.whole ?? cue;
+    const title = { startSeconds, durationSeconds: endSeconds - startSeconds, text: cue.text, style: track.style, graphic: track.graphic };
+    return graphicTracks(title, cue.startSeconds, cue.endSeconds, frame, measure ?? ((text) => text.length * 0.6));
+  });
+  for (const track of all) {
     const layout = layoutFor(track, frame);
     const nameOf = (drawn: CaptionLayout, key = JSON.stringify(drawn)) => {
       const plain = track.preset === 'hormozi_pop' ? 'Hormozi' : 'CleanLower';
@@ -225,13 +425,17 @@ export function buildAssDocument(tracks: AssCaptionTrack[], frame: FrameSize = {
       return line.slice('Style: '.length, line.indexOf(','));
     };
     const { highlightBox, box } = layout;
-    const names: EventStyles = !highlightBox
+    const base: EventStyles = !highlightBox
       ? { text: nameOf(layout, track.style || track.preset === 'title' ? undefined : track.preset) }
       : {
           ...(box ? { box: nameOf(layout) } : {}),
           word: nameOf({ ...layout, box: { ...highlightBox, opacity: 1 } }),
           text: nameOf(box ? { ...layout, box: null, outline: 0, shadow: 0 } : layout, box ? undefined : `${JSON.stringify(layout)} letters`),
         };
+    const names: EventStyles = layout.glow
+      ? { ...base, glow: nameOf({ ...layout, box: null, outline: layout.glow.reach, outlineColor: layout.glow.color, color: layout.glow.color, shadow: 0 }) }
+      : base;
+    if (track.shape) lines.push(`Dialogue: 3,${assTimestamp(track.shape.startSeconds)},${assTimestamp(track.shape.endSeconds)},${names.text},,0,0,0,,${track.shape.body}`);
     for (const cue of track.cues) lines.push(...events(cue, layout, track.style, names, track.preset === 'title' ? 3 : 0, measure));
   }
   return [
@@ -241,6 +445,8 @@ export function buildAssDocument(tracks: AssCaptionTrack[], frame: FrameSize = {
     `PlayResY: ${frameHeight}`,
     'ScaledBorderAndShadow: yes',
     'WrapStyle: 0',
+    // Colours follow the matrix of the video. Without this line FFmpeg takes the one of old television, and green turns dull.
+    'YCbCr Matrix: None',
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',

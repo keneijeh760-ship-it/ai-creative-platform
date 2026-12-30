@@ -35,6 +35,22 @@ describe('text, filters and transitions', () => {
     assert.deepEqual((await open().redo(PROJECT)).composition.titles, [styled, title(2)]);
   });
 
+  it('keeps a card with its times, and puts a grid of pictures on in one step', async () => {
+    const { store, open, set } = await setup();
+    const list = { ...title(1), text: 'First\nSecond', graphic: { id: 'list', bullets: 'tick', accent: '#5cf08a', times: [0.4, 1.4] } };
+    await set({ titles: [list] });
+    assert.deepEqual((await open().open(PROJECT)).composition.titles, [list]);
+    await assert.rejects(set({ titles: [{ ...list, graphic: { id: 'list', times: [-1] } }] }));
+
+    const before = await store.open(PROJECT);
+    const time = (numerator: number) => ({ numerator, denominator: 1 });
+    const actions = [0.25, 0.5, 0.75].map((x) => ({ type: 'InsertOnTop' as const, assetId: ASSET, start: time(2), inPoint: time(0), outPoint: time(3), layout: { x, y: 0.5, scale: 0.3 } }));
+    const done = await store.applyBatch(PROJECT, { baseRevision: before.revision, actions });
+    const on = done.composition.tracks.filter((track) => track.kind === 'VIDEO').flatMap((track) => track.clips.filter((clip) => clip.effects?.layout));
+    assert.deepEqual(on.map((clip) => clip.start), [time(2), time(2), time(2)]);
+    assert.deepEqual((await store.undo(PROJECT)).composition, before.composition);
+  });
+
   it('undoing another edit leaves the text alone', async () => {
     const { store, set, clipId } = await setup();
     await set({ titles: [title(1)] });

@@ -61,6 +61,18 @@ export const TextStyle = z
     highlightBox: HexColor.optional(),
     /** How many words of a caption show at a time. Left out, all of them do. */
     wordsShown: z.number().int().min(1).max(4).optional(),
+    /** Colour of a soft light around the letters. */
+    glow: HexColor.optional(),
+    /** Colour at the bottom of the text. It starts at the top with `color`. */
+    gradient: HexColor.optional(),
+    /** Extra room after each letter, as a share of the size of the letters. */
+    spacing: z.number().min(-0.1).max(1).optional(),
+    /** The letters are holes in the box, which show the video. */
+    cutout: z.boolean().optional(),
+    /** Bends the lines. Degrees of a circle that the widest one covers: above zero, its middle is higher than its ends. */
+    curve: z.number().min(-180).max(180).optional(),
+    /** Degrees, clockwise. */
+    angle: z.number().min(-180).max(180).optional(),
     /** Middle of the text, as a share of the frame. */
     position: z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) }).strict().optional(),
     animation: z.string().min(1).max(40).optional(),
@@ -83,6 +95,30 @@ export const TextMark = z
 export type TextMark = z.infer<typeof TextMark>;
 const TextMarks = z.array(TextMark).max(40);
 
+/** Turns a text into a mark that draws itself or a card that moves. The lines of the text are the words of the card. */
+export const TextGraphic = z
+  .object({
+    /** One of `graphics.ts`. Open text, so a project from a newer version still opens. */
+    id: z.string().min(1).max(40),
+    color: HexColor.optional(),
+    accent: HexColor.optional(),
+    /** Of the panel behind the words. */
+    opacity: z.number().min(0).max(1).optional(),
+    /** These three are shares of what the graphic starts out with. */
+    thickness: z.number().min(0.25).max(4).optional(),
+    width: z.number().min(0.2).max(3).optional(),
+    height: z.number().min(0.2).max(3).optional(),
+    angle: z.number().min(-180).max(180).optional(),
+    /** How long the drawing or the counting takes. */
+    drawSeconds: z.number().min(0).max(10).optional(),
+    bullets: z.string().min(1).max(40).optional(),
+    /** When each item comes, in seconds since the graphic appeared. */
+    times: z.array(z.number().nonnegative().max(3600)).max(12).optional(),
+    countFrom: z.number().min(-1e9).max(1e9).optional(),
+  })
+  .strict();
+export type TextGraphic = z.infer<typeof TextGraphic>;
+
 /** Text of its own on the video, at timeline times. */
 export const TextTitle = z
   .object({
@@ -92,6 +128,7 @@ export const TextTitle = z
     text: z.string().trim().min(1).max(300),
     style: TextStyle.optional(),
     marks: TextMarks.optional(),
+    graphic: TextGraphic.optional(),
   })
   .strict();
 export type TextTitle = z.infer<typeof TextTitle>;
@@ -386,6 +423,8 @@ export type ClipEffectsPatch = z.infer<typeof ClipEffectsPatch>;
 export const LocalTimelineEditAction = z.discriminatedUnion('type', [
   ...TimelineEditAction.options,
   z.object({ type: z.literal('SetEffects'), clipId: z.uuid(), effects: ClipEffectsPatch }).strict(),
+  /** 1 is normal. What comes after the clip on its tracks moves along. */
+  z.object({ type: z.literal('SetSpeed'), clipId: z.uuid(), speed: z.number().min(0.25).max(4) }).strict(),
   z
     .object({
       type: z.literal('InsertOnTop'),

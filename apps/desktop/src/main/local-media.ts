@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { basename, dirname, join, parse, resolve } from 'node:path';
+import { basename, dirname, extname, join, parse, resolve } from 'node:path';
 import {
   identitiesMatch,
   identityIsConfident,
@@ -17,6 +17,10 @@ import {
   AiSdkVisionDirector,
   type CachedAnswer,
   compileComposition,
+  DEFAULT_EXPORT,
+  exportExtension,
+  type ExportOptions,
+  forExport,
   compileLocalPreview,
   ensureProxy,
   extractWaveform,
@@ -883,8 +887,9 @@ export class LocalMediaStore {
     return this.saveCopy(entry.previewPath, 'local-edit-preview.mp4', parent);
   }
 
-  async startCompositionRender(projectId: string, revision: number, composition: CompositionView): Promise<LocalRenderJobView> {
+  async startCompositionRender(projectId: string, revision: number, project: CompositionView, options: ExportOptions = DEFAULT_EXPORT): Promise<LocalRenderJobView> {
     const assets = await this.bindings(projectId);
+    const composition = forExport(project, options);
     const renderTracks = composition.tracks.filter((track) => track.kind === 'VIDEO' || track.kind === 'AUDIO');
     const used = new Set(renderTracks.flatMap((track) => track.clips.flatMap((clip) => [clip.assetId, clip.effects?.audio?.cleanAssetId ?? []].flat())));
     for (const asset of [...assets]) if (used.has(asset.id)) await this.refreshBinding(asset);
@@ -907,10 +912,10 @@ export class LocalMediaStore {
       return finish({ status: 'FAILED', error: `Media is offline: ${names.join(', ')}. Relink it or remove its clips.` });
     }
     const fingerprint = createHash('sha256')
-      .update(JSON.stringify([RENDERER_VERSION, composition, [...byId.values()].map((asset) => [asset.id, asset.sha256]).sort()]))
+      .update(JSON.stringify([RENDERER_VERSION, options, composition, [...byId.values()].map((asset) => [asset.id, asset.sha256]).sort()]))
       .digest('hex')
       .slice(0, 24);
-    const outputPath = join(this.cacheDir, 'renders', fingerprint, 'composition.mp4');
+    const outputPath = join(this.cacheDir, 'renders', fingerprint, `composition.${exportExtension(options)}`);
     job.outputPath = outputPath;
     const succeed = () => finish({ status: 'SUCCEEDED', progress: 100, previewUrl: `acplocal://preview/${id}` });
     const snapshot = {
@@ -964,6 +969,8 @@ export class LocalMediaStore {
           snapshot,
           paths,
           outFile: outputPath,
+          quality: options.quality,
+          soundOnly: options.kind === 'SOUND',
           signal: controller.signal,
           onProgress: (progress) => (view.progress = Math.min(99, Math.max(view.progress, Math.floor(progress)))),
         });
@@ -1027,12 +1034,12 @@ export class LocalMediaStore {
     const job = this.renderJobs.get(id);
     if (!job || job.view.status !== 'SUCCEEDED') throw new Error('Local render is not ready');
     const name = await this.projectContext?.name(job.projectId).catch(() => '');
-    return this.saveCopy(job.outputPath, exportFileName(name ?? ''), parent);
+    return this.saveCopy(job.outputPath, exportFileName(name ?? '', extname(job.outputPath).slice(1)), parent);
   }
 
   /** Never returns the chosen path: absolute paths stay out of the renderer. */
   private async saveCopy(source: string, defaultPath: string, parent: BrowserWindow | null): Promise<{ saved: boolean; path: null }> {
-    const options = { defaultPath, filters: [{ name: 'MP4', extensions: ['mp4'] }] };
+    const options = { defaultPath, filters: [extname(source) === '.m4a' ? { name: 'M4A', extensions: ['m4a'] } : { name: 'MP4', extensions: ['mp4'] }] };
     const result = parent ? await dialog.showSaveDialog(parent, options) : await dialog.showSaveDialog(options);
     if (result.canceled || !result.filePath) return { saved: false, path: null };
     await this.copyExport(source, result.filePath);

@@ -22,6 +22,14 @@ const FONTS = [
   { family: 'EB Garamond Bold', weight: '700', url: () => new URL('../../media-local/fonts/EBGaramond-Bold.ttf', import.meta.url).href },
   { family: 'Noto Sans Mono SemiBold', weight: '600', url: () => new URL('../../media-local/fonts/NotoSansMono-SemiBold.ttf', import.meta.url).href },
   { family: 'Andika', weight: '700', url: () => new URL('../../media-local/fonts/Andika-Bold.ttf', import.meta.url).href },
+  { family: 'Rubik Distressed', weight: '400', url: () => new URL('../../media-local/fonts/RubikDistressed-Regular.ttf', import.meta.url).href },
+  { family: 'Protest Revolution', weight: '400', url: () => new URL('../../media-local/fonts/ProtestRevolution-Regular.ttf', import.meta.url).href },
+  { family: 'Rock Salt', weight: '400', url: () => new URL('../../media-local/fonts/RockSalt-Regular.ttf', import.meta.url).href },
+  { family: 'Special Elite', weight: '400', url: () => new URL('../../media-local/fonts/SpecialElite-Regular.ttf', import.meta.url).href },
+  { family: 'Poppins Bold Italic', weight: '700', url: () => new URL('../../media-local/fonts/Poppins-BoldItalic.ttf', import.meta.url).href },
+  { family: 'DM Serif Display Italic', weight: '400', url: () => new URL('../../media-local/fonts/DMSerifDisplay-Italic.ttf', import.meta.url).href },
+  { family: 'Instrument Serif Italic', weight: '400', url: () => new URL('../../media-local/fonts/InstrumentSerif-Italic.ttf', import.meta.url).href },
+  { family: 'ClipAide Emoji', weight: '400', url: () => new URL('../../media-local/fonts/ClipAideEmoji-Regular.ttf', import.meta.url).href },
 ];
 
 const loading = new WeakMap<FontFaceSet, Map<string, Promise<void>>>();

@@ -1,5 +1,5 @@
 import type { ClipEffects, CompositionView, MediaIndex, TextTitle, LocalTimelineEditAction } from '@acp/contracts';
-import type { FrameShapeId } from '@acp/media-local';
+import type { ExportOptions, FrameShapeId } from '@acp/media-local';
 import type { AgentApi, AppInfoApi, CaptionApi, CaptionSpeechApi, ClipTiming, LicenceApi, SpeechSetupApi } from '@acp/ui';
 
 /** Shape of `window.acp`, the only API the renderer gets from the preload script. */
@@ -168,7 +168,7 @@ export interface DesktopBridge {
   ): Promise<LocalEditProposalView>;
   compileLocalPreview(projectId: string, proposalId: string): Promise<{ previewUrl: string }>;
   exportLocalPreview(projectId: string, proposalId: string): Promise<{ saved: boolean; path: string | null }>;
-  renderLocalComposition(projectId: string, revision: number, composition: CompositionView): Promise<LocalRenderJobView>;
+  renderLocalComposition(projectId: string, revision: number, composition: CompositionView, options?: ExportOptions): Promise<LocalRenderJobView>;
   getLocalRenderJob(jobId: string): Promise<LocalRenderJobView | null>;
   cancelLocalRender(jobId: string): Promise<void>;
   exportLocalRender(jobId: string): Promise<{ saved: boolean; path: string | null }>;

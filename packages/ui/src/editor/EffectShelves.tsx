@@ -49,7 +49,7 @@ function TextShelf({ visuals }: { visuals: Visuals }) {
                     {
                       fontFamily: `"${font.family}"`,
                       fontWeight: font.weight,
-                      color: style.color ?? '#fff',
+                      color: style.cutout ? '#111' : (style.color ?? '#fff'),
                       textTransform: style.upperCase ? 'uppercase' : undefined,
                       '--edge': style.box ? 'transparent' : (style.outline?.color ?? '#000'),
                       '--box': style.box?.color ?? 'transparent',

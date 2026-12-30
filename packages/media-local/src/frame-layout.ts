@@ -3,7 +3,7 @@
  * browser export must all give the same answer.
  */
 import { FONT_CHARACTERS } from './font-coverage';
-import { TEXT_FONTS, type TextFont } from './text-fonts';
+import { EMOJI_FONT, TEXT_FONTS, type TextFont } from './text-fonts';
 
 export { TEXT_FONTS, type TextFont };
 
@@ -58,6 +58,12 @@ export interface TextLook {
   highlight?: string;
   highlightBox?: string;
   wordsShown?: number;
+  glow?: string;
+  gradient?: string;
+  spacing?: number;
+  angle?: number;
+  cutout?: boolean;
+  curve?: number;
   position?: { x: number; y: number };
   animation?: string;
 }
@@ -66,6 +72,7 @@ export const TEXT_ANIMATIONS = [
   { id: 'fade', label: 'Fade' },
   { id: 'rise', label: 'Rise' },
   { id: 'slide', label: 'Slide in' },
+  { id: 'blur', label: 'Blur in' },
   { id: 'pop', label: 'Pop' },
   { id: 'stomp', label: 'Stomp' },
   { id: 'flicker', label: 'Flicker' },
@@ -84,12 +91,15 @@ export interface TextMove {
   size?: readonly (readonly [number, number])[];
   /** When it is out, like a lamp that fails. At most two in a second, because faster flashes can make people ill. */
   off?: readonly (readonly [number, number])[];
+  /** A soft copy of the letters lies over the text and gets sharp until `until`. The text itself comes in from `sharp` on. */
+  soft?: { blur: number; seen: number; sharp: number; until: number };
 }
 
 const MOVES: Record<string, TextMove> = {
   fade: { fadeIn: 0.25, fadeOut: 0.25 },
   rise: { fadeIn: 0.25, fadeOut: 0.25, from: { x: 0, y: 0.6 }, arrive: 0.25 },
   slide: { fadeIn: 0.25, fadeOut: 0.25, from: { x: -0.25, y: 0 }, arrive: 0.25 },
+  blur: { fadeIn: 0, fadeOut: 0.25, soft: { blur: 0.25, seen: 0.15, sharp: 0.25, until: 0.45 } },
   pop: { fadeIn: 0.08, fadeOut: 0, size: [[0, 0.4], [0.14, 1.14], [0.24, 1]] },
   stomp: { fadeIn: 0.12, fadeOut: 0, size: [[0, 2.4], [0.16, 1], [0.2, 1.07], [0.25, 1]] },
   flicker: { fadeIn: 0, fadeOut: 0, off: [[0.1, 0.18], [0.36, 0.48]] },
@@ -107,11 +117,16 @@ export function textMove(look: TextLook | undefined, length: number): TextMove |
     ...(move.arrive ? { arrive: move.arrive * k } : {}),
     ...(move.size ? { size: times(move.size, false) } : {}),
     ...(move.off ? { off: times(move.off, true) } : {}),
+    ...(move.soft ? { soft: { blur: move.soft.blur, seen: move.soft.seen * k, sharp: move.soft.sharp * k, until: move.soft.until * k } } : {}),
   };
 }
 
-/** One letter with its marks. Typing never shows half of one. */
-const LETTERS = /\P{M}(?:\p{M}|\u200d)*|\p{M}+/gu;
+const PICTURE = '\\p{Extended_Pictographic}(?:\\ufe0e|\\ufe0f|\\p{EMod})?[\\u{e0020}-\\u{e007f}]*';
+/** A flag, a number in a box, or a picture that can be joined from several. */
+const EMOJI = `\\p{RI}\\p{RI}|[0-9#*]\\ufe0f?\\u20e3|${PICTURE}(?:\\u200d${PICTURE})*`;
+const ONE_EMOJI = new RegExp(`^(?:${EMOJI})$`, 'u');
+/** One letter with its marks, or one emoji. Typing never shows half of one. */
+const LETTERS = new RegExp(`${EMOJI}|\\P{M}(?:\\p{M}|\\u200d)*|\\p{M}+`, 'gu');
 export const lettersOf = (text: string): string[] => text.match(LETTERS) ?? [];
 
 /** Seconds between two letters of the typewriter, in whole hundredths. Long texts are typed faster, to be read in time. */
@@ -144,8 +159,27 @@ export interface CaptionLayout {
   highlight: string | null;
   /** Behind the word that is being said. */
   highlightBox: { color: string; padding: number } | null;
+  /** Light around letters without a box: how far it reaches past them, and how soft it is (the standard deviation of the blur). */
+  glow: { color: string; reach: number; blur: number } | null;
+  /** Colour at the bottom of the text. */
+  gradient: string | null;
+  spacing: number;
+  /** Degrees, clockwise, about the point the text is placed by. */
+  angle: number;
+  cutout: boolean;
+  /** Degrees that the widest line covers. */
+  curve: number;
   /** Middle of the text on the same frame. Null puts it `bottom` above the lower edge. */
   middle: { x: number; y: number } | null;
+}
+
+/** Leaves out what cannot be drawn together with holes or with bent lines. */
+export function drawnLook(look: TextLook): TextLook {
+  if (!look.cutout && !look.curve) return look;
+  const { cutout, curve, box, highlight, highlightBox: _box, gradient: _gradient, glow: _glow, angle, animation, ...rest } = look;
+  const still = { ...rest, ...(animation === 'fade' ? { animation } : {}) };
+  if (cutout) return { ...still, cutout, ...(angle ? { angle } : {}), box: box ?? { color: '#ffffff', opacity: 1 } };
+  return { ...still, curve, ...(highlight ? { highlight } : {}) };
 }
 
 const CAPTION_STYLES = {
@@ -166,7 +200,8 @@ export function textFont(id: string | undefined, preset: CaptionStyle = 'hormozi
   return TEXT_FONTS.find((font) => font.id === id) ?? TEXT_FONTS.find((font) => font.id === CAPTION_STYLES[preset].font)!;
 }
 
-export function captionLayout(preset: CaptionStyle, frame: FrameSize, look: TextLook = {}): CaptionLayout {
+export function captionLayout(preset: CaptionStyle, frame: FrameSize, stored: TextLook = {}): CaptionLayout {
+  const look = drawnLook(stored);
   const style = CAPTION_STYLES[preset];
   const own = textFont(undefined, preset);
   const font = textFont(look.font, preset);
@@ -196,6 +231,12 @@ export function captionLayout(preset: CaptionStyle, frame: FrameSize, look: Text
     box: look.box ? { ...look.box, padding: fontSize * 0.2 } : null,
     highlight: look.highlight ?? null,
     highlightBox: look.highlightBox ? { color: look.highlightBox, padding: fontSize * 0.12 } : null,
+    glow: look.glow && !look.box ? { color: look.glow, reach: fontSize * 0.09, blur: fontSize * 0.13 } : null,
+    gradient: look.gradient ?? null,
+    spacing: fontSize * (look.spacing ?? 0),
+    angle: look.angle ?? 0,
+    cutout: look.cutout ?? false,
+    curve: look.curve ?? 0,
     middle: look.position ? { x: look.position.x * frameWidth, y: look.position.y * frameHeight } : null,
   };
 }
@@ -340,26 +381,26 @@ export function wrapCaption(text: string, maxWidth: number, measure: (line: stri
 
 /** Fills each line, then moves single words down while that makes two neighbouring lines more equal. */
 export function wrapWords<Word>(words: readonly Word[], maxWidth: number, width: (line: Word[]) => number): Word[][] {
-    const lines: Word[][] = [[]];
-    for (const word of words) {
-      const line = lines[lines.length - 1]!;
-      if (line.length > 0 && width([...line, word]) > maxWidth) lines.push([word]);
-      else line.push(word);
+  const lines: Word[][] = [[]];
+  for (const word of words) {
+    const line = lines[lines.length - 1]!;
+    if (line.length > 0 && width([...line, word]) > maxWidth) lines.push([word]);
+    else line.push(word);
+  }
+  for (let moved = true; moved; ) {
+    moved = false;
+    for (let i = 0; i + 1 < lines.length; i++) {
+      const [upper, lower] = [lines[i]!, lines[i + 1]!];
+      if (upper.length < 2) continue;
+      const shorter = upper.slice(0, -1);
+      const longer = [upper[upper.length - 1]!, ...lower];
+      if (Math.abs(width(shorter) - width(longer)) >= Math.abs(width(upper) - width(lower))) continue;
+      lines[i] = shorter;
+      lines[i + 1] = longer;
+      moved = true;
     }
-    for (let moved = true; moved; ) {
-      moved = false;
-      for (let i = 0; i + 1 < lines.length; i++) {
-        const [upper, lower] = [lines[i]!, lines[i + 1]!];
-        if (upper.length < 2) continue;
-        const shorter = upper.slice(0, -1);
-        const longer = [upper[upper.length - 1]!, ...lower];
-        if (Math.abs(width(shorter) - width(longer)) >= Math.abs(width(upper) - width(lower))) continue;
-        lines[i] = shorter;
-        lines[i + 1] = longer;
-        moved = true;
-      }
-    }
-    return lines;
+  }
+  return lines;
 }
 
 const covered = new Map<string, Set<number>>();
@@ -386,12 +427,21 @@ export const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
  */
 export function fontRuns(text: string, font: TextFont): { text: string; font: TextFont }[] {
   if (RIGHT_TO_LEFT.test(text)) return [{ text, font }];
+  const emoji = (letter: string, codes: number[]) =>
+    ONE_EMOJI.test(letter) && !letter.includes('\ufe0e') && charactersOf('emoji').has(codes[0]!) && (letter.includes('\ufe0f') || codes.length > 1 || !charactersOf(font.id).has(codes[0]!));
   const byId = (id: string) => TEXT_FONTS.find((item) => item.id === id)!;
   const order: TextFont[] = [...new Set<TextFont>([font, byId(font.like), byId(byId(font.like).like), ...TEXT_FONTS])];
   const runs: { text: string; font: TextFont }[] = [];
   for (const letter of lettersOf(text)) {
     const codes = [...letter].map((part) => part.codePointAt(0)!);
     const last = runs.at(-1);
+    if (emoji(letter, codes)) {
+      // The font names its pictures without the mark that asks for colour.
+      const picture = letter.replaceAll('\ufe0f', '');
+      if (last?.font === EMOJI_FONT) last.text += picture;
+      else runs.push({ text: picture, font: EMOJI_FONT });
+      continue;
+    }
     const has = (item: TextFont) => codes.every((code) => code < 0x20 || charactersOf(item.id).has(code));
     const drawn = /\s/.test(letter) ? (last?.font ?? font) : (order.find(has) ?? font);
     if (last?.font === drawn) last.text += letter;
@@ -408,6 +458,46 @@ export function wordRuns(layout: CaptionLayout, word: string, look: Omit<WordMar
   return fontRuns(word, markedFont(look.font, layout.font)).map((run) => ({ ...run, size: runFontSize(layout, run.font) * (look.size ?? 1) }));
 }
 const markedFont = (id: string | undefined, font: TextFont) => TEXT_FONTS.find((item) => item.id === id) ?? font;
+
+/**
+ * Where the colour of a text begins and ends. It stays in place on the frame while the text moves, because FFmpeg cannot
+ * move it along.
+ */
+export function gradientSpan(layout: CaptionLayout, height: number): { top: number; bottom: number } {
+  const top = layout.middle ? layout.middle.y - height / 2 : layout.frameHeight - layout.bottom - height;
+  return { top, bottom: top + height };
+}
+
+/** Where the letters of bent lines go. */
+export interface Bend {
+  /** Middle of the lower edge of a letter, on its line, and how far it turns. `along` is counted from the middle of the line. */
+  at(along: number, base: number): { x: number; y: number; angle: number };
+}
+
+/** `bases` are where the lines would lie if they were straight. The block stays about its middle. */
+export function bend(layout: CaptionLayout, widest: number, bases: readonly number[], height: number): Bend {
+  const total = (layout.curve * Math.PI) / 180;
+  const up = Math.sign(total);
+  // Tighter than this, the inner line would turn over itself.
+  const radius = Math.max(widest / Math.abs(total), height * 1.2);
+  const spread = Math.min(Math.abs(total), widest / radius);
+  const middle = layout.middle?.x ?? layout.frameWidth / 2;
+  const first = bases[0] ?? 0;
+  const lift = (radius * (1 - Math.cos(spread / 2))) / 2;
+  const center = first + up * (radius - lift);
+  return {
+    at(along, base) {
+      const own = radius - up * (base - first);
+      const turn = along / own;
+      return { x: middle + own * Math.sin(turn), y: center - up * own * Math.cos(turn), angle: (up * turn * 180) / Math.PI };
+    },
+  };
+}
+
+export function blendColors(from: string, to: string, share: number): string {
+  const part = (color: string, at: number) => Number.parseInt(color.slice(at, at + 2), 16);
+  return `#${[1, 3, 5].map((at) => Math.round(part(from, at) + (part(to, at) - part(from, at)) * share).toString(16).padStart(2, '0')).join('')}`;
+}
 
 /** Every font a text needs. */
 export function fontsFor(text: string, look: TextLook | undefined, font: TextFont, marks?: readonly WordMark[]): TextFont[] {

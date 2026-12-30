@@ -27,6 +27,7 @@ import {
   withLinks,
   withTitles,
 } from './local-timeline-ops';
+import { applySpeed } from './local-speed';
 
 const MAX_ACTIONS = 40;
 /** Quietest gain the contract allows. Used on a picture clip once its sound plays from a detached audio clip. */
@@ -83,6 +84,7 @@ const ACTION_LABELS: Record<LocalTimelineEditAction['type'], string> = {
   SetLCut: 'L-cut',
   ApplyPrimitive: 'apply effect',
   SetEffects: 'change look',
+  SetSpeed: 'change speed',
   InsertOnTop: 'put on top',
   AddText: 'add text',
   RemoveText: 'remove text',
@@ -140,6 +142,8 @@ function applyEditAction(
       return applyPrimitive(content, action);
     case 'SetEffects':
       return applyEffectsPatch(content, action);
+    case 'SetSpeed':
+      return applySpeed(content, action);
     case 'InsertOnTop': {
       const { assetId, start, inPoint, outPoint, layout } = action;
       const added = applyAddClip(content, { assetId, trackKind: 'VIDEO', trackRole: 'BROLL', start, inPoint, outPoint }, createId);

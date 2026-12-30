@@ -191,7 +191,7 @@ const SOUNDS = {
     [sweep(3, (t) => 311 + 3 * Math.sin(2 * Math.PI * 5 * t), (t) => (t / 3) ** 2 * attack(3 - t, 0.5)), 0.22]),
   explosion: () => mix(2.2,
     [wind(2.2, (t) => 90 + 1500 * decay(t, 0.16), 0.7, (t) => attack(t, 0.002) * decay(t, 0.45), 73), 1.4],
-    [saturate(sweep(1.4, (t) => 34 + 80 * decay(t, 0.07), (t) => attack(t, 0.002) * decay(t, 0.35)), 3)]),
+    [saturate(sweep(1.9, (t) => 34 + 80 * decay(t, 0.07), (t) => attack(t, 0.002) * decay(t, 0.35) * attack(1.9 - t, 0.6)), 3)]),
   rimshot: () => mix(1.5, ...[[0, 1], [0.17, 0.9]].flatMap(([at, gain]) => [
     [sweep(0.2, (t) => 175 + 90 * decay(t, 0.015), (t) => attack(t, 0.001) * decay(t, 0.05)), gain, at],
     [wind(0.16, () => 2300, 0.7, (t) => attack(t, 0.001) * decay(t, 0.04), 79 + at * 100), gain * 0.7, at],

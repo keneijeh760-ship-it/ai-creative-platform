@@ -45,7 +45,7 @@ export const PLANNER_HELP =
 const NEUTRAL: Color = { brightness: 0, contrast: 1, saturation: 1 };
 const VERB =
   '(?:please )?(?:also )?(?:keep|remove|delete|erase|cut|split|slice|trim|shorten|extend|lengthen|move|shift|add|insert|put|place|append|brighten|darken|increase|' +
-  'decrease|boost|reduce|lower|raise|desaturate|make|apply|use|play|write|blur|fade|pan|shake|overlay|zoom|punch|set|reorder|order|sort|arrange|reverse|duck|mute|tighten|close|drop|turn|get rid)';
+  'speed|slow|decrease|boost|reduce|lower|raise|desaturate|make|apply|use|play|write|blur|fade|pan|shake|overlay|zoom|punch|set|reorder|order|sort|arrange|reverse|duck|mute|tighten|close|drop|turn|get rid)';
 const TIME =
   '(?:\\d+:\\d{1,2}(?:\\.\\d+)?|\\d+(?:\\.\\d+)?\\s*(?:milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|m|frames?)?)(?![\\w%:.]*[\\w%])';
 const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
@@ -178,6 +178,7 @@ class Planner {
 
   private planClause(text: string): TimelinePlan {
     const has = (pattern: string) => new RegExp(pattern).test(text);
+    if (/\bspeed\b|\bslow (?:\S+ ){0,4}down\b|\bslow[ -]?mo(?:tion)?\b|\b(?:slower|faster)\b/.test(text)) return this.speed(text);
     const effect = this.effectClause(text);
     if (effect) return effect;
     if (/\b(?:silences?|silent|dead air|pauses?|quiet (?:parts?|bits?|sections?))\b/.test(text))
@@ -328,6 +329,37 @@ class Planner {
         const room = Math.min(clip.durationSeconds, this.clipBefore(before.track, clip)!.durationSeconds);
         return { transitionIn: { id, seconds: Math.max(0.05, Math.min(wanted, room)) } };
       }),
+    };
+  }
+
+  private speed(text: string): TimelinePlan {
+    if (/\b(?:ramp|gradual\w*|slowly)\b/.test(text)) throw new EditRequestError('I cannot change the speed little by little. Split the clip and give each part its own speed.');
+    const all = /\b(?:all|every|each|everything|whole (?:video|timeline))\b/.test(text);
+    const chosen = this.namedClip(text) ?? this.selected();
+    const main = [...this.needMainTrack().clips].sort((a, b) => a.startSeconds - b.startSeconds);
+    const picked = all ? main.map((clip) => ({ track: this.needMainTrack(), clip })) : chosen ? [chosen] : main.length === 1 ? [{ track: this.needMainTrack(), clip: main[0]! }] : [];
+    if (picked.length === 0) throw new EditRequestError('Select the clip whose speed should change, or name its file.');
+    const targets = picked.filter(({ clip }) => clip.speed !== 0 && this.assets.find((asset) => asset.id === clip.assetId)?.kind !== 'IMAGE');
+    if (targets.length === 0) throw new EditRequestError('A picture or a still frame has no speed. Change its length instead.');
+    for (const { track } of targets) this.unlocked(track);
+    const slower = /\bslow/.test(text);
+    const times = /(\d+(?:\.\d+)?) ?(?:x\b|times\b)/.exec(text)?.[1];
+    const percent = /(\d+(?:\.\d+)?) ?(?:%|percent)/.exec(text)?.[1];
+    const by = /\bby (?:\d+(?:\.\d+)?) ?(?:%|percent)/.test(text);
+    let speed: number;
+    if (/\b(?:normal|original|usual|reset)\b/.test(text)) speed = 1;
+    else if (/\bhalf\b/.test(text)) speed = 0.5;
+    else if (/\b(?:double|twice)\b/.test(text)) speed = slower ? 0.5 : 2;
+    else if (times) speed = slower && Number(times) > 1 ? 1 / Number(times) : Number(times);
+    else if (percent) speed = by ? 1 + (slower ? -1 : 1) * (Number(percent) / 100) : Number(percent) / 100;
+    else if (slower) speed = 0.5;
+    else if (/\b(?:faster|speed (?:\S+ ){0,3}up|increase|raise)\b/.test(text)) speed = 1.5;
+    else throw new EditRequestError('Say how fast, for example "slow it down to 50%" or "make it 2x faster".');
+    if (!(speed >= 0.25 && speed <= 4)) throw new EditRequestError('The speed can be from 0.25 to 4 times the normal speed.');
+    speed = Math.round(speed * 1000) / 1000;
+    return {
+      summary: `Plays ${targets.length === 1 ? `"${this.nameOf(targets[0]!.clip)}"` : plural(targets.length, 'clip')} at ${speed === 1 ? 'normal speed' : `${speed}x speed`}.`,
+      actions: targets.map(({ clip }) => ({ type: 'SetSpeed', clipId: clip.id, speed })),
     };
   }
 

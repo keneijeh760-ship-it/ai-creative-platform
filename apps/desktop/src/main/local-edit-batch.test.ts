@@ -508,6 +508,20 @@ describe('durability', () => {
     assert.equal(sec(clipOf(await store.undo(PROJECT), clipId).duration), 10);
   });
 
+  it('changes the speed of a clip with its sound in one step, and what follows moves along', async () => {
+    const { store, add, batch, linkedPair } = await setup();
+    const { videoId, audioId } = await linkedPair({ start: r(0), inPoint: r(1), duration: r(4) });
+    const nextId = await add({ start: r(4), duration: r(2) });
+    const before = await store.open(PROJECT);
+    await batch([{ type: 'SetSpeed', clipId: videoId, speed: 0.5 }]);
+    const slow = await store.open(PROJECT);
+    assert.deepEqual([videoId, audioId].map((id) => [sec(clipOf(slow, id).duration), clipOf(slow, id).effects?.speed]), [[8, 0.5], [8, 0.5]]);
+    assert.equal(sec(clipOf(slow, nextId).start), 8);
+    assert.deepEqual(timeline(await store.undo(PROJECT)), timeline(before));
+    const pictureId = await add({ assetId: IMAGE, start: r(20) });
+    await assert.rejects(() => batch([{ type: 'SetSpeed', clipId: pictureId, speed: 2 }]), fails('INVALID_INPUT', /picture has no speed/));
+  });
+
   it('notices a journal changed outside the running store', async () => {
     const { dir, store, add } = await setup();
     await add();

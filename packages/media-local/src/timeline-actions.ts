@@ -263,6 +263,26 @@ export function validateTimelineActions(
           fail('a transition needs a clip that ends where this one starts.');
         break;
       }
+      case 'SetSpeed': {
+        const { track, clip } = need(action.clipId);
+        if (!(action.speed >= 0.25 && action.speed <= 4)) fail('the speed must be 0.25 to 4.');
+        if (clip.speed === 0) fail('a still frame has no speed.');
+        if (assets.find((asset) => asset.id === clip.assetId)?.kind === 'IMAGE') fail('a picture has no speed.');
+        const partner = clip.linkedClipId ? findTimelineClip(draft, clip.linkedClipId) : null;
+        const end = clipEnd(clip);
+        const members = partner ? [clip, partner.clip] : [clip];
+        const lead = clip.startSeconds;
+        for (const member of members) {
+          const change = (member.speed ?? 1) / action.speed;
+          member.startSeconds = lead + (member.startSeconds - lead) * change;
+          member.durationSeconds *= change;
+          member.speed = action.speed;
+        }
+        const by = clipEnd(clip) - end;
+        for (const moved of new Set([track, ...(partner ? [partner.track] : [])]))
+          for (const item of moved.clips) if (!members.includes(item) && item.startSeconds >= end - EPSILON) item.startSeconds += by;
+        break;
+      }
       case 'InsertOnTop': {
         const asset = assets.find((item) => item.id === action.assetId) ?? fail(`media ${action.assetId} is not in this project.`);
         if (asset.kind === 'AUDIO') fail(`${asset.fileName} has no picture.`);

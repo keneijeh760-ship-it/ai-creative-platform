@@ -11,9 +11,15 @@ export const TITLE_PRESETS: readonly { id: string; label: string; text: string; 
   { id: 'elegant', label: 'Elegant', text: 'Our story', style: { font: 'serif', size: 1.7, outline: { color: '#000000', width: 0 }, animation: 'fade' } },
   { id: 'hook', label: 'Hook', text: 'Wait for it', style: { font: 'bangers', size: 2, color: '#ffe14d', outline: { color: '#111111', width: 1.5 }, animation: 'pop' } },
   { id: 'stamp', label: 'Stamp', text: 'Sold out', style: { font: 'bebas', size: 2.2, upperCase: true, color: '#ef4b4b', outline: { color: '#ffffff', width: 1 }, animation: 'stomp' } },
-  { id: 'typed', label: 'Typed', text: 'Day one', style: { font: 'mono', size: 1.2, outline: { color: '#000000', width: 0.5 }, animation: 'typewriter' } },
+  { id: 'typed', label: 'Typed', text: 'Day one', style: { font: 'typewriter', size: 1.2, outline: { color: '#000000', width: 0.5 }, animation: 'typewriter' } },
   { id: 'script', label: 'Script', text: 'With love', style: { font: 'vibes', size: 1.9, outline: { color: '#000000', width: 0.4 }, animation: 'fade' } },
   { id: 'glow', label: 'Bright edge', text: 'Watch this', style: { font: 'unbounded', size: 1.3, outline: { color: '#e0218a', width: 2 }, animation: 'rise' } },
+  { id: 'neon', label: 'Neon', text: 'Open late', style: { font: 'poppins', size: 1.8, outline: { color: '#e0218a', width: 0.4 }, glow: '#ff2bd6', animation: 'flicker' } },
+  { id: 'sunset', label: 'Two colors', text: 'Golden hour', style: { font: 'anton', size: 2.2, color: '#ffe14d', gradient: '#e0218a', outline: { color: '#111111', width: 0.5 }, animation: 'blur' } },
+  { id: 'rough', label: 'Rough', text: 'ROAD TRIP', style: { font: 'distressed', size: 2.2, outline: { color: '#000000', width: 0 }, animation: 'pop' } },
+  { id: 'slant', label: 'Italic', text: 'Part one', style: { font: 'instrument', size: 2, outline: { color: '#000000', width: 0 }, animation: 'blur' } },
+  { id: 'window', label: 'See-through', text: 'SUMMER', style: { font: 'anton', size: 3, spacing: 0.04, cutout: true, box: { color: '#ffffff', opacity: 1 } } },
+  { id: 'arch', label: 'Bent', text: 'Best day ever', style: { font: 'poppins', size: 1.6, curve: 90 } },
 ];
 
 export const CAPTION_LOOKS: readonly { id: string; label: string; style: TextStyle | undefined }[] = [

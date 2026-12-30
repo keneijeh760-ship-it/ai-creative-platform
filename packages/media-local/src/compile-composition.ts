@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 import { type AssCaptionTrack, buildAssDocument, captionFamilies } from './captions-ass';
+import type { Graphic } from './graphics';
 import { captionMeasure, copyCaptionFonts } from './caption-fonts';
+import type { ExportQuality } from './export-options';
 import { FfmpegCancelledError, runFfmpeg } from './ffmpeg';
 import { shownParts, type TextLook, type TextPart, type WordMark } from './frame-layout';
 import { getMediaEngine } from './native-engine';
@@ -22,8 +24,22 @@ import {
   keyframeAt,
   type LookSettings,
   lookMatrix,
+  CARD_ENDS,
+  focusAt,
   FRAME_DETAIL,
   framePicture,
+  GLITCH,
+  glitchAt,
+  glitchNumbers,
+  GLOW,
+  glowLight,
+  GRAIN,
+  grainPicture,
+  lightPicture,
+  LIGHTS,
+  maskPicture,
+  placeAt,
+  smearAt,
   motionOf,
   type Motion,
   type Move,
@@ -79,6 +95,8 @@ export interface CompositionTitle {
   text: string;
   style?: TextLook;
   marks?: WordMark[];
+  /** Makes a mark or a card of it. */
+  graphic?: Graphic;
 }
 
 export interface CompositionClipSnapshot {
@@ -326,11 +344,11 @@ function emptyPicture(name: string, { width, height, rate }: Canvas, frames: num
 }
 
 /** Moves a full picture with FFmpeg expressions. Lengths are shares of the frame. */
-function shifted(from: string, to: string, canvas: Canvas, frames: number, solid: boolean, { x = '0', y = '0', scale }: { x?: string; y?: string; scale?: string }): string[] {
+function shifted(from: string, to: string, canvas: Canvas, frames: number, solid: boolean, { x = '0', y = '0', scale, turn }: { x?: string; y?: string; scale?: string; /** In degrees. */ turn?: string }): string[] {
   const size = scale ? `,scale=w='max(2,round(${canvas.width}*${scale}))':h='max(2,round(${canvas.height}*${scale}))':eval=frame` : '';
   return [
     // The colours first: with a format after a changing size, FFmpeg adds a scaler that keeps the size of the first frame.
-    `[${from}]format=${solid ? 'yuv444p' : 'yuva444p'}${size}[${to}s]`,
+    `[${from}]format=${solid ? 'yuv444p' : 'yuva444p'}${turn ? `,rotate=a='${turn}*PI/180':c=black@0` : ''}${size}[${to}s]`,
     emptyPicture(`${to}c`, canvas, frames, solid ? 1 : 0),
     `[${to}c][${to}s]overlay=x='round((W-w)/2+W*(${x}))':y='round((H-h)/2+H*(${y}))':eval=frame:format=yuv444:eof_action=pass[${to}]`,
   ];
@@ -338,7 +356,10 @@ function shifted(from: string, to: string, canvas: Canvas, frames: number, solid
 
 /** `offset` is the number of the first frame here, counted from the start of the move. */
 function moveChains(from: string, to: string, move: Move, offset: number, length: number, canvas: Canvas, frames: number): string[] {
-  const e = easedProgress(offset, length, canvas.rate);
+  const share = `clip((${frameNow(canvas.rate)}+${offset})/${length},0,1)`;
+  const card = move.card && `clip(min(${share},1-${share})/${CARD_ENDS},0,1)`;
+  const slide = `clip((${share}-${CARD_ENDS})/${1 - 2 * CARD_ENDS},0,1)`;
+  const e = move.card ? `(${slide}*${slide}*(3-2*${slide}))` : easedProgress(offset, length, canvas.rate);
   const chains: string[] = [];
   let at = from;
   const next = (made: (name: string) => string[]) => {
@@ -357,13 +378,15 @@ function moveChains(from: string, to: string, move: Move, offset: number, length
     const pushed = at;
     next((name) => shifted(pushed, name, canvas, frames, false, { [axis]: `${back}${away}` }));
   }
-  if (move.x || move.y || move.scale) {
+  const scale = card ? `(1-${1 - move.card!.scale}*${card}*${card}*(3-2*${card}))` : move.scale && along(move.scale, e);
+  if (move.x || move.y || scale || move.turn) {
     const source = at;
     next((name) =>
       shifted(source, name, canvas, frames, false, {
         ...(move.x ? { x: along(move.x, e) } : {}),
         ...(move.y ? { y: along(move.y, e) } : {}),
-        ...(move.scale ? { scale: along(move.scale, e) } : {}),
+        ...(scale ? { scale } : {}),
+        ...(move.turn ? { turn: along(move.turn, e) } : {}),
       }),
     );
   }
@@ -423,24 +446,51 @@ interface OpacityFiles {
   flashes: { color: string; file: string; first: number }[];
   /** A grey picture of what a mask shows. */
   mask: string | null;
+  /** Blur of transitions and of a changing focus, for every frame. */
+  smear: string | null;
+  glitch: string | null;
+  grain: string | null;
+  /** One for each of `LIGHTS`. */
+  lights: (string | null)[];
+  /** Grey pictures of round corners or a growing circle, one for every frame of a transition. */
+  cards: { arrives: string | null; leaves: string | null };
   /** A picture of the border and shadow, with how far it goes beyond the clip. */
   rim: { file: string; margin: number } | null;
 }
 
 const opacityFilter = (name: string, first: number) => `colorchannelmixer@${name}=aa=${first.toFixed(4)}`;
 
-function opacityCommands(name: string, frames: number, rate: FrameRate, valueAt: (frame: number) => number): string {
+/** Settings of a filter that change with the frames, for `sendcmd`. */
+function commands(frames: number, rate: FrameRate, settingsAt: (frame: number) => string): string {
   let last = '';
   const lines: string[] = [];
   for (let n = 0; n < frames; n++) {
-    const value = clamp(valueAt(n), 0, 1).toFixed(4);
-    if (value !== last) lines.push(`${Math.max(0, toSeconds(n - 0.5, rate)).toFixed(6)} colorchannelmixer@${name} aa ${value};`);
-    last = value;
+    const settings = settingsAt(n);
+    if (settings !== last) lines.push(`${Math.max(0, toSeconds(n - 0.5, rate)).toFixed(6)} ${settings};`);
+    last = settings;
   }
   return `${lines.join('\n')}\n`;
 }
 
-async function writeOpacityFiles(folder: string, prefix: string, input: number, source: PlannedSource, window: FrameWindow, rate: FrameRate): Promise<OpacityFiles> {
+const opacityCommands = (name: string, frames: number, rate: FrameRate, valueAt: (frame: number) => number) =>
+  commands(frames, rate, (n) => `colorchannelmixer@${name} aa ${clamp(valueAt(n), 0, 1).toFixed(4)}`);
+
+/** A picture with opacity, which FFmpeg reads without any library. */
+const pamFile = ({ width, height, rgba }: { width: number; height: number; rgba: Uint8ClampedArray<ArrayBuffer> }) =>
+  Buffer.concat([Buffer.from(`P7\nWIDTH ${width}\nHEIGHT ${height}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n`, 'latin1'), Buffer.from(rgba.buffer)]);
+const pgmFile = ({ width, height, alpha }: { width: number; height: number; alpha: Uint8Array }) => Buffer.concat([Buffer.from(`P5\n${width} ${height}\n255\n`, 'latin1'), alpha]);
+
+/** One still picture for every frame of a clip. */
+const stillPicture = (file: string, format: string, rate: FrameRate, frames: number) =>
+  `movie=${file},format=${format},settb=${rate.denominator}/${rate.numerator},loop=loop=-1:size=1:start=0,setpts=N,trim=end_frame=${frames}`;
+
+/** The numbers of `glitchAt` as an expression, where `step` is the number of the step. */
+const glitchNumber = (k: number, step: string) => {
+  const [a, b, c] = glitchNumbers(k);
+  return `mod(${step}*${step}*${a}+${step}*${b.toFixed(6)}+${c.toFixed(6)},1)`;
+};
+
+async function writeOpacityFiles(folder: string, prefix: string, input: number, source: PlannedSource, window: FrameWindow, { rate, width, height }: Canvas): Promise<OpacityFiles> {
   const { clip } = source;
   const range = visibleRange({ startFrame: source.startFrame, endFrame: source.pictureEnd }, window);
   const secondsAt = (frame: number) => toSeconds(frame + range.startFrame - source.startFrame, rate);
@@ -453,9 +503,61 @@ async function writeOpacityFiles(folder: string, prefix: string, input: number, 
   const changing = keys?.some((key) => key.opacity !== keys[0]!.opacity);
   const flashes = clip.layout ? [] : flashesAt(clip.videoEffects, secondsAt(0));
   const { shape, rim } = clip.layout && clip.pictureSize ? framePicture(clip.mask, clip.frame, clip.pictureSize, clip.layout, clip.frame ? FRAME_DETAIL : undefined) : { shape: null, rim: null };
-  if (rim) await fs.writeFile(join(folder, `${prefix}-rim${input}.pam`), Buffer.concat([Buffer.from(`P7\nWIDTH ${rim.width}\nHEIGHT ${rim.height}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n`, 'latin1'), Buffer.from(rim.rgba.buffer)]));
-  if (shape) await fs.writeFile(join(folder, `${prefix}-mask${input}.pgm`), Buffer.concat([Buffer.from(`P5\n${shape.width} ${shape.height}\n255\n`, 'latin1'), shape.alpha]));
+  if (rim) await fs.writeFile(join(folder, `${prefix}-rim${input}.pam`), pamFile(rim));
+  const frames = range.endFrame - range.startFrame;
+  const keep = async (file: string, data: string | Buffer) => {
+    await fs.writeFile(join(folder, file), data);
+    return file;
+  };
+  const { arrives, leaves } = source;
+  const [incoming, outgoing] = [arrives?.transition.incoming, leaves?.transition.outgoing];
+  const length = toSeconds(source.endFrame - source.startFrame, rate);
+  /** Blur in pixels at a frame, across and down. */
+  const blurAt = (n: number) => {
+    const frame = n + range.startFrame;
+    const parts = [
+      { smear: incoming?.smear, p: arrives ? (frame - source.startFrame) / arrives.frames : 0 },
+      { smear: outgoing?.smear, p: leaves ? (frame - leaves.startFrame) / leaves.frames : 0 },
+    ];
+    const focus = focusAt(clip.videoEffects, secondsAt(n), length);
+    return [0, 1].map((axis) => width * parts.reduce((sum, { smear, p }) => sum + (smear?.[axis] ?? 0) * (p > 0 && p < 1 ? smearAt(p) : 0), focus));
+  };
+  const refocused = effectAmount(clip.videoEffects, 'focus_in') + effectAmount(clip.videoEffects, 'focus_out') > 0;
+  const smeared = !clip.layout && Boolean(incoming?.smear || outgoing?.smear || refocused);
+  const glitch = clip.layout ? 0 : effectAmount(clip.videoEffects, 'glitch');
+  const grain = clip.layout ? 0 : effectAmount(clip.videoEffects, 'grain');
+  /** The first and last picture show everything, and stand for all frames outside the move. */
+  const cards = async (move: Move | undefined, length: number | undefined, side: string) => {
+    if (!(move?.card || move?.reveal) || !length) return null;
+    const pictures = Array.from({ length: length + 1 }, (_, i) =>
+      move.reveal
+        ? maskPicture({ id: 'circle', x: 0.5, y: 0.5, size: Math.max(1e-3, (placeAt(move, i / length).circle! * Math.hypot(width, height)) / Math.min(width, height)) }, { width, height }, {}, 960)!
+        : framePicture(null, { corners: Math.max(1e-6, (2 * width * placeAt(move, i / length).corners!) / Math.min(width, height)) }, { width, height }, {}, 960).shape!,
+    );
+    return keep(`${prefix}-card${input}${side}.pgm`, Buffer.concat(pictures.map(pgmFile)));
+  };
+  if (shape) await fs.writeFile(join(folder, `${prefix}-mask${input}.pgm`), pgmFile(shape));
   return {
+    cards: { arrives: await cards(incoming, arrives?.frames, 'a'), leaves: await cards(outgoing, leaves?.frames, 'l') },
+    smear: smeared
+      ? await keep(`${prefix}-smear${input}.cmd`, commands(frames, rate, (n) => {
+          const [x, y] = blurAt(n);
+          return `gblur@smear${input} sigma ${x!.toFixed(2)}, gblur@smear${input} sigmaV ${y!.toFixed(2)}`;
+        }))
+      : null,
+    glitch: glitch > 0
+      ? await keep(`${prefix}-glitch${input}.cmd`, commands(frames, rate, (n) => {
+          const shift = Math.min(255, Math.round((glitchAt(glitch, secondsAt(n))?.split ?? 0) * width));
+          return `rgbashift@glitch${input} rh ${-shift}, rgbashift@glitch${input} bh ${shift}`;
+        }))
+      : null,
+    grain: grain > 0 ? await keep(`${prefix}-grain${input}.pam`, pamFile(grainPicture(grain, { width, height }))) : null,
+    lights: await Promise.all(
+      LIGHTS.map((light) => {
+        const amount = clip.layout ? 0 : effectAmount(clip.videoEffects, light.id);
+        return amount > 0 ? keep(`${prefix}-${light.id}${input}.pam`, pamFile(lightPicture(light, amount))) : null;
+      }),
+    ),
     mask: shape ? `${prefix}-mask${input}.pgm` : null,
     rim: rim ? { file: `${prefix}-rim${input}.pam`, margin: rim.margin } : null,
     keys: changing ? await write(`keys${input}`, (seconds) => keyframeAt(keys!, seconds).opacity) : null,
@@ -524,7 +626,7 @@ function pictureChain(input: number, source: PlannedSource, window: FrameWindow,
       close(`k${input}`);
       chains.push(
         `[k${input}]split=3[${a}][${b}][${c}]`,
-        `movie=${opacity.mask},format=gray,settb=${rate.denominator}/${rate.numerator},loop=loop=-1:size=1:start=0,setpts=N,trim=end_frame=${frames}[${m}]`,
+        `${stillPicture(opacity.mask, 'gray', rate, frames)}[${m}]`,
         `[${m}][${b}]scale=rw:rh:flags=bilinear,format=gray[${m}2]`,
         `[${c}]alphaextract,format=gray[${c}2]`,
         `[${c}2][${m}2]blend=all_mode=multiply,format=gray[${c}3]`,
@@ -540,7 +642,7 @@ function pictureChain(input: number, source: PlannedSource, window: FrameWindow,
       close(`r${input}`);
       chains.push(
         `[r${input}]split[${a}][${b}]`,
-        `movie=${opacity.rim.file},format=gbrap,settb=${rate.denominator}/${rate.numerator},loop=loop=-1:size=1:start=0,setpts=N,trim=end_frame=${frames}[${r}]`,
+        `${stillPicture(opacity.rim.file, 'gbrap', rate, frames)}[${r}]`,
         `[${r}][${b}]scale=rw:rh:flags=bilinear,format=gbrap[${r}2]`,
       );
       steps.push(`[${a}][${r}2]overlay=0:0:format=gbrp`, 'format=gbrap');
@@ -594,6 +696,16 @@ function pictureChain(input: number, source: PlannedSource, window: FrameWindow,
       steps.push(`pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black`);
     }
     colours();
+    const glow = effectAmount(clip.videoEffects, 'glow');
+    if (glow > 0) {
+      const { slope, offset } = glowLight(glow);
+      steps.push('format=gbrp');
+      close(`w${input}`);
+      const light = `'clip(val*${slope.toFixed(5)}+${(offset * 255).toFixed(4)},0,255)'`;
+      chains.push(`[w${input}]split[w${input}a][w${input}b]`, `[w${input}b]lutrgb=r=${light}:g=${light}:b=${light},gblur=sigma=${(GLOW.spread * width).toFixed(3)}:steps=3[w${input}c]`);
+      steps.push(`[w${input}a][w${input}c]blend=all_mode=screen`, toYuv('yuv420p', canvas));
+      open = '';
+    }
     const motion = motionOf(clip.motion);
     if (motion) {
       close(`l${input}`);
@@ -602,6 +714,26 @@ function pictureChain(input: number, source: PlannedSource, window: FrameWindow,
     }
     const blur = blurRadius(effectAmount(clip.videoEffects, 'blur')) * width;
     if (blur > 0) steps.push(`gblur=sigma=${blur.toFixed(3)}:steps=3`);
+    if (opacity.grain) {
+      const step = `floor((${frameNow(rate)}+${elapsed})*${(GRAIN.rate * rate.denominator) / rate.numerator}+0.001)`;
+      const [w, h] = [width, height].map((size) => Math.round((size * GRAIN.size) / 2) * 2);
+      close(`y${input}`);
+      chains.push(`${stillPicture(opacity.grain, 'gbrap', rate, frames)},scale=${w}:${h}:flags=bilinear,crop=${width}:${height}:x='(iw-ow)*mod(${step}*${GRAIN.x},1)':y='(ih-oh)*mod(${step}*${GRAIN.y},1)',format=yuva444p[y${input}g]`);
+      steps.push(`[y${input}][y${input}g]overlay=0:0:eof_action=pass`);
+      open = '';
+    }
+    for (const [i, light] of LIGHTS.entries()) {
+      const file = opacity.lights[i];
+      if (!file) continue;
+      const name = `x${input}l${i}`;
+      const now = `((${frameNow(rate)}+${elapsed})*${rate.denominator}/${rate.numerator})`;
+      const [w, h] = [width, height].map((size) => Math.round((size * light.size) / 2) * 2);
+      steps.push('format=gbrp');
+      close(name);
+      chains.push(`${stillPicture(file, 'gbrp', rate, frames)},scale=${w}:${h}:flags=bilinear,crop=${width}:${height}:x='(iw-ow)*(${light.ffmpeg.x.replace('T', now)})':y='(ih-oh)*(${light.ffmpeg.y.replace('T', now)})',setsar=1[${name}p]`);
+      steps.push(`[${name}][${name}p]blend=all_mode=screen`, toYuv('yuv420p', canvas));
+      open = '';
+    }
     const vignette = effectAmount(clip.videoEffects, 'vignette');
     if (vignette > 0) {
       close(`g${input}`);
@@ -620,18 +752,56 @@ function pictureChain(input: number, source: PlannedSource, window: FrameWindow,
     }
   }
   const alpha = layout ? ':alpha=1' : '';
+  const glitch = effectAmount(clip.videoEffects, 'glitch');
+  if (opacity.glitch) {
+    const step = `floor((${frameNow(rate)}+${elapsed})*${(GLITCH.rate * rate.denominator) / rate.numerator}+0.001)`;
+    steps.push('format=gbrp');
+    close(`j${input}`);
+    const strips = GLITCH.heights.map((_, i) => `j${input}s${i}`);
+    chains.push(`[j${input}]split=${strips.length + 1}[j${input}x][${strips.join('][')}]`);
+    let below = `j${input}x`;
+    for (const [i, share] of GLITCH.heights.entries()) {
+      const y = `round(${height * (1 - share)}*${glitchNumber(2 + i, step)})`;
+      chains.push(
+        `[${strips[i]}]crop=${width}:${Math.round(share * height)}:0:'${y}':exact=1[${strips[i]}c]`,
+        `[${below}][${strips[i]}c]overlay=x='round(${(width * GLITCH.reach * glitch).toFixed(4)}*(2*${glitchNumber(5 + i, step)}-1))':y='${y}':enable='lt(mod(${step},${GLITCH.every}),${GLITCH.lasts})':format=gbrp[j${input}t${i}]`,
+      );
+      below = `j${input}t${i}`;
+    }
+    open = `[${below}]`;
+    steps.push(`sendcmd=f=${opacity.glitch}`, `rgbashift@glitch${input}=edge=smear`, toYuv('yuv420p', canvas));
+  }
   const fadeIn = Math.round((clip.fadeInSeconds ?? 0) * (rate.numerator / rate.denominator));
   const fadeOut = Math.round((clip.fadeOutSeconds ?? 0) * (rate.numerator / rate.denominator));
   if (fadeIn > elapsed) steps.push(`fade=t=in:start_frame=0:nb_frames=${fadeIn}${alpha}`);
   if (fadeOut > 0) steps.push(`fade=t=out:start_frame=${Math.max(0, source.endFrame - fadeOut - range.startFrame)}:nb_frames=${fadeOut}${alpha}`);
 
   const { arrives, leaves } = source;
+  // All colours at full size, or their blur would be twice as wide.
+  if (opacity.smear) steps.push('format=yuv444p', `sendcmd=f=${opacity.smear}`, `gblur@smear${input}=sigma=0:sigmaV=0:steps=3`);
+  /** `first` is the frame here that the move starts on. */
+  const rounded = (file: string | null, first: number) => {
+    if (!file) return;
+    steps.push('format=yuva444p');
+    close(`q${input}c${first}`);
+    const start = first < 0 ? `trim=start_frame=${-first},setpts=PTS-STARTPTS,` : first > 0 ? `tpad=start=${first}:start_mode=clone,` : '';
+    chains.push(
+      `movie=${file}:format_name=pgm_pipe,format=gray,settb=${rate.denominator}/${rate.numerator},setpts=N,fps=${rate.numerator}/${rate.denominator},${start}tpad=stop_mode=clone:stop=-1,trim=end_frame=${frames},scale=${width}:${height}:flags=bilinear,format=gray[q${input}m${first}]`,
+    );
+    // Together with the opacity that is there: the same clip can also be fading in.
+    const name = `q${input}${first}`;
+    chains.push(`[q${input}c${first}]split[${name}a][${name}b]`, `[${name}b]alphaextract,format=gray[${name}c]`, `[${name}c][q${input}m${first}]blend=all_mode=multiply,format=gray[${name}d]`);
+    steps.push(`[${name}a][${name}d]alphamerge`);
+    open = '';
+  };
+  if (elapsed < (arrives?.frames ?? 0)) rounded(opacity.cards.arrives, -elapsed);
   if (arrives && elapsed < arrives.frames && Object.keys(arrives.transition.incoming).length > 0) {
     close(`t${input}`);
     chains.push(...moveChains(`t${input}`, `i${input}`, arrives.transition.incoming, elapsed, arrives.frames, canvas, frames));
     open = `[i${input}]`;
   }
   if (leaves?.transition.outgoing && leaves.startFrame < range.endFrame) {
+    rounded(opacity.cards.leaves, leaves.startFrame - range.startFrame);
     close(`u${input}`);
     chains.push(...moveChains(`u${input}`, `o${input}`, leaves.transition.outgoing, range.startFrame - leaves.startFrame, leaves.frames, canvas, frames));
     open = `[o${input}]`;
@@ -701,7 +871,7 @@ function captionTracks(sources: PlannedSource[], titles: CompositionTitle[], win
   });
   const texts = titles.flatMap((title): AssCaptionTrack[] => {
     const cue = cut({ ...title, endSeconds: title.startSeconds + title.durationSeconds }, windowStart, toSeconds(window.endFrame, rate));
-    return cue.endSeconds > cue.startSeconds ? [{ preset: 'title', cues: [cue], ...(title.style ? { style: title.style } : {}) }] : [];
+    return cue.endSeconds > cue.startSeconds ? [{ preset: 'title', cues: [cue], ...(title.style ? { style: title.style } : {}), ...(title.graphic ? { graphic: title.graphic } : {}) }] : [];
   });
   return [...captions, ...texts];
 }
@@ -777,10 +947,13 @@ export interface CompileCompositionInput {
   signal?: AbortSignal;
   onProgress?: (percent: number) => void;
   maxSourcesPerPass?: number;
+  quality?: ExportQuality;
+  /** Leaves the picture out and writes an M4A file. */
+  soundOnly?: boolean;
 }
 
 export async function compileComposition(input: CompileCompositionInput): Promise<{ outFile: string; durationSeconds: number }> {
-  const { snapshot, signal } = input;
+  const { snapshot, signal, soundOnly = false } = input;
   const tracks = stackedTracks(snapshot).map((track) => ({ ...track, clips: track.clips.map((clip) => ({ ...clip })) }));
   const clips = tracks.flatMap((track) => track.clips);
   if (clips.length === 0) throw new Error('The composition has no clips to render');
@@ -803,7 +976,7 @@ export async function compileComposition(input: CompileCompositionInput): Promis
   for (const track of tracks) {
     if (track.muted) continue;
     for (const clip of [...track.clips].sort((a, b) => a.startSeconds - b.startSeconds)) {
-      const drawn = track.kind === 'VIDEO' && clip.sourceKind !== 'AUDIO';
+      const drawn = !soundOnly && track.kind === 'VIDEO' && clip.sourceKind !== 'AUDIO';
       const audible =
         clip.sourceKind !== 'IMAGE' &&
         clip.hasAudio === true &&
@@ -844,7 +1017,8 @@ export async function compileComposition(input: CompileCompositionInput): Promis
     ];
   });
   const canvas: Canvas = { width, height, rate, matrix: await colourMatrix(clips, input.paths, height, signal) };
-  const titles = snapshot.titles ?? [];
+  if (soundOnly && sources.length === 0) throw new Error('There is no sound in this timeline to export.');
+  const titles = soundOnly ? [] : (snapshot.titles ?? []);
   const duckWindows = tracks
     .filter((track) => track.kind === 'VIDEO' && track.role === 'BROLL' && !track.muted)
     // A sticker is not B-roll: nothing has to go quiet for it.
@@ -890,7 +1064,8 @@ export async function compileComposition(input: CompileCompositionInput): Promis
         sources.push(sound);
       } else sources[index] = sound;
     }
-    const encodeArgs = await getMediaEngine().encodeVideoArgs({ preferHardware: process.env.ACP_HW_ENCODE === '1', width, height });
+    const encodeArgs = await getMediaEngine().encodeVideoArgs({ preferHardware: process.env.ACP_HW_ENCODE === '1', width, height, quality: input.quality });
+    const outputName = soundOnly ? 'output.m4a' : 'output.mp4';
     const sections = planRenderSections(
       sources.map(({ startFrame, pictureEnd }) => ({ startFrame, endFrame: pictureEnd })),
       totalFrames,
@@ -928,7 +1103,7 @@ export async function compileComposition(input: CompileCompositionInput): Promis
           const matrix = lookMatrix(source.clip.look);
           const lut = matrix ? `look-${index}-${i}.cube` : null;
           if (lut) await fs.writeFile(join(workDir, lut), cubeFile(matrix!), 'utf8');
-          filters.push(...pictureChain(i, source, section, canvas, lut, await writeOpacityFiles(workDir, `opacity-${index}`, i, source, section, rate)));
+          filters.push(...pictureChain(i, source, section, canvas, lut, await writeOpacityFiles(workDir, `opacity-${index}`, i, source, section, canvas)));
           const shown = enable(Math.max(range.startFrame, source.startFrame + half), range.endFrame);
           const blend = source.clip.layout ? blendOf(source.clip.blend) : undefined;
           if (blend) {
@@ -969,7 +1144,8 @@ export async function compileComposition(input: CompileCompositionInput): Promis
         filters.push(`[${picture}]ass=captions-${index}.ass:fontsdir=fonts[captioned]`);
         picture = 'captioned';
       }
-      filters.push(`[${picture}]format=yuv420p[vout]`);
+      if (soundOnly) filters.shift();
+      else filters.push(`[${picture}]format=yuv420p[vout]`);
       const mix = `amix=inputs=${sounds.length}:duration=first:dropout_transition=0:normalize=0`;
       filters.push(`${sounds.join('')}${mix}${joined ? '' : `,${LIMITER}`}[aout]`);
       await fs.writeFile(join(workDir, `graph-${index}.txt`), filters.join(';\n'), 'utf8');
@@ -981,12 +1157,11 @@ export async function compileComposition(input: CompileCompositionInput): Promis
           ...active.flatMap((source) => sourceArgs(source, section, rate)),
           graphFlag,
           `graph-${index}.txt`,
-          '-map',
-          '[vout]',
+          ...(soundOnly ? [] : ['-map', '[vout]']),
           '-map',
           '[aout]',
-          ...encodeArgs,
-          ...(joined ? ['-c:a', 'pcm_f32le', `section-${index}.mov`] : ['-c:a', 'aac', '-b:a', '192k', 'output.mp4']),
+          ...(soundOnly ? ['-movflags', '+faststart'] : encodeArgs),
+          ...(joined ? ['-c:a', 'pcm_f32le', `section-${index}.mov`] : ['-c:a', 'aac', '-b:a', '192k', outputName]),
         ],
         {
           signal,
@@ -1003,8 +1178,8 @@ export async function compileComposition(input: CompileCompositionInput): Promis
       ]);
       await fs.writeFile(join(workDir, 'sections.txt'), `ffconcat version 1.0\n${list.join('\n')}\n`, 'utf8');
       const total = toSeconds(totalFrames, rate);
-      const joinInput = ['-y', '-f', 'concat', '-safe', '0', '-i', 'sections.txt', '-map', '0:v:0', '-map', '0:a:0', '-c:v', 'copy'];
-      const joinOutput = ['-af', LIMITER, '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', 'output.mp4'];
+      const joinInput = ['-y', '-f', 'concat', '-safe', '0', '-i', 'sections.txt', ...(soundOnly ? [] : ['-map', '0:v:0', '-c:v', 'copy']), '-map', '0:a:0'];
+      const joinOutput = ['-af', LIMITER, '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outputName];
       await runFfmpeg([...joinInput, ...joinOutput], {
         signal,
         cwd: workDir,
@@ -1012,7 +1187,7 @@ export async function compileComposition(input: CompileCompositionInput): Promis
       });
     }
     if (signal?.aborted) throw new FfmpegCancelledError();
-    await fs.rename(join(workDir, 'output.mp4'), outFile);
+    await fs.rename(join(workDir, outputName), outFile);
     report(100);
     return { outFile: input.outFile, durationSeconds: toSeconds(totalFrames, rate) };
   } finally {

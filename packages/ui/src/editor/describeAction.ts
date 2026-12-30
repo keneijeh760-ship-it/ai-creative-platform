@@ -81,6 +81,8 @@ export function describeAction(
       const line = describeLook(action.effects);
       return { verb: line.verb, target: clipName, detail: [line.detail, span].filter(Boolean).join(', ') };
     }
+    case 'SetSpeed':
+      return { verb: 'Change speed', target: clipName, detail: action.speed === 1 ? 'to normal' : `to ${Number(action.speed.toFixed(2))}x` };
     case 'InsertOnTop':
       return { verb: 'Put on top', target: fileName(action.assetId), detail: `at ${time(action.start)}, ${Math.round(action.layout.scale * 100)}% of the frame` };
     case 'AddText':

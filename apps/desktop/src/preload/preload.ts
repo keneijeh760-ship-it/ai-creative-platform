@@ -59,8 +59,8 @@ const bridge: DesktopBridge = {
     invoke(IPC.localEditCompile, projectId, proposalId) as Promise<{ previewUrl: string }>,
   exportLocalPreview: (projectId, proposalId) =>
     invoke(IPC.localEditExport, projectId, proposalId) as Promise<{ saved: boolean; path: string | null }>,
-  renderLocalComposition: (projectId, revision, composition) =>
-    invoke(IPC.localRenderStart, projectId, revision, composition) as Promise<LocalRenderJobView>,
+  renderLocalComposition: (projectId, revision, composition, options) =>
+    invoke(IPC.localRenderStart, projectId, revision, composition, options) as Promise<LocalRenderJobView>,
   getLocalRenderJob: (jobId) => invoke(IPC.localRenderGet, jobId) as Promise<LocalRenderJobView | null>,
   cancelLocalRender: (jobId) => invoke(IPC.localRenderCancel, jobId) as Promise<void>,
   exportLocalRender: (jobId) =>

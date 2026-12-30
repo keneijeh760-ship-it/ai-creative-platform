@@ -1,6 +1,6 @@
 import type { TextStyle } from '@acp/contracts';
 import { type CSSProperties, useEffect, useId, useRef } from 'react';
-import { captionLayout, type CaptionStyle, TEXT_ANIMATIONS, TEXT_FONTS, textFont } from '../../../media-local/src/frame-layout';
+import { captionLayout, type CaptionStyle, drawnLook, TEXT_ANIMATIONS, TEXT_FONTS, textFont } from '../../../media-local/src/frame-layout';
 import { loadCaptionFonts } from '../captionFonts';
 import { SliderField } from './Inspector';
 import { SWATCHES } from './textPresets';
@@ -91,6 +91,9 @@ export function TextStyleFields({
   const fonts = useFontsInView<HTMLDivElement>();
   const id = useId();
   const layout = captionLayout(preset, FRAME, style);
+  /** A control for something that is not drawn together with the rest is not shown. */
+  const drawn = drawnLook(style);
+  const plain = !style.cutout && !style.curve;
   const set = (part: Partial<TextStyle>) => {
     const next: TextStyle = { ...style, ...part };
     for (const key of Object.keys(next) as (keyof TextStyle)[]) if (next[key] === undefined) delete next[key];
@@ -117,7 +120,14 @@ export function TextStyleFields({
         ))}
       </div>
       <SliderField label="Size" unit="%" min={40} max={400} step={5} value={Math.round((style.size ?? 1) * 100)} origin={100} onPreview={(value) => set({ size: value / 100 })} onCommit={onCommit} />
-      <ColorField label="Text color" value={layout.color} onPreview={(color) => set({ color })} onCommit={onCommit} />
+      {style.cutout ? null : <ColorField label="Text color" value={layout.color} onPreview={(color) => set({ color })} onCommit={onCommit} />}
+      {plain ? (
+        <label className="ed-check">
+          <input type="checkbox" checked={style.gradient !== undefined} onChange={(e) => setNow({ gradient: e.target.checked ? '#e0218a' : undefined })} />
+          Change to a second color
+        </label>
+      ) : null}
+      {plain && style.gradient ? <ColorField label="Second color" value={style.gradient} onPreview={(gradient) => set({ gradient })} onCommit={onCommit} /> : null}
       {layout.box ? null : (
         <>
           <ColorField label="Outline color" value={layout.outlineColor} onPreview={(color) => set({ outline: { width: style.outline?.width ?? 1, color } })} onCommit={onCommit} />
@@ -134,11 +144,45 @@ export function TextStyleFields({
           />
         </>
       )}
+      {plain && !layout.box ? (
+        <label className="ed-check">
+          <input type="checkbox" checked={style.glow !== undefined} onChange={(e) => setNow({ glow: e.target.checked ? '#e0218a' : undefined })} />
+          Glow
+        </label>
+      ) : null}
+      {plain && !layout.box && style.glow ? <ColorField label="Glow color" value={style.glow} onPreview={(glow) => set({ glow })} onCommit={onCommit} /> : null}
+      <SliderField
+        label="Letter spacing"
+        unit="%"
+        min={-10}
+        max={100}
+        step={1}
+        value={Math.round((style.spacing ?? 0) * 100)}
+        origin={0}
+        onPreview={(value) => set({ spacing: value === 0 ? undefined : value / 100 })}
+        onCommit={onCommit}
+      />
+      {drawn.curve ? null : (
+        <SliderField label="Tilt" unit="°" min={-180} max={180} step={1} value={Math.round(style.angle ?? 0)} origin={0} onPreview={(value) => set({ angle: value === 0 ? undefined : value })} onCommit={onCommit} />
+      )}
+      {style.cutout ? null : (
+        <SliderField label="Bend" unit="°" min={-180} max={180} step={5} value={Math.round(style.curve ?? 0)} origin={0} onPreview={(value) => set({ curve: value === 0 ? undefined : value })} onCommit={onCommit} />
+      )}
       <label className="ed-check">
-        <input type="checkbox" checked={layout.box !== null} onChange={(e) => setNow({ box: e.target.checked ? { color: '#111111', opacity: 0.85 } : undefined })} />
-        Box behind the text
+        <input
+          type="checkbox"
+          checked={style.cutout ?? false}
+          onChange={(e) => setNow({ cutout: e.target.checked || undefined, curve: undefined, ...(e.target.checked && !style.box ? { box: { color: '#ffffff', opacity: 1 } } : {}) })}
+        />
+        Show the video through the letters
       </label>
-      {style.box ? (
+      {plain ? (
+        <label className="ed-check">
+          <input type="checkbox" checked={layout.box !== null} onChange={(e) => setNow({ box: e.target.checked ? { color: '#111111', opacity: 0.85 } : undefined })} />
+          Box behind the text
+        </label>
+      ) : null}
+      {style.box && !drawn.curve ? (
         <>
           <ColorField label="Box color" value={style.box.color} onPreview={(color) => set({ box: { opacity: style.box!.opacity, color } })} onCommit={onCommit} />
           <SliderField
@@ -154,16 +198,20 @@ export function TextStyleFields({
           />
         </>
       ) : null}
-      <label className="ed-check">
-        <input type="checkbox" checked={style.highlight !== undefined} onChange={(e) => setNow({ highlight: e.target.checked ? '#ffe14d' : undefined })} />
-        Color each word as it is said
-      </label>
-      {style.highlight ? <ColorField label="Word color" value={style.highlight} onPreview={(highlight) => set({ highlight })} onCommit={onCommit} /> : null}
-      <label className="ed-check">
-        <input type="checkbox" checked={style.highlightBox !== undefined} onChange={(e) => setNow({ highlightBox: e.target.checked ? '#e0218a' : undefined })} />
-        Put a box behind each word as it is said
-      </label>
-      {style.highlightBox ? <ColorField label="Word box color" value={style.highlightBox} onPreview={(highlightBox) => set({ highlightBox })} onCommit={onCommit} /> : null}
+      {style.cutout ? null : (
+        <label className="ed-check">
+          <input type="checkbox" checked={style.highlight !== undefined} onChange={(e) => setNow({ highlight: e.target.checked ? '#ffe14d' : undefined })} />
+          Color each word as it is said
+        </label>
+      )}
+      {style.highlight && !style.cutout ? <ColorField label="Word color" value={style.highlight} onPreview={(highlight) => set({ highlight })} onCommit={onCommit} /> : null}
+      {plain ? (
+        <label className="ed-check">
+          <input type="checkbox" checked={style.highlightBox !== undefined} onChange={(e) => setNow({ highlightBox: e.target.checked ? '#e0218a' : undefined })} />
+          Put a box behind each word as it is said
+        </label>
+      ) : null}
+      {plain && style.highlightBox ? <ColorField label="Word box color" value={style.highlightBox} onPreview={(highlightBox) => set({ highlightBox })} onCommit={onCommit} /> : null}
       {timed ? (
         <div className="ed-row">
           <label htmlFor={`${id}-shown`}>Words at a time</label>
@@ -183,9 +231,9 @@ export function TextStyleFields({
       </label>
       <div className="ed-row">
         <label htmlFor={`${id}-animation`}>Animation</label>
-        <select id={`${id}-animation`} className="ed-select" value={style.animation ?? ''} onChange={(e) => setNow({ animation: e.target.value || undefined })}>
+        <select id={`${id}-animation`} className="ed-select" value={drawn.animation ?? ''} onChange={(e) => setNow({ animation: e.target.value || undefined })}>
           <option value="">None</option>
-          {TEXT_ANIMATIONS.map((item) => (
+          {TEXT_ANIMATIONS.filter((item) => plain || item.id === 'fade').map((item) => (
             <option key={item.id} value={item.id}>
               {item.label}
             </option>
@@ -205,7 +253,13 @@ export function PositionFields({ style, onPreview, onCommit }: { style: TextStyl
       <div className="ed-row">
         <span>Place</span>
         <span className="ed-choice" role="group" aria-label="Place">
-          {([['Top', 0.15], ['Middle', 0.5], ['Bottom', 0.8]] as const).map(([label, y]) => (
+          {(
+            [
+              ['Top', 0.15],
+              ['Middle', 0.5],
+              ['Bottom', 0.8],
+            ] as const
+          ).map(([label, y]) => (
             <button
               key={label}
               type="button"

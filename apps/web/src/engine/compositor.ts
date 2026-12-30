@@ -11,8 +11,17 @@ import {
   flashesAt,
   layoutAt,
   lookMatrix,
+  focusAt,
   FRAME_DETAIL,
   framePicture,
+  glitchAt,
+  GLOW,
+  glowLight,
+  GRAIN,
+  grainAt,
+  grainPicture,
+  lightPicture,
+  LIGHTS,
   motionAt,
   motionOf,
   type Placement,
@@ -160,6 +169,8 @@ export class Compositor {
   private blur: PixelPass | null = null;
   private small: OffscreenCanvasRenderingContext2D | null = null;
   private smallBlur: PixelPass | null = null;
+  private readonly lights = new Map<string, OffscreenCanvas>();
+  private grain: { amount: number; canvas: OffscreenCanvas } | null = null;
   /** By what they look like. Several pictures on top can show at once. */
   private readonly frames = new Map<string, { shape: OffscreenCanvas | null; rim: { canvas: OffscreenCanvas; margin: number } | null }>();
 
@@ -209,22 +220,12 @@ export class Compositor {
       const wide = isNeutralColor(effects?.color) ? null : colorMatrix(effects!.color!);
       // The stored matrix has a column for opacity that these do not need.
       const first = wide ? [0, 1, 2, 4, 5, 6, 7, 9, 10, 11, 12, 14].map((i) => wide[i]!) : NEUTRAL;
-      this.colours ??= new PixelPass(width, height, COLOUR);
-      back(
-        this.colours.run(from.canvas, (gl, at) => {
-          for (const [name, m] of [['first', first], ['second', look ?? NEUTRAL]] as const) {
-            gl.uniformMatrix3fv(at(name), true, [m[0]!, m[1]!, m[2]!, m[4]!, m[5]!, m[6]!, m[8]!, m[9]!, m[10]!]);
-            gl.uniform3f(at(`${name}Offset`), m[3]!, m[7]!, m[11]!);
-          }
-          gl.uniform1f(at('split'), split);
-          gl.uniform4f(at('key'), ...(key?.alpha ?? ([0, 0, 0, 1] as const)));
-          gl.uniform1i(at('spill'), key?.channel ?? 0);
-        }),
-      );
+      back(this.shaded(from, first, look ?? NEUTRAL, split, key));
     }
     if (layout) this.rim(from, picture!, effects!, layout);
     let dimmed = fadeAt(seconds, length, effects?.fadeInSeconds, effects?.fadeOutSeconds);
     if (!layout) {
+      this.glow(from, effectAmount(effects?.videoEffects, 'glow'));
       const motion = motionOf(effects?.motion);
       if (motion) {
         const moved = (this.spare ??= surface(width, height, true));
@@ -238,15 +239,23 @@ export class Compositor {
         from = moved;
       }
       const sigma = blurRadius(effectAmount(effects?.videoEffects, 'blur')) * width;
-      if (sigma > 0) {
-        const blur = (this.blur ??= new PixelPass(width, height, BLUR));
-        for (const [x, y] of [[1 / width, 0], [0, 1 / height]] as const)
-          back(
-            blur.run(from.canvas, (gl, at) => {
-              gl.uniform2f(at('direction'), x, y);
-              gl.uniform1f(at('sigma'), sigma);
-            }),
-          );
+      this.smear(from, sigma, sigma);
+      this.grains(from, effectAmount(effects?.videoEffects, 'grain'), seconds);
+      for (const light of LIGHTS) {
+        const amount = effectAmount(effects?.videoEffects, light.id);
+        if (amount <= 0) continue;
+        const key = `${light.id} ${amount}`;
+        let shown = this.lights.get(key);
+        if (!shown) {
+          const made = lightPicture(light, amount);
+          const drawn = surface(made.width, made.height, true);
+          drawn.putImageData(new ImageData(made.rgba, made.width, made.height), 0, 0);
+          this.lights.set(key, (shown = drawn.canvas));
+        }
+        const at = light.at(seconds);
+        from.globalCompositeOperation = 'screen';
+        from.drawImage(shown, width * (1 - light.size) * at.x, height * (1 - light.size) * at.y, width * light.size, height * light.size);
+        from.globalCompositeOperation = 'source-over';
       }
       this.edges(from, effects);
       for (const { color, opacity } of flashesAt(effects?.videoEffects, seconds)) {
@@ -260,6 +269,19 @@ export class Compositor {
         from.fillRect(0, 0, width, height);
         dimmed = 1;
       }
+      const glitch = glitchAt(effectAmount(effects?.videoEffects, 'glitch'), seconds);
+      if (glitch) {
+        const whole = (this.spare ??= surface(width, height, true));
+        whole.drawImage(from.canvas, 0, 0);
+        for (const strip of glitch.strips) {
+          const [top, tall] = [Math.round(strip.y * height), Math.round(strip.height * height)];
+          from.drawImage(whole.canvas, 0, top, width, tall, Math.round(strip.x * width), top, width, tall);
+        }
+        back(this.shaded(from, NEUTRAL, NEUTRAL, glitch.split));
+      }
+      const focus = focusAt(effects?.videoEffects, seconds, length);
+      const smear = (axis: 'x' | 'y') => width * moves.reduce((sum, move) => sum + (move.smear?.[axis] ?? 0), focus);
+      this.smear(from, smear('x'), smear('y'));
     }
 
     const { context } = this;
@@ -273,8 +295,70 @@ export class Compositor {
       context.rect(hidden.left * width, hidden.top * height, (1 - hidden.left - hidden.right) * width, (1 - hidden.top - hidden.bottom) * height);
       context.clip();
     }
+    const circle = moves.find((move) => move.circle !== undefined)?.circle;
+    if (circle !== undefined) {
+      context.beginPath();
+      context.arc(width / 2, height / 2, (circle * Math.hypot(width, height)) / 2, 0, 2 * Math.PI);
+      context.clip();
+    }
+    const corners = moves.find((move) => move.corners)?.corners;
+    if (corners) {
+      context.beginPath();
+      context.roundRect(0, 0, width, height, corners * width);
+      context.clip();
+    }
     context.drawImage(from.canvas, 0, 0);
     context.restore();
+  }
+
+  private shaded(from: OffscreenCanvasRenderingContext2D, first: readonly number[], second: readonly number[], split: number, key: ReturnType<typeof screenKey> = null): OffscreenCanvas {
+    return (this.colours ??= new PixelPass(this.width, this.height, COLOUR)).run(from.canvas, (gl, at) => {
+      for (const [name, m] of [['first', first], ['second', second]] as const) {
+        gl.uniformMatrix3fv(at(name), true, [m[0]!, m[1]!, m[2]!, m[4]!, m[5]!, m[6]!, m[8]!, m[9]!, m[10]!]);
+        gl.uniform3f(at(`${name}Offset`), m[3]!, m[7]!, m[11]!);
+      }
+      gl.uniform1f(at('split'), split);
+      gl.uniform4f(at('key'), ...(key?.alpha ?? ([0, 0, 0, 1] as const)));
+      gl.uniform1i(at('spill'), key?.channel ?? 0);
+    });
+  }
+
+  /** Blurs a full picture sideways and up and down. */
+  private smear(context: OffscreenCanvasRenderingContext2D, across: number, down: number): void {
+    const { width, height } = this;
+    for (const [sigma, x, y] of [[across, 1 / width, 0], [down, 0, 1 / height]] as const) {
+      if (sigma < 0.05) continue;
+      const made = (this.blur ??= new PixelPass(width, height, BLUR)).run(context.canvas, (gl, at) => {
+        gl.uniform2f(at('direction'), x, y);
+        gl.uniform1f(at('sigma'), sigma);
+      });
+      context.clearRect(0, 0, width, height);
+      context.drawImage(made, 0, 0);
+    }
+  }
+
+  private glow(context: OffscreenCanvasRenderingContext2D, amount: number): void {
+    if (amount <= 0) return;
+    const { slope, offset } = glowLight(amount);
+    const light = (this.spare ??= surface(this.width, this.height, true));
+    light.drawImage(this.shaded(context, [slope, 0, 0, offset, 0, slope, 0, offset, 0, 0, slope, offset], NEUTRAL, 0), 0, 0);
+    this.smear(light, GLOW.spread * this.width, GLOW.spread * this.width);
+    context.globalCompositeOperation = 'screen';
+    context.drawImage(light.canvas, 0, 0);
+    context.globalCompositeOperation = 'source-over';
+  }
+
+  private grains(context: OffscreenCanvasRenderingContext2D, amount: number, seconds: number): void {
+    if (amount <= 0) return;
+    const { width, height } = this;
+    if (this.grain?.amount !== amount) {
+      const made = grainPicture(amount, { width, height });
+      const drawn = surface(made.width, made.height, true);
+      drawn.putImageData(new ImageData(made.rgba, made.width, made.height), 0, 0);
+      this.grain = { amount, canvas: drawn.canvas };
+    }
+    const at = grainAt(seconds);
+    context.drawImage(this.grain.canvas, width * (1 - GRAIN.size) * at.x, height * (1 - GRAIN.size) * at.y, width * GRAIN.size, height * GRAIN.size);
   }
 
   private place(context: OffscreenCanvasRenderingContext2D, picture: Picture, effects: ClipEffects | null, layout: ClipEffects['layout']): void {
@@ -375,10 +459,11 @@ export class Compositor {
   }
 
   /** Scales about the middle, then shifts by shares of the frame. */
-  private transform(context: OffscreenCanvasRenderingContext2D, { x, y, scale }: Pick<Placement, 'x' | 'y' | 'scale'>): void {
+  private transform(context: OffscreenCanvasRenderingContext2D, { x, y, scale, turn }: Pick<Placement, 'x' | 'y' | 'scale' | 'turn'>): void {
     const { width, height } = this;
     context.translate(width / 2 + x * width, height / 2 + y * height);
     context.scale(scale, scale);
+    if (turn) context.rotate((turn * Math.PI) / 180);
     context.translate(-width / 2, -height / 2);
   }
 

@@ -64,6 +64,8 @@ export type TimelineAction =
   | { type: 'ApplyPrimitive'; name: 'duck'; clipId: string; params: { gainDb: number } }
   /** What is left out stays as it is, and null takes it away. */
   | { type: 'SetEffects'; clipId: string; effects: EffectsPatch }
+  /** 1 is normal, 0.5 half as fast. What comes after the clip moves along. */
+  | { type: 'SetSpeed'; clipId: string; speed: number }
   | { type: 'InsertOnTop'; assetId: string; startSeconds: number; inSeconds: number; outSeconds: number; layout: PictureLayout }
   | { type: 'AddText'; startSeconds: number; durationSeconds: number; text: string; style?: TextLook }
   | { type: 'RemoveText'; textId: string }

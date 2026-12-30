@@ -1,5 +1,6 @@
 import type { ClipEffects, CompositionView, MediaIndex, TextTitle, LocalTimelineEditAction } from '@acp/contracts';
 import type { Beats } from '../../media-local/src/beats';
+import type { ExportOptions } from '../../media-local/src/export-options';
 import type { FrameShapeId } from '../../media-local/src/frame-layout';
 import type { AgentApi } from './agent/types';
 import type { CaptionApi } from './editor/captionTypes';
@@ -188,7 +189,7 @@ export interface PlatformAdapter {
   ): Promise<LocalEditProposalView>;
   compileLocalPreview?(projectId: string, proposalId: string): Promise<{ previewUrl: string }>;
   exportLocalPreview?(projectId: string, proposalId: string): Promise<{ saved: boolean; path: string | null }>;
-  renderLocalComposition?(projectId: string, revision: number, composition: CompositionView): Promise<LocalRenderJobView>;
+  renderLocalComposition?(projectId: string, revision: number, composition: CompositionView, options?: ExportOptions): Promise<LocalRenderJobView>;
   getLocalRenderJob?(jobId: string): Promise<LocalRenderJobView | null>;
   cancelLocalRender?(jobId: string): Promise<void>;
   exportLocalRender?(jobId: string): Promise<{ saved: boolean; path: string | null }>;

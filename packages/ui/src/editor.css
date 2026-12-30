@@ -1978,6 +1978,15 @@ button.as-chip:hover {
 .modal p {
   margin: 0;
 }
+.ex-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 12px;
+  margin-bottom: 12px;
+}
+.ex-preview.is-sound {
+  background: none;
+}
 .ex-progress {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -2511,6 +2520,11 @@ button.as-chip:hover {
 .ed-stage {
   isolation: isolate;
 }
+/* Two lights at once are mixed in the same way as with the picture. */
+.ed-light {
+  background-blend-mode: screen;
+  mix-blend-mode: screen;
+}
 .ed-rim {
   background: center / contain no-repeat;
 }
@@ -2606,4 +2620,56 @@ button.as-chip:hover {
 }
 .ed-words > div[role='group'] button[aria-pressed='true'] {
   border-color: var(--accent);
+}
+
+/* Cards and marks */
+.ed-card-list canvas {
+  display: block;
+  width: 100%;
+  border-radius: 3px;
+  background: #5b6470;
+}
+.ed-grid-choice button {
+  position: relative;
+  overflow: hidden;
+  padding: 0;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+.ed-grid-choice button[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+.ed-grid-choice img {
+  object-fit: cover;
+}
+.ed-grid-choice strong {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #111;
+  color: #fff;
+  font-size: 11px;
+}
+.ed-card-words {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.ed-card-words > label {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.ed-card-words input[type='text'] {
+  width: 100%;
+  min-width: 0;
+}
+.ed-card-words > span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }

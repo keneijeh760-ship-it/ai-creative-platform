@@ -99,7 +99,7 @@ describe('effects in the FFmpeg export', { timeout: 180_000 }, () => {
         const file = await render(`t-${transition.id}`, [
           { kind: 'VIDEO', clips: [clip('red', 0, 0.5), clip('blue', 0.5, 0.6, { transitionIn: { id: transition.id, seconds } })] },
         ]);
-        const places: [number, number][] = [[0.1, 0.5], [0.9, 0.5], [0.5, 0.1], [0.5, 0.9], [0.5, 0.5]];
+        const places: [number, number][] = [[0.1, 0.5], [0.9, 0.5], [0.5, 0.14], [0.5, 0.86], [0.5, 0.5]];
         const [before, after] = [await pixels(file, 10, ...places), await pixels(file, 30, ...places)];
         before.forEach((value) => near(value, RED));
         after.forEach((value) => near(value, BLUE));
@@ -112,8 +112,11 @@ describe('effects in the FFmpeg export', { timeout: 180_000 }, () => {
             return;
           }
           const inside = (move: ReturnType<typeof placeAt>) => {
-            const [u, v] = [(x - 0.5 - move.x) / move.scale + 0.5, (y - 0.5 - move.y) / move.scale + 0.5];
+            const angle = (-(move.turn ?? 0) * Math.PI) / 180;
+            const [dx, dy] = [((x - 0.5 - move.x) * 16) / move.scale, ((y - 0.5 - move.y) * 9) / move.scale];
+            const [u, v] = [(dx * Math.cos(angle) - dy * Math.sin(angle)) / 16 + 0.5, (dx * Math.sin(angle) + dy * Math.cos(angle)) / 9 + 0.5];
             const h = move.hidden;
+            if (move.circle !== undefined && Math.hypot((x - 0.5) * 16, (y - 0.5) * 9) > (move.circle * Math.hypot(16, 9)) / 2) return false;
             return u >= 0 && u < 1 && v >= 0 && v < 1 && (!h || (x >= h.left && x < 1 - h.right && y >= h.top && y < 1 - h.bottom));
           };
           const old = inside(placeAt(transition.outgoing ?? {}, p)) ? RED : BLACK;

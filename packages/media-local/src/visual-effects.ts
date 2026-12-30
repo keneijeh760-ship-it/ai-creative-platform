@@ -124,6 +124,14 @@ export interface Move {
   y?: Range;
   scale?: Range;
   opacity?: Range;
+  /** Blur sideways and up and down, as shares of the frame width. Strongest halfway. */
+  smear?: readonly [number, number];
+  /** Gets this much smaller with round corners (a share of the frame width), slides, and grows back. */
+  card?: { scale: number; corners: number };
+  /** Turned by this many degrees. The size has to grow with it, or the corners of the frame stay empty. */
+  turn?: Range;
+  /** Uncovers the picture from the middle. */
+  reveal?: 'circle';
   /** Uncovers the picture from this side. */
   wipe?: 'left' | 'right' | 'top' | 'bottom';
 }
@@ -131,7 +139,7 @@ export interface Move {
 export interface Transition {
   id: string;
   label: string;
-  group: 'Basic' | 'Slide' | 'Wipe' | 'Zoom';
+  group: 'Basic' | 'Slide' | 'Wipe' | 'Zoom' | 'Blur';
   incoming: Move;
   outgoing?: Move;
   /** Goes to this colour in the first half and comes back from it in the second. */
@@ -139,6 +147,7 @@ export interface Transition {
 }
 
 const FADE: Range = [0, 1];
+const CARD = { scale: 0.8, corners: 0.035 };
 
 export const TRANSITIONS: readonly Transition[] = [
   { id: 'dissolve', label: 'Dissolve', group: 'Basic', incoming: { opacity: FADE } },
@@ -155,13 +164,23 @@ export const TRANSITIONS: readonly Transition[] = [
   { id: 'push_right', label: 'Push right', group: 'Slide', incoming: { x: [-1, 0] }, outgoing: { x: [0, 1] } },
   { id: 'push_up', label: 'Push up', group: 'Slide', incoming: { y: [1, 0] }, outgoing: { y: [0, -1] } },
   { id: 'push_down', label: 'Push down', group: 'Slide', incoming: { y: [-1, 0] }, outgoing: { y: [0, 1] } },
+  { id: 'cards_left', label: 'Cards left', group: 'Slide', incoming: { x: [1, 0], card: CARD }, outgoing: { x: [0, -1], card: CARD } },
+  { id: 'cards_right', label: 'Cards right', group: 'Slide', incoming: { x: [-1, 0], card: CARD }, outgoing: { x: [0, 1], card: CARD } },
   { id: 'wipe_right', label: 'Wipe right', group: 'Wipe', incoming: { wipe: 'left' } },
   { id: 'wipe_left', label: 'Wipe left', group: 'Wipe', incoming: { wipe: 'right' } },
   { id: 'wipe_down', label: 'Wipe down', group: 'Wipe', incoming: { wipe: 'top' } },
   { id: 'wipe_up', label: 'Wipe up', group: 'Wipe', incoming: { wipe: 'bottom' } },
+  { id: 'circle', label: 'Circle', group: 'Wipe', incoming: { reveal: 'circle' } },
   { id: 'zoom_through', label: 'Zoom through', group: 'Zoom', incoming: { opacity: FADE, scale: [0.6, 1] }, outgoing: { scale: [1, 1.6] } },
   { id: 'zoom_out', label: 'Zoom out', group: 'Zoom', incoming: { opacity: FADE, scale: [1.5, 1] } },
   { id: 'grow', label: 'Grow', group: 'Zoom', incoming: { scale: [0.02, 1] } },
+  { id: 'whip_left', label: 'Whip left', group: 'Blur', incoming: { x: [1, 0], smear: [0.05, 0] }, outgoing: { x: [0, -1], smear: [0.05, 0] } },
+  { id: 'whip_right', label: 'Whip right', group: 'Blur', incoming: { x: [-1, 0], smear: [0.05, 0] }, outgoing: { x: [0, 1], smear: [0.05, 0] } },
+  { id: 'whip_up', label: 'Whip up', group: 'Blur', incoming: { y: [1, 0], smear: [0, 0.04] }, outgoing: { y: [0, -1], smear: [0, 0.04] } },
+  { id: 'whip_down', label: 'Whip down', group: 'Blur', incoming: { y: [-1, 0], smear: [0, 0.04] }, outgoing: { y: [0, 1], smear: [0, 0.04] } },
+  { id: 'blur_through', label: 'Blur', group: 'Blur', incoming: { opacity: FADE, smear: [0.03, 0.03] }, outgoing: { smear: [0.03, 0.03] } },
+  { id: 'spin', label: 'Spin', group: 'Blur', incoming: { opacity: FADE, turn: [-35, 0], scale: [2, 1], smear: [0.01, 0.01] }, outgoing: { turn: [0, 35], scale: [1, 2], smear: [0.01, 0.01] } },
+  { id: 'blur_zoom', label: 'Blurred zoom', group: 'Blur', incoming: { opacity: FADE, scale: [1.5, 1], smear: [0.02, 0.02] }, outgoing: { scale: [1, 1.5], smear: [0.02, 0.02] } },
 ];
 
 export const DEFAULT_TRANSITION_SECONDS = 0.5;
@@ -198,6 +217,7 @@ export const MOTIONS: readonly Motion[] = [
   { id: 'pan_up', label: 'Pan up', move: { scale: [1.16, 1.16], y: [0.07, -0.07] } },
   { id: 'pan_down', label: 'Pan down', move: { scale: [1.16, 1.16], y: [-0.07, 0.07] } },
   { id: 'shake', label: 'Shake', move: { scale: [1.08, 1.08] }, wave: { x: [0.012, 7.3], y: [0.016, 9.1] } },
+  { id: 'zoom_shake', label: 'Shaky zoom', move: { scale: [1.06, 1.28] }, wave: { x: [0.01, 6.1], y: [0.013, 8.3] } },
   { id: 'pulse', label: 'Pulse', move: { scale: [1.05, 1.05] }, wave: { scale: [0.05, 1.5] } },
   { id: 'zoom_punch', label: 'Zoom punch', move: {}, punch: { scale: 0.25 } },
   { id: 'zoom_beat', label: 'Repeating punch', move: {}, punch: { scale: 0.15, every: 1 } },
@@ -212,6 +232,14 @@ export interface Placement {
   y: number;
   scale: number;
   opacity: number;
+  /** Blur, as shares of the frame width. */
+  smear?: { x: number; y: number };
+  /** In degrees. */
+  turn?: number;
+  /** Radius of the circle that shows, where 1 reaches the corners of the frame. */
+  circle?: number;
+  /** Radius of round corners, as a share of the frame width. */
+  corners?: number;
   /** Share that is hidden at each side. */
   hidden: { left: number; right: number; top: number; bottom: number } | null;
 }
@@ -223,15 +251,26 @@ export function ease(progress: number): number {
 
 const between = (range: Range | undefined, at: number, neutral: number) => (range ? range[0] + (range[1] - range[0]) * at : neutral);
 
+/** How strong the blur of a move is, from 0 at both ends to 1 halfway. */
+export const smearAt = (progress: number) => Math.max(0, 4 * progress * (1 - progress));
+/** A card is small between these shares of the move, and slides only then. */
+export const CARD_ENDS = 0.2;
+/** 1 while a picture is a card. */
+export const cardAt = (progress: number) => ease(Math.min(1, Math.max(0, Math.min(progress, 1 - progress) / CARD_ENDS)));
+
 export function placeAt(move: Move, progress: number): Placement {
   const p = Math.min(1, Math.max(0, progress));
-  const e = ease(p);
+  const e = ease(move.card ? Math.min(1, Math.max(0, (p - CARD_ENDS) / (1 - 2 * CARD_ENDS))) : p);
   const hide = (side: Move['wipe'], from: Move['wipe']) => (side === from ? 1 - e : 0);
   return {
     x: between(move.x, e, 0),
     y: between(move.y, e, 0),
-    scale: between(move.scale, e, 1),
+    scale: between(move.scale, e, 1) * (move.card ? 1 - (1 - move.card.scale) * cardAt(p) : 1),
     opacity: between(move.opacity, p, 1),
+    ...(move.smear ? { smear: { x: move.smear[0] * smearAt(p), y: move.smear[1] * smearAt(p) } } : {}),
+    ...(move.turn ? { turn: between(move.turn, e, 0) } : {}),
+    ...(move.reveal ? { circle: 1.02 * e } : {}),
+    ...(move.card ? { corners: move.card.corners * cardAt(p) } : {}),
     hidden: move.wipe
       ? { left: hide(move.wipe, 'right'), right: hide(move.wipe, 'left'), top: hide(move.wipe, 'bottom'), bottom: hide(move.wipe, 'top') }
       : null,
@@ -286,6 +325,13 @@ export const VIDEO_EFFECTS = [
   { id: 'split', label: 'Color split', amount: 0.4 },
   { id: 'bars', label: 'Cinema bars', amount: 0.5 },
   { id: 'backdrop', label: 'Blurred background', amount: 0.6 },
+  { id: 'focus_in', label: 'Blur that clears', amount: 0.6 },
+  { id: 'focus_out', label: 'Blur that builds', amount: 0.6 },
+  { id: 'glow', label: 'Glow', amount: 0.5 },
+  { id: 'grain', label: 'Film grain', amount: 0.4 },
+  { id: 'glitch', label: 'Glitch', amount: 0.6 },
+  { id: 'light_leak', label: 'Light leak', amount: 0.6 },
+  { id: 'glare', label: 'Glare', amount: 0.5 },
   { id: 'flash', label: 'Flash', amount: 0.8 },
   { id: 'flash_beat', label: 'Repeating flash', amount: 0.6 },
   { id: 'flash_black', label: 'Black flash', amount: 0.9 },
@@ -311,6 +357,100 @@ export function flashesAt(effects: readonly { id: string; amount: number }[] | u
     const amount = effectAmount(effects, flash.id);
     return amount > 0 ? [{ color: flash.color, opacity: amount * pulseAt(seconds, 'every' in flash ? flash.every : undefined) }] : [];
   });
+}
+
+/** Blur that changes over the whole clip, as a share of the frame width. */
+export function focusAt(effects: readonly { id: string; amount: number }[] | undefined, seconds: number, length: number): number {
+  const p = Math.min(1, Math.max(0, seconds / length));
+  return 0.03 * (effectAmount(effects, 'focus_in') * (1 - p) ** 2 + effectAmount(effects, 'focus_out') * p ** 2);
+}
+
+/** Light spreads from the bright parts: what is above `from` is blurred and added with the screen formula. */
+export const GLOW = { from: 0.4, spread: 0.02 };
+/** What the bright parts are multiplied with, and what is then added. */
+export const glowLight = (amount: number) => ({ slope: amount / (1 - GLOW.from), offset: (-GLOW.from * amount) / (1 - GLOW.from) });
+
+/** The picture of the grain is this much larger than the frame, and jumps to another place this many times a second. */
+export const GRAIN = { size: 1.25, rate: 12, x: 0.618034, y: 0.754878 };
+
+/** Where the grain is, from 0 to 1 of the room it has. */
+export function grainAt(seconds: number): { x: number; y: number } {
+  const step = Math.floor(seconds * GRAIN.rate + 0.001);
+  return { x: (step * GRAIN.x) % 1, y: (step * GRAIN.y) % 1 };
+}
+
+/** White and black grains that are see-through. The same ones in every engine, so they come from fixed numbers. */
+export function grainPicture(amount: number, frame: { width: number; height: number }): { width: number; height: number; rgba: Uint8ClampedArray<ArrayBuffer> } {
+  const longest = Math.max(frame.width, frame.height);
+  const [width, height] = [Math.round((960 * frame.width) / longest), Math.round((960 * frame.height) / longest)];
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  let seed = 20_231;
+  const next = () => (seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0) / 2 ** 32;
+  for (let i = 0; i < width * height; i++) {
+    const value = next() + next() + next() - 1.5;
+    rgba.fill(value > 0 ? 255 : 0, i * 4, i * 4 + 3);
+    rgba[i * 4 + 3] = 255 * Math.min(1, Math.abs(value) * amount * 0.6);
+  }
+  return { width, height, rgba };
+}
+
+/**
+ * Pictures of light on black, added with the screen formula. They are larger than the frame and move over it. The place is
+ * from 0 to 1 of the room they have, once as a function and once as an FFmpeg expression of the seconds `T`.
+ */
+export const LIGHTS = [
+  {
+    id: 'light_leak',
+    size: 1.6,
+    at: (seconds: number) => ({ x: 0.5 + 0.5 * Math.sin(2 * Math.PI * 0.11 * seconds), y: 0.5 + 0.5 * Math.sin(2 * Math.PI * 0.07 * seconds + 1) }),
+    ffmpeg: { x: '0.5+0.5*sin(2*PI*0.11*T)', y: '0.5+0.5*sin(2*PI*0.07*T+1)' },
+    color: (x: number, y: number): Rgb => {
+      const spot = (cx: number, cy: number, r: number) => Math.exp(-(((x - cx) ** 2 + (y - cy) ** 2) / (r * r)));
+      const [a, b, c] = [spot(0.12, 0.35, 0.24), spot(0.9, 0.75, 0.26), spot(0.55, 0, 0.18)];
+      return [a + 0.95 * b + 0.9 * c, 0.45 * a + 0.2 * b + 0.65 * c, 0.1 * a + 0.3 * b + 0.2 * c];
+    },
+  },
+  {
+    id: 'glare',
+    size: 3,
+    // Crosses the picture from left to right, and again every three seconds.
+    at: (seconds: number) => ({ x: 1 - Math.min(1, ((seconds + 1e-6) % 3) / 1.2), y: 0.5 }),
+    ffmpeg: { x: '1-min(1,mod(T+0.000001,3)/1.2)', y: '0.5' },
+    color: (x: number, y: number): Rgb => {
+      const far = (x - 0.5 + (y - 0.5) * 0.12) / 0.04;
+      const light = 0.9 * Math.exp(-far * far);
+      return [light, light, light];
+    },
+  },
+] as const;
+
+export function lightPicture({ color }: (typeof LIGHTS)[number], amount: number): { width: number; height: number; rgba: Uint8ClampedArray<ArrayBuffer> } {
+  const [width, height] = [640, 360];
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    const shown = color(((i % width) + 0.5) / width, (Math.floor(i / width) + 0.5) / height);
+    shown.forEach((value, channel) => (rgba[i * 4 + channel] = 255 * amount * value));
+    rgba[i * 4 + 3] = 255;
+  }
+  return { width, height, rgba };
+}
+
+/** Torn strips and split colours for a moment, again and again. Steps are counted from the start of the clip. */
+export const GLITCH = { rate: 12, every: 18, lasts: 5, heights: [0.08, 0.05, 0.12], reach: 0.12 } as const;
+/** `k` picks one of the numbers of a step. */
+export const glitchNumbers = (k: number) => [0.1373, k * 0.2917, k * 0.37] as const;
+
+export function glitchAt(amount: number, seconds: number): { split: number; strips: { y: number; height: number; x: number }[] } | null {
+  const step = Math.floor(seconds * GLITCH.rate + 0.001);
+  if (amount <= 0 || step % GLITCH.every >= GLITCH.lasts) return null;
+  const number = (k: number) => {
+    const [a, b, c] = glitchNumbers(k);
+    return (step * step * a + step * b + c) % 1;
+  };
+  return {
+    split: amount * 0.012 * (0.4 + 0.6 * number(1)),
+    strips: GLITCH.heights.map((height, i) => ({ height, y: number(2 + i) * (1 - height), x: (number(5 + i) * 2 - 1) * GLITCH.reach * amount })),
+  };
 }
 
 /** Effects that work on a picture on top. The others are for clips that fill the frame. */

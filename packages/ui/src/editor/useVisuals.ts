@@ -1,7 +1,9 @@
-import type { ClipEffects, ClipView, CompositionView, TextStyle, TextTitle, TrackView } from '@acp/contracts';
+import type { ClipEffects, ClipView, CompositionView, TextGraphic, TextStyle, TextTitle, TrackView } from '@acp/contracts';
 import { useCallback, useMemo, useState } from 'react';
 import { DEFAULT_TRANSITION_SECONDS, isKey, VIDEO_EFFECTS, type VideoEffectId } from '../../../media-local/src/visual-effects';
-import { clipEnd, clipStart, normaliseEffects, type PlaybackPlan, visibleLayers } from './composition';
+import type { LocalMediaAsset } from '../platform';
+import { clipEnd, clipStart, framesPerSecond, normaliseEffects, type PlaybackPlan, toTime, visibleLayers } from './composition';
+import { gridActions } from './photoGrid';
 import type { PlaybackClock } from './playback';
 import { type Template, templateChange } from './templates';
 import type { LocalEditorCommands } from './useLocalEditor';
@@ -9,6 +11,7 @@ import type { LocalEditorCommands } from './useLocalEditor';
 type Item = { clip: ClipView; track: TrackView };
 /** How long a held frame starts out. Its edges can be dragged. */
 const HOLD_SECONDS = 1.5;
+const GRID_SECONDS = 3;
 export type Scope = 'chosen' | 'all';
 
 /** The clip that touches the start of this one on its own track. A transition goes between the two. */
@@ -150,13 +153,27 @@ export function useVisuals({
   );
   const saveTitles = useCallback((change: (now: TextTitle[]) => TextTitle[]) => commands.setVisuals((now) => ({ titles: change(now.titles ?? []) })), [commands]);
   const addTitle = useCallback(
-    async (text: string, style: TextStyle) => {
+    async (text: string, style: TextStyle, { graphic, seconds = 3 }: { graphic?: TextGraphic; seconds?: number } = {}) => {
       if (plan.duration <= 0) return onNotice('Put a video or picture on the timeline first.');
-      const length = Math.min(3, plan.duration);
-      const added: TextTitle = { id: crypto.randomUUID(), startSeconds: Math.max(0, Math.min(clock.getTime(), plan.duration - length)), durationSeconds: Math.max(0.1, length), text, style };
+      const length = Math.min(seconds, plan.duration);
+      const added: TextTitle = { id: crypto.randomUUID(), startSeconds: Math.max(0, Math.min(clock.getTime(), plan.duration - length)), durationSeconds: Math.max(0.1, length), text, style, ...(graphic ? { graphic } : {}) };
       if (await saveTitles((now) => [...now, added])) selectTitle(added.id);
     },
     [clock, onNotice, plan.duration, saveTitles, selectTitle],
+  );
+  /** Two to four pictures next to each other, over everything that is there, as one step. */
+  const addGrid = useCallback(
+    async (assets: readonly LocalMediaAsset[]): Promise<boolean> => {
+      if (!composition || plan.duration <= 0) {
+        onNotice('Put a video or picture on the timeline first.');
+        return false;
+      }
+      const fps = framesPerSecond(composition);
+      const videos = assets.flatMap((asset) => (asset.kind === 'VIDEO' && asset.durationSeconds ? [asset.durationSeconds] : []));
+      const length = Math.max(1 / fps, Math.floor(Math.min(GRID_SECONDS, ...videos) * fps) / fps);
+      return Boolean(await commands.batch(gridActions(assets, composition, toTime(clock.getTime(), fps), toTime(length, fps))));
+    },
+    [clock, commands, composition, onNotice, plan.duration],
   );
   const updateTitle = useCallback(
     (id: string, part: Partial<TextTitle>) => saveTitles((now) => now.map((item) => (item.id === id ? { ...item, ...part } : item))),
@@ -180,7 +197,7 @@ export function useVisuals({
   );
 
   return useMemo(
-    () => ({ clock, shown: selected[0]?.clip ?? null, setFilter, setTransition, setMotion, toggleEffect, setSpeed, holdFrame, applyTemplate, copyEffects, pasteEffects, canPaste: copied !== null, titles, title, selectTitle, addTitle, updateTitle, removeTitle, copyTitle }),
-    [addTitle, clock, copied, holdFrame, setSpeed, copyEffects, pasteEffects, copyTitle, removeTitle, selectTitle, selected, setFilter, setMotion, setTransition, title, titles, toggleEffect, updateTitle, applyTemplate],
+    () => ({ clock, shown: selected[0]?.clip ?? null, setFilter, setTransition, setMotion, toggleEffect, setSpeed, holdFrame, applyTemplate, copyEffects, pasteEffects, canPaste: copied !== null, titles, title, selectTitle, addTitle, addGrid, updateTitle, removeTitle, copyTitle }),
+    [addTitle, addGrid, clock, copied, holdFrame, setSpeed, copyEffects, pasteEffects, copyTitle, removeTitle, selectTitle, selected, setFilter, setMotion, setTransition, title, titles, toggleEffect, updateTitle, applyTemplate],
   );
 }

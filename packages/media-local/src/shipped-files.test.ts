@@ -1,8 +1,10 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { FONT_CHARACTERS } from './font-coverage';
+import { captionMeasure } from './caption-fonts';
 import { packCharacters, readFont } from './font-file';
-import { captionLayout, fontRuns, TEXT_FONTS, textFont } from './frame-layout';
+import { captionLayout, fontRuns, lettersOf, TEXT_FONTS, textFont } from './frame-layout';
+import { EMOJI_FONT } from './text-fonts';
 import { SOUND_EFFECTS } from './sound-effects';
 
 const file = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url));
@@ -39,11 +41,28 @@ describe('files that ship with the app', () => {
     expect(fontRuns('שלום ₦5', textFont('poppins'))).toEqual([{ text: 'שלום ₦5', font: textFont('poppins') }]);
   });
 
+  it('draws every emoji as one picture of its own font, and plain signs with the font of the text', async () => {
+    const own = readFont(file(`fonts/${EMOJI_FONT.file}`));
+    expect(FONT_CHARACTERS.emoji).toBe(packCharacters(own.characters));
+    expect([own.ascent, own.descent]).toEqual([EMOJI_FONT.ascent, EMOJI_FONT.descent]);
+    const measure = await captionMeasure(new Set([EMOJI_FONT.family]));
+    for (const emoji of ['😂', '❤️', '👍🏾', '👩🏽‍🚀', '👨‍👩‍👧‍👦', '🇳🇬', '🇧🇷', '1️⃣', '❤️‍🔥', '🏳️‍🌈', '🏴󠁧󠁢󠁥󠁮󠁧󠁿']) {
+      expect(lettersOf(emoji), emoji).toHaveLength(1);
+      const runs = fontRuns(emoji, TEXT_FONTS[0]);
+      expect(runs.map((run) => run.font.id), emoji).toEqual(['emoji']);
+      const drawn = measure.file!(EMOJI_FONT)!.emoji(runs[0]!.text);
+      expect(drawn, emoji).toHaveLength(1);
+      expect(drawn[0]!.layers.length, emoji).toBeGreaterThan(0);
+      expect(own.outline(drawn[0]!.layers[0]!.glyph, (point) => point), emoji).toMatch(/^m [\d.-]+ [\d.-]+ [lb] /);
+    }
+    expect(fontRuns('5 # © 2026', textFont('inter')).map((run) => run.font.id)).toEqual(['inter']);
+  });
+
   it('ships a licence for every font', () => {
     const files = readdirSync(new URL('../fonts', import.meta.url));
-    expect(files.filter((name) => name.endsWith('.ttf')).sort()).toEqual(TEXT_FONTS.map((font) => font.file).sort());
+    expect(files.filter((name) => name.endsWith('.ttf')).sort()).toEqual([...TEXT_FONTS, EMOJI_FONT].map((font) => font.file).sort());
     const shown = readFileSync(new URL('../../../apps/web/public/font-licences.txt', import.meta.url), 'utf8');
-    for (const { file: name } of TEXT_FONTS) {
+    for (const { file: name } of [...TEXT_FONTS, EMOJI_FONT]) {
       const licence = files.find((path) => new RegExp(`^${name.split('-')[0]}-(OFL|Apache)\\.txt$`).test(path));
       expect(licence, name).toBeDefined();
       expect(shown).toContain(file(`fonts/${licence}`).toString('utf8').split(/\r?\n/)[0]);

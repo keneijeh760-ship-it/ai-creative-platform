@@ -1,3 +1,4 @@
+import type { ExportQuality } from './export-options';
 import { runFfmpeg } from './ffmpeg';
 
 export type NativePlatform = 'desktop' | 'ios' | 'android';
@@ -14,6 +15,7 @@ export interface MediaEngineCapabilities {
 
 export interface EncodeVideoOptions {
   preferHardware?: boolean;
+  quality?: ExportQuality;
   width?: number;
   height?: number;
 }
@@ -49,16 +51,24 @@ async function listHardwareEncoders(): Promise<string[]> {
   return HARDWARE_ENCODERS.filter((name) => encoders.has(name));
 }
 
+/** `crf` is for libx264, where lower is better. `mf` is for the Windows encoder, where higher is better. */
+const QUALITY: Record<ExportQuality, { crf: number; mf: number }> = {
+  small: { crf: 28, mf: 35 },
+  standard: { crf: 23, mf: 50 },
+  high: { crf: 18, mf: 70 },
+};
+
 /**
  * H.264 without a graphics card. The installed app has an LGPL FFmpeg without libx264 and uses the encoder that is part
  * of Windows. An FFmpeg with libx264, as developers have, keeps using that.
  */
-export async function softwareH264Args(use: 'export' | 'proxy' = 'export'): Promise<string[]> {
+export async function softwareH264Args(use: 'export' | 'proxy' = 'export', quality: ExportQuality = 'standard'): Promise<string[]> {
   const encoders = await listEncoders();
+  const { crf, mf } = QUALITY[use === 'export' ? quality : 'small'];
   // Without a quality the Windows encoder aims for a very low bit rate. 50 looks like the default of libx264, see docs/ops/RELEASE_WINDOWS.md.
   if (!encoders.has('libx264') && encoders.has('h264_mf'))
-    return ['-c:v', 'h264_mf', '-rate_control', 'quality', '-quality', use === 'export' ? '50' : '35'];
-  return ['-c:v', 'libx264', '-preset', 'veryfast', ...(use === 'export' ? [] : ['-crf', '28'])];
+    return ['-c:v', 'h264_mf', '-rate_control', 'quality', '-quality', String(mf)];
+  return ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(crf)];
 }
 
 /** Default desktop engine: a software encoder with optional hardware encoder preference. */
@@ -87,7 +97,7 @@ export class FfmpegMediaEngine implements MediaEngine {
         return ['-c:v', pick, '-pix_fmt', 'yuv420p', '-movflags', '+faststart'];
       }
     }
-    return [...(await softwareH264Args()), '-pix_fmt', 'yuv420p', '-movflags', '+faststart'];
+    return [...(await softwareH264Args('export', options.quality)), '-pix_fmt', 'yuv420p', '-movflags', '+faststart'];
   }
 }
 

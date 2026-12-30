@@ -1,5 +1,6 @@
 import type { CompositionView } from '@acp/contracts';
 import type { LocalMediaAsset, LocalRenderJobView } from '../../../../packages/ui/src/platform';
+import { type ExportOptions, exportExtension, forExport } from '../../../../packages/media-local/src/export-options';
 import { CANCELLED, runTask } from '../engine/client';
 import { planRender } from '../engine/render-plan';
 import { openFolder, readStored, removeStored } from '../engine/storage';
@@ -14,6 +15,7 @@ interface Job {
   controller: AbortController;
   file: File | null;
   name: string;
+  options: ExportOptions;
 }
 
 /** Export jobs, one at a time. Results wait in private storage until they are saved or replaced by the next export. */
@@ -27,7 +29,7 @@ export class Exporter {
     void this.removeStale().catch(() => undefined);
   }
 
-  async start(projectName: string, composition: CompositionView, assets: LocalMediaAsset[]): Promise<LocalRenderJobView> {
+  async start(projectName: string, composition: CompositionView, assets: LocalMediaAsset[], options: ExportOptions): Promise<LocalRenderJobView> {
     if ([...this.jobs.values()].some((job) => job.view.status === 'RUNNING')) throw new Error('Another export is still running. Wait for it, or cancel it first.');
     await this.discardFinished();
     const id = crypto.randomUUID();
@@ -35,10 +37,11 @@ export class Exporter {
       view: { id, status: 'RUNNING', progress: 0, previewUrl: null, error: null },
       controller: new AbortController(),
       file: null,
-      name: exportName(projectName),
+      name: exportName(projectName, exportExtension(options)),
+      options,
     };
     this.jobs.set(id, job);
-    void this.run(job, composition, assets).then(
+    void this.run(job, forExport(composition, options), assets).then(
       () => Object.assign(job.view, { status: 'SUCCEEDED', progress: 100 }),
       async (error: unknown) => {
         await removeStored(FOLDER, id).catch(() => undefined);
@@ -64,7 +67,7 @@ export class Exporter {
   async save(id: string): Promise<boolean> {
     const job = this.jobs.get(id);
     if (!job?.file) throw new Error('That export is no longer available. Export the video again.');
-    return saveFile(job.file, job.name);
+    return job.options.kind === 'SOUND' ? saveFile(job.file, job.name, { description: 'M4A sound', accept: { 'audio/mp4': ['.m4a'] } }) : saveFile(job.file, job.name);
   }
 
   private async run(job: Job, composition: CompositionView, assets: LocalMediaAsset[]): Promise<void> {
@@ -84,14 +87,15 @@ export class Exporter {
       if (!hasAudio) silent.add(id);
     }
     plan.sounds = plan.sounds.filter((sound) => !silent.has(sound.assetId));
+    if (job.options.kind === 'SOUND' && plan.sounds.length === 0) throw new Error('There is no sound in this timeline to export.');
     const { signal } = job.controller;
     await runTask(
-      { type: 'render', plan, files, target: { folder: FOLDER, name: job.view.id } },
+      { type: 'render', plan, files, options: job.options, target: { folder: FOLDER, name: job.view.id } },
       { signal, onProgress: (percent) => (job.view.progress = Math.min(99, percent)) },
     );
     const stored = await readStored(FOLDER, job.view.id);
     if (!stored) throw new Error('The browser removed the finished export. Free some disk space and try again.');
-    job.file = new File([stored], job.name, { type: 'video/mp4' });
+    job.file = new File([stored], job.name, { type: job.options.kind === 'SOUND' ? 'audio/mp4' : 'video/mp4' });
     job.view.previewUrl = URL.createObjectURL(job.file);
   }
 

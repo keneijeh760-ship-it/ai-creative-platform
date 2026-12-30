@@ -25,5 +25,14 @@ export const TEXT_FONTS = [
   { id: 'garamond', label: 'EB Garamond', family: 'EB Garamond Bold', file: 'EBGaramond-Bold.ttf', weight: 700, ascent: 1.047, descent: 0.39, size: 1.25, like: 'serif' },
   { id: 'mono', label: 'Noto Sans Mono', family: 'Noto Sans Mono SemiBold', file: 'NotoSansMono-SemiBold.ttf', weight: 600, ascent: 1.229, descent: 0.389, size: 0.95, like: 'andika' },
   { id: 'andika', label: 'Andika', family: 'Andika', file: 'Andika-Bold.ttf', weight: 700, ascent: 2500 / 2048, descent: 800 / 2048, size: 1, like: 'inter' },
+  { id: 'distressed', label: 'Rubik Distressed', family: 'Rubik Distressed', file: 'RubikDistressed-Regular.ttf', weight: 400, ascent: 1.04, descent: 0.374, size: 1, like: 'montserrat' },
+  { id: 'protest', label: 'Protest Revolution', family: 'Protest Revolution', file: 'ProtestRevolution-Regular.ttf', weight: 400, ascent: 1.254, descent: 0.303, size: 1.1, like: 'marker' },
+  { id: 'rocksalt', label: 'Rock Salt', family: 'Rock Salt', file: 'RockSalt-Regular.ttf', weight: 400, ascent: 1623 / 1024, descent: 788 / 1024, size: 0.8, like: 'playpen' },
+  { id: 'typewriter', label: 'Special Elite', family: 'Special Elite', file: 'SpecialElite-Regular.ttf', weight: 400, ascent: 1440 / 2048, descent: 608 / 2048, size: 1, like: 'mono' },
+  { id: 'poppinsitalic', label: 'Poppins Italic', family: 'Poppins Bold Italic', file: 'Poppins-BoldItalic.ttf', weight: 700, ascent: 1.135, descent: 0.627, size: 1, like: 'poppins' },
+  { id: 'dmserif', label: 'DM Serif Italic', family: 'DM Serif Display Italic', file: 'DMSerifDisplay-Italic.ttf', weight: 400, ascent: 1.036, descent: 0.335, size: 1.1, like: 'playfair' },
+  { id: 'instrument', label: 'Instrument Serif Italic', family: 'Instrument Serif Italic', file: 'InstrumentSerif-Italic.ttf', weight: 400, ascent: 0.99, descent: 0.31, size: 1.25, like: 'garamond' },
 ] as const;
-export type TextFont = (typeof TEXT_FONTS)[number];
+/** Draws emoji inside other text, so it is not in the list to choose from. Made by `scripts/make-emoji-font.py`. */
+export const EMOJI_FONT = { id: 'emoji', label: 'Emoji', family: 'ClipAide Emoji', file: 'ClipAideEmoji-Regular.ttf', weight: 400, ascent: 475 / 512, descent: 125 / 512, size: 0.85, like: 'andika' } as const;
+export type TextFont = (typeof TEXT_FONTS)[number] | typeof EMOJI_FONT;

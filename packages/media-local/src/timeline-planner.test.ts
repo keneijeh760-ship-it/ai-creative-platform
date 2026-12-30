@@ -296,6 +296,26 @@ describe('rule-based timeline planner', () => {
   });
 });
 
+describe('speed', () => {
+  const on = timeline([clip('c1', 'a', 0, 4), clip('c2', 'b', 4, 2)]);
+  it.each([
+    ['slow it down', 0.5],
+    ['speed this up', 1.5],
+    ['make it 2x faster', 2],
+    ['slow this clip down to 25%', 0.25],
+    ['put it in slow motion', 0.5],
+    ['speed it up by 20%', 1.2],
+    ['set the speed back to normal', 1],
+  ])('%s', (request, speed) => expect(plan(request, { on, selected: 'c1' })).toEqual([{ type: 'SetSpeed', clipId: 'c1', speed }]));
+
+  it('changes every clip, and asks when it is not clear which one or how', () => {
+    expect(plan('play everything at double speed', { on })).toHaveLength(2);
+    expect(() => plan('slow it down', { on })).toThrow(/Select the clip/);
+    expect(() => plan('change the speed', { on, selected: 'c1' })).toThrow(/how fast/);
+    expect(() => validateTimelineActions([{ type: 'SetSpeed', clipId: 'c1', speed: 40 }], on, assets)).toThrow(/0\.25 to 4/);
+  });
+});
+
 describe('media vocabulary on an existing timeline', () => {
   it('cuts the matching clip down instead of stacking over it', () => {
     const keep = { type: 'KeepSegment', localAssetId: 'a', inSeconds: 2, outSeconds: 5 } as const;

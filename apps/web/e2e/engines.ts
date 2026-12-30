@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
 import { compileComposition, type CompositionClipSnapshot } from '../../../packages/media-local/src/compile-composition';
 import type { TextLook } from '../../../packages/media-local/src/frame-layout';
+import type { Graphic } from '../../../packages/media-local/src/graphics';
 import { addToTimeline, changeSaved, createProject, exportVideo, ffmpeg, importFiles, openEditor, readPixels, seek, workFolder } from './support';
 
 export interface TestTitle {
@@ -11,6 +12,7 @@ export interface TestTitle {
   durationSeconds: number;
   text: string;
   style: TextLook;
+  graphic?: Graphic;
 }
 export interface TestClip {
   file: string;
