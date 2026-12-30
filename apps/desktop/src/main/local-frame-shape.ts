@@ -1,12 +1,11 @@
-import type { ClipTransform, ClipView } from '@acp/contracts';
-import { type FrameShapeId, type FrameSize, fillScale, frameShape } from '@acp/media-local';
+import type { ClipTransform, ClipView, RationalTime } from '@acp/contracts';
+import { atSize, type FrameShapeId, type FrameSize, fillScale, frameShape, projectFrameRate, type ProjectFormat, projectSize, sizeOf } from '@acp/media-local';
 import type { LocalProjectContent } from './local-project-content';
 import { LocalProjectError } from './local-projects';
 
-export interface LocalSetFramePayload {
+/** `shape`, `size` and `frameRate` stay as they are when they are left out. */
+export interface LocalSetFramePayload extends ProjectFormat {
   baseRevision: number;
-  /** Leave out to keep the shape and only change how clips fill it. */
-  shape?: FrameShapeId;
   /** For every clip: show the whole picture, or cover the frame. Leave out to keep what each clip does now. */
   framing?: 'fit' | 'fill';
 }
@@ -17,20 +16,40 @@ export function parseFrameShape(value: unknown): FrameShapeId {
   return shape.id;
 }
 
+/** What a new project starts with. */
+export function parseProjectFormat(value: unknown): ProjectFormat {
+  const { shape, size, frameRate } = (value ?? {}) as Record<string, unknown>;
+  if (size !== undefined && !projectSize(size)) throw new LocalProjectError('Choose 1080p, 1440p or 4K.', 'INVALID_INPUT');
+  if (frameRate !== undefined && !projectFrameRate(frameRate)) throw new LocalProjectError('Choose 24, 25, 30, 50 or 60 frames in a second.', 'INVALID_INPUT');
+  return {
+    ...(shape === undefined ? {} : { shape: parseFrameShape(shape) }),
+    ...(size === undefined ? {} : { size: projectSize(size) }),
+    ...(frameRate === undefined ? {} : { frameRate: projectFrameRate(frameRate) }),
+  };
+}
+
 export function parseSetFramePayload(value: unknown): LocalSetFramePayload {
-  const { baseRevision, shape, framing } = (value ?? {}) as Record<string, unknown>;
+  const { baseRevision, framing } = (value ?? {}) as Record<string, unknown>;
+  const format = parseProjectFormat(value);
   if (!Number.isSafeInteger(baseRevision) || (baseRevision as number) < 0) throw new LocalProjectError('Invalid timeline revision', 'INVALID_INPUT');
   if (framing !== undefined && framing !== 'fit' && framing !== 'fill') throw new LocalProjectError('Choose fit or fill.', 'INVALID_INPUT');
-  if (shape === undefined && framing === undefined) throw new LocalProjectError('Choose a shape for the video.', 'INVALID_INPUT');
+  if (Object.keys(format).length === 0 && framing === undefined) throw new LocalProjectError('Choose a shape for the video.', 'INVALID_INPUT');
   return {
     baseRevision: baseRevision as number,
-    ...(shape === undefined ? {} : { shape: parseFrameShape(shape) }),
+    ...format,
     ...(framing === undefined ? {} : { framing }),
   };
 }
 
-export function withFrameSize(content: LocalProjectContent, { width, height }: FrameSize): LocalProjectContent {
-  return { ...content, composition: { ...content.composition, width, height } };
+export function withFrameSize(content: LocalProjectContent, { width, height, frameRate = content.composition.frameRate }: FrameSize & { frameRate?: RationalTime }): LocalProjectContent {
+  return { ...content, composition: { ...content.composition, width, height, frameRate } };
+}
+
+/** Times on the timeline are fractions of a second and not frame numbers, so a new frame rate moves nothing. */
+export function withFormat(content: LocalProjectContent, { shape, size, frameRate }: ProjectFormat): LocalProjectContent {
+  const now = content.composition;
+  const frame: FrameSize = shape || size ? atSize(frameShape(shape) ?? now, size ?? sizeOf(now) ?? 1080) : now;
+  return withFrameSize(content, { width: frame.width, height: frame.height, ...(frameRate ? { frameRate: { numerator: frameRate, denominator: 1 } } : {}) });
 }
 
 /**
@@ -39,7 +58,8 @@ export function withFrameSize(content: LocalProjectContent, { width, height }: F
  */
 export function applySetFrame(current: LocalProjectContent, payload: LocalSetFramePayload): LocalProjectContent {
   const before: FrameSize = { width: current.composition.width, height: current.composition.height };
-  const after: FrameSize = frameShape(payload.shape) ?? before;
+  const { width, height, frameRate } = withFormat(current, payload).composition;
+  const after: FrameSize = { width, height };
 
   const reframe = (clip: ClipView): ClipView => {
     const asset = current.assets.find((item) => item.id === clip.assetId);
@@ -63,5 +83,5 @@ export function applySetFrame(current: LocalProjectContent, payload: LocalSetFra
   const tracks = current.composition.tracks.map((track) =>
     track.kind === 'VIDEO' && !track.locked ? { ...track, clips: track.clips.map(reframe) } : track,
   );
-  return { ...current, revision: current.revision + 1, composition: { ...current.composition, width: after.width, height: after.height, tracks } };
+  return { ...current, revision: current.revision + 1, composition: { ...current.composition, width, height, frameRate, tracks } };
 }

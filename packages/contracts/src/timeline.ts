@@ -43,7 +43,7 @@ export type ClipTransform = z.infer<typeof ClipTransform>;
 export const CaptionPreset = z.enum(['hormozi_pop', 'clean_lower']);
 export type CaptionPreset = z.infer<typeof CaptionPreset>;
 
-const HexColor = z.string().regex(/^#[0-9a-f]{6}$/i);
+export const HexColor = z.string().regex(/^#[0-9a-f]{6}$/i);
 
 /** How text looks. Everything left out comes from the preset. An unknown font is drawn in the font of the preset. */
 export const TextStyle = z

@@ -31,7 +31,7 @@ import { applySpeed } from './local-speed';
 
 const MAX_ACTIONS = 40;
 /** Quietest gain the contract allows. Used on a picture clip once its sound plays from a detached audio clip. */
-const DETACHED_PICTURE_GAIN_DB = -40;
+export const DETACHED_PICTURE_GAIN_DB = -40;
 
 type Action<T extends LocalTimelineEditAction['type']> = Extract<LocalTimelineEditAction, { type: T }>;
 

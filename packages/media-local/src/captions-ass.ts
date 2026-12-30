@@ -173,6 +173,8 @@ interface PlacedText {
   widest: number;
   bases: number[];
   letters: PlacedLetter[];
+  /** Pieces of one font and size, and the spaces between words. */
+  spans: { left: number; width: number; top: number; bottom: number }[];
 }
 
 /** The lines as the preview breaks them, for a text that libass would break in another way, with the place of every letter. */
@@ -201,23 +203,43 @@ function broken(text: string, layout: CaptionLayout, marks: AssCaptionCue['marks
   let y = gradientSpan(layout, height).top;
   const bases: number[] = [];
   const letters: PlacedLetter[] = [];
+  const spans: PlacedText['spans'] = [];
   for (const row of rows) {
     const base = y + row.ascent;
     bases.push(base);
     y = base + row.descent;
     let x = (layout.middle?.x ?? layout.frameWidth / 2) - row.width / 2;
-    for (const item of row.line) {
+    const span = (width: number, font: TextFont, size: number) => spans.push({ left: x, width, top: base - size * font.ascent, bottom: base + size * font.descent });
+    for (const [i, item] of row.line.entries()) {
       for (const run of item.runs) {
+        span(measure(run.text, run.font) * run.size + lettersOf(run.text).length * layout.spacing, run.font, run.size);
         for (const letter of lettersOf(run.text)) {
           const width = measure(letter, run.font) * run.size;
           letters.push({ text: letter, font: run.font, size: run.size, word: item.index, left: x, width, base });
           x += width + layout.spacing;
         }
       }
+      if (i + 1 < row.line.length) span(space, layout.font, layout.fontSize);
       x += space;
     }
   }
-  return { text: lines.map((line) => line.map(({ word }) => word).join(' ')).join('\n'), height, widest: Math.max(0, ...rows.map((row) => row.width)), bases, letters };
+  return { text: lines.map((line) => line.map(({ word }) => word).join(' ')).join('\n'), height, widest: Math.max(0, ...rows.map((row) => row.width)), bases, letters, spans };
+}
+
+/**
+ * The box behind a text as one shape. libass makes one for every piece with a font of its own, and a see-through box is
+ * darker where two of them meet. The shape reaches as far past the text on all sides, so its middle is that of the text.
+ */
+function wholeBox({ spans, height, widest }: PlacedText, layout: CaptionLayout): string {
+  const { padding } = layout.box!;
+  const left = (layout.middle?.x ?? layout.frameWidth / 2) - widest / 2 - padding;
+  const top = gradientSpan(layout, height).top - padding;
+  const [wide, tall] = [widest + 2 * padding, height + 2 * padding].map(num);
+  const rects = spans.map((span) => {
+    const [x1, x2, y1, y2] = [span.left - padding - left, span.left + span.width + padding - left, span.top - padding - top, span.bottom + padding - top].map(num);
+    return `m ${x1} ${y1} l ${x2} ${y1} ${x2} ${y2} ${x1} ${y2}`;
+  });
+  return `m 0 0 l 0 0 0 0 m ${wide} ${tall} l ${wide} ${tall} ${wide} ${tall} ${rects.join(' ')}`;
 }
 
 /** The outlines of all letters, turned like the text. libass leaves out what lies inside them. */
@@ -264,6 +286,8 @@ const EMOJI = /[\p{Extended_Pictographic}\p{RI}\u20e3]/u;
 interface EventStyles {
   text: string;
   glow?: string;
+  /** Letters alone, for a see-through box. */
+  bare?: string;
   word?: string;
   box?: string;
 }
@@ -275,11 +299,13 @@ function events(cue: AssCaptionCue, layout: CaptionLayout, stored: TextLook | un
   const length = whole.endSeconds - whole.startSeconds;
   const move = textMove(look, length);
   const plain = shownText(cue.text, look);
-  const special = layout.gradient || layout.cutout || layout.curve || EMOJI.test(plain);
+  const special = layout.gradient || layout.cutout || layout.curve || styles.bare || EMOJI.test(plain);
   const own = measure && (move?.size || cue.marks?.length || special) ? broken(plain, layout, cue.marks, measure) : null;
   const text = own?.text ?? plain;
   const straight = RIGHT_TO_LEFT.test(plain);
   const parts = own ? bands(layout, own.height) : [{ color: layout.color, clip: '' }];
+  /** The box is a shape of its own when libass would make it of several pieces. */
+  const drawnBox = styles.bare && own && !layout.cutout && fontsFor(cue.text, look, layout.font, cue.marks).length + (cue.marks?.some((mark) => mark.size) ? 1 : 0) > 1 ? wholeBox(own, layout) : null;
   const byWord = look?.animation === 'words';
   const typing = look?.animation === 'typewriter' ? typingStep(text, length) : null;
   const letters = lettersOf(text.replace(/\s/g, '')).length;
@@ -305,9 +331,13 @@ function events(cue: AssCaptionCue, layout: CaptionLayout, stored: TextLook | un
     if (move?.off?.some(([a, b]) => local > a && local < b)) return [];
     /** Milliseconds since this event began, for a moment of the whole text. */
     const ms = (seconds: number) => Math.round((whole.startSeconds + seconds) * 1000) - start * 10;
-    let tags = layout.middle || move?.size || layout.angle ? `\\pos(${num(x)},${num(y)})` : '';
-    if (move?.from && ms(move.arrive!) > 0)
-      tags = `\\move(${num(x + move.from.x * layout.frameWidth)},${num(y + move.from.y * layout.lineHeight)},${num(x)},${num(y)},${ms(0)},${ms(move.arrive!)})`;
+    const placed = (at: number) =>
+      move?.from && ms(move.arrive!) > 0
+        ? `\\move(${num(x + move.from.x * layout.frameWidth)},${num(at + move.from.y * layout.lineHeight)},${num(x)},${num(at)},${ms(0)},${ms(move.arrive!)})`
+        : layout.middle || move?.size || layout.angle || drawnBox
+          ? `\\pos(${num(x)},${num(at)})`
+          : '';
+    let tags = placed(y);
     // The soft copy moves and tilts like the text, but comes and goes at other times.
     const place = tags;
     if (move && (move.fadeIn > 0 || move.fadeOut > 0)) {
@@ -372,9 +402,15 @@ function events(cue: AssCaptionCue, layout: CaptionLayout, stored: TextLook | un
         }),
       );
     }
-    const boxed = Boolean(layout.box && !styles.box);
-    const edge = styles.box ? '\\bord0\\shad0' : undefined;
-    const letterLines = parts.map(({ color, clip }) => line(styles.text, styles.word ? 2 : 0, clip && `${clip}\\1c&H${bgr(color)}&`, letterBody(color, { pen: { color, boxed, edge } })));
+    const boxed = Boolean(layout.box && !styles.box && !drawnBox);
+    const boxLines: string[] = [];
+    if (drawnBox) {
+      const { color, opacity, padding } = layout.box!;
+      const low = layout.middle ? '' : `${placed(y + padding)}${move?.from ? '' : `\\org(${num(x)},${num(y)})`}`;
+      boxLines.push(line(styles.bare!, 0, `\\1c&H${bgr(color)}&\\1a&H${hex((1 - opacity) * 255)}&\\p1`, drawnBox, low ? low + tags.slice(place.length) : tags));
+    }
+    const edge = styles.box || drawnBox ? '\\bord0\\shad0' : undefined;
+    const letterLines = parts.map(({ color, clip }) => line(drawnBox && !styles.word ? styles.bare! : styles.text, styles.word ? 2 : 0, clip && `${clip}\\1c&H${bgr(color)}&`, letterBody(color, { pen: { color, boxed, edge } })));
     if (styles.glow) {
       const pen = { edge: `\\bord${num(layout.glow!.reach)}\\shad0` };
       letterLines.unshift(line(styles.glow, 0, `\\blur${num(layout.glow!.blur / BLUR)}`, letterBody(layout.glow!.color, { flat: true, off: '\\alpha&HFF&', pen })));
@@ -394,8 +430,8 @@ function events(cue: AssCaptionCue, layout: CaptionLayout, stored: TextLook | un
           ),
         );
     }
-    if (!styles.word) return letterLines;
-    const boxes = styles.box ? [line(styles.box, 0, '\\1a&HFF&', body((word, i) => written(word, layout, markOf(cue.marks, i), { measure, boxed: true })))] : [];
+    if (!styles.word) return [...boxLines, ...letterLines];
+    const boxes = drawnBox ? boxLines : styles.box ? [line(styles.box, 0, '\\1a&HFF&', body((word, i) => written(word, layout, markOf(cue.marks, i), { measure, boxed: true })))] : [];
     const spoken = body((word, i, _, shown) => {
       const own = written(word, layout, markOf(cue.marks, i), { measure, boxed: true, edge: `\\bord${num(layout.highlightBox!.padding)}\\shad0` });
       return i === current && shown > 0 ? `{\\3a&H00&}${own}{\\3a&HFF&}` : own;
@@ -432,9 +468,10 @@ export function buildAssDocument(tracks: AssCaptionTrack[], frame: FrameSize = {
           word: nameOf({ ...layout, box: { ...highlightBox, opacity: 1 } }),
           text: nameOf(box ? { ...layout, box: null, outline: 0, shadow: 0 } : layout, box ? undefined : `${JSON.stringify(layout)} letters`),
         };
+    const bare = box && box.opacity < 1 ? { bare: nameOf({ ...layout, box: null, outline: 0, shadow: 0 }) } : {};
     const names: EventStyles = layout.glow
       ? { ...base, glow: nameOf({ ...layout, box: null, outline: layout.glow.reach, outlineColor: layout.glow.color, color: layout.glow.color, shadow: 0 }) }
-      : base;
+      : { ...base, ...bare };
     if (track.shape) lines.push(`Dialogue: 3,${assTimestamp(track.shape.startSeconds)},${assTimestamp(track.shape.endSeconds)},${names.text},,0,0,0,,${track.shape.body}`);
     for (const cue of track.cues) lines.push(...events(cue, layout, track.style, names, track.preset === 'title' ? 3 : 0, measure));
   }

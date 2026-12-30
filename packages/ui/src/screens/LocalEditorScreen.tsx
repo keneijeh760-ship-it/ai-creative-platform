@@ -132,7 +132,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
     commands,
     onSelect: setSelection,
   });
-  const visuals = useVisuals({ composition, plan, clock, selectedIds, commands, onSelect: setSelection, onNotice: setNotice });
+  const visuals = useVisuals({ projectId, composition, plan, clock, selectedIds, commands, onSelect: setSelection, onNotice: setNotice });
   const { selectTitle } = visuals;
   const assistant = useAssistant({ projectId, content: data, assets, refresh });
 

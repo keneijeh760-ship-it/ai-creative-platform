@@ -1,11 +1,12 @@
-import type { ClipEffects, CompositionView, MediaIndex, TextTitle, LocalTimelineEditAction } from '@acp/contracts';
+import type { ClipEffects, CompositionView, MediaIndex, RationalTime, TextTitle, LocalTimelineEditAction } from '@acp/contracts';
 import type { Beats } from '../../media-local/src/beats';
 import type { ExportOptions } from '../../media-local/src/export-options';
-import type { FrameShapeId } from '../../media-local/src/frame-layout';
 import type { AgentApi } from './agent/types';
 import type { CaptionApi } from './editor/captionTypes';
 import type { AppInfoApi, SpeechSetupApi } from './setup/types';
 import type { LicenceApi } from './licence/types';
+import type { ProjectToolsApi } from './project/types';
+import type { ProjectFormat } from '../../media-local/src/project-format';
 
 /**
  * Everything the shared UI needs from its host. The Electron app implements this over its preload bridge;
@@ -153,6 +154,11 @@ export function storagePlace(platform: Pick<PlatformAdapter, 'kind'>): string {
 
 /** A new speed of a clip and the clips linked to it, or a held frame put in at a moment of the timeline. */
 export type ClipTiming = { clipId: string; speed: number } | { clipId: string; freezeAtSeconds: number; seconds: number };
+/** The clips that a filled-in template puts on the main track, and its music. `replace` takes off what was there. */
+export interface TimelineFill {
+  replace: boolean;
+  clips: { assetId: string; trackKind: 'VIDEO' | 'AUDIO'; start: RationalTime; duration: RationalTime; inPoint: RationalTime; effects: ClipEffects | null }[];
+}
 
 export interface PlatformAdapter {
   readonly kind: 'desktop' | 'web';
@@ -171,6 +177,8 @@ export interface PlatformAdapter {
   readonly appInfo?: AppInfoApi;
   /** Only hosts that can use a paid plan have this. */
   readonly licence?: LicenceApi;
+  /** Copies and versions of a project, pictures of a moment, and the looks and brand of the user. */
+  readonly projectTools?: ProjectToolsApi;
   saveFile(url: string, suggestedName: string): Promise<{ saved: boolean; path: string | null }>;
   importLocalMedia?(projectId: string): Promise<LocalMediaAsset[]>;
   listLocalMedia?(projectId: string): Promise<LocalMediaAsset[]>;
@@ -194,7 +202,7 @@ export interface PlatformAdapter {
   cancelLocalRender?(jobId: string): Promise<void>;
   exportLocalRender?(jobId: string): Promise<{ saved: boolean; path: string | null }>;
   listLocalProjects?(): Promise<LocalProjectList>;
-  createLocalProject?(name: string, shape?: FrameShapeId): Promise<LocalProjectManifest>;
+  createLocalProject?(name: string, format?: ProjectFormat): Promise<LocalProjectManifest>;
   renameLocalProject?(projectId: string, name: string): Promise<LocalProjectManifest>;
   getLocalProject?(projectId: string): Promise<LocalProjectManifest>;
   /** Removes the project and its copies of media for good. Hosts that keep originals in place may leave it out. */
@@ -261,9 +269,9 @@ export interface PlatformAdapter {
   setLocalClipEffects?(projectId: string, payload: { clipId: string; effects: ClipEffects | null }): Promise<LocalProjectContentView>;
   setLocalTrackState?(projectId: string, payload: { trackId: string; muted?: boolean; locked?: boolean }): Promise<LocalProjectContentView>;
   /** The text on the video, or the effects of several clips, as one undo step. */
-  setLocalVisuals?(projectId: string, payload: { baseRevision: number; titles?: TextTitle[]; clips?: { clipId: string; effects: ClipEffects | null }[]; timing?: ClipTiming }): Promise<LocalProjectContentView>;
-  /** Shape of the video, how every clip fills it, or both, as one undo step. */
-  setLocalFrame?(projectId: string, payload: { baseRevision: number; shape?: FrameShapeId; framing?: 'fit' | 'fill' }): Promise<LocalProjectContentView>;
+  setLocalVisuals?(projectId: string, payload: { baseRevision: number; titles?: TextTitle[]; clips?: { clipId: string; effects: ClipEffects | null }[]; timing?: ClipTiming; fill?: TimelineFill }): Promise<LocalProjectContentView>;
+  /** Shape, size and frame rate of the video, and how every clip fills it, as one undo step. */
+  setLocalFrame?(projectId: string, payload: ProjectFormat & { baseRevision: number; framing?: 'fit' | 'fill' }): Promise<LocalProjectContentView>;
   /** All-or-nothing: one journal entry, one undo. Rejects when `baseRevision` is stale or an action is unsupported. */
   applyLocalEditBatch?(projectId: string, payload: { baseRevision: number; actions: LocalTimelineEditAction[] }): Promise<LocalProjectContentView>;
 }

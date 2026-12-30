@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileComposition, type CompileCompositionInput, type CompositionClipSnapshot, type CompositionTrackSnapshot } from './compile-composition';
 import { DEFAULT_EXPORT, exportSize } from './export-options';
-import { runBinary, runFfmpeg, runFfprobeJson } from './ffmpeg';
+import { runBinary, runFfmpeg } from './ffmpeg';
 
 let root = '';
 const paths: Record<string, string> = {};
@@ -19,7 +19,7 @@ async function render(name: string, clips: CompositionClipSnapshot[], size: { wi
   const outFile = join(root, name, extra.soundOnly ? 'out.m4a' : 'out.mp4');
   const titles = [{ id: '00000000-0000-4000-8000-000000000001', text: 'Same at every size', startSeconds: 0, durationSeconds: 3 }] as never;
   await compileComposition({ snapshot: { revision: 1, ...size, frameRate, tracks: [track(clips)], titles }, paths, outFile, ...extra });
-  const info = (await runFfprobeJson(['-count_frames', '-show_streams', '-show_format', '-of', 'json', outFile])) as {
+  const info = JSON.parse((await runBinary('ffprobe', ['-v', 'error', '-count_frames', '-show_streams', '-show_format', '-of', 'json', outFile])).stdout.toString()) as {
     streams: { codec_type: string; width?: number; height?: number; r_frame_rate: string; nb_read_frames: string }[];
     format: { duration: string };
   };
@@ -76,7 +76,7 @@ describe('export choices', () => {
 
   it('says so when there is no sound to export', async () => {
     const still = join(root, 'still.png');
-    await runBinary(process.env.FFMPEG_PATH ?? 'ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=red:size=64x64', '-frames:v', '1', still]);
+    await runFfmpeg(['-y', '-f', 'lavfi', '-i', 'color=red:size=64x64', '-frames:v', '1', still]);
     paths.still = still;
     await expect(render('silent', [clip(0, { assetId: 'still', sourceKind: 'IMAGE' })], { width: 320, height: 180 }, { soundOnly: true })).rejects.toThrow('no sound');
   });

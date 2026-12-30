@@ -4,7 +4,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import type { FrameShapeId } from '../../../media-local/src/frame-layout';
 import type { SoundEffectId } from '../../../media-local/src/sound-effects';
 import { describeError } from '../errors';
-import type { ClipTiming, LocalMediaAsset, LocalProjectContentView } from '../platform';
+import type { ClipTiming, LocalMediaAsset, LocalProjectContentView, TimelineFill } from '../platform';
 import { queryKeys } from '../queryKeys';
 import { useSession } from '../session';
 import { normaliseEffects } from './composition';
@@ -30,6 +30,7 @@ export interface VisualsChange {
   titles?: TextTitle[];
   clips?: { clipId: string; effects: ClipEffects | null }[];
   timing?: ClipTiming;
+  fill?: TimelineFill;
 }
 
 export type LocalEditorCommands = ReturnType<typeof useLocalEditor>['commands'];

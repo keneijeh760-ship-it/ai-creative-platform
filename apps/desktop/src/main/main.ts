@@ -11,7 +11,7 @@ import { contentSecurityPolicy, loadMainConfig } from './config';
 import { installCrashLogging, recordCrash } from './crash-log';
 import { assertAllowedDownloadUrl, saveRemoteFile } from './downloads';
 import { assertIpcUuid, parseEditRange, parseInstruction, parseRenderComposition, userFacingError } from './ipc-validation';
-import { parseFrameShape } from './local-frame-shape';
+import { parseProjectFormat } from './local-frame-shape';
 import { LicenceFile } from './licence/licence-file';
 import { registerLicenceIpc } from './licence/licence-ipc';
 import { LicenceService } from './licence/licence-service';
@@ -25,6 +25,7 @@ import { keepSound, keepSticker } from './local-sounds';
 import { decodeUrlPath, localMediaError, parseFrameRequest, resolveInside, serveMediaFile } from './media-protocol';
 import { hardenSessions, hasOrigin } from './session-permissions';
 import { SessionStore } from './session-store';
+import { registerProjectIpc } from './project-setup';
 import { createSpeechSetup, registerSetupIpc, useBundledFfmpeg } from './setup/setup';
 import type { SpeechSetup } from './setup/speech-setup';
 
@@ -227,13 +228,13 @@ function registerIpc(): void {
     if (!localProjects) throw new Error('Local project store not ready');
     return parseLocalProjectList(await localProjects.list());
   });
-  handle(IPC.localProjectsCreate, async (event, name: unknown, shapeInput: unknown) => {
+  handle(IPC.localProjectsCreate, async (event, name: unknown, formatInput: unknown) => {
     assertTrustedSender(event);
     if (!localProjects || !localContent) throw new Error('Local project store not ready');
     try {
-      const shape = shapeInput === undefined ? null : parseFrameShape(shapeInput);
+      const format = parseProjectFormat(formatInput);
       const project = await localProjects.create(parseLocalProjectName(name));
-      if (shape) await localContent.startWithShape(project.projectId, shape);
+      await localContent.startWithFormat(project.projectId, format);
       return parseLocalProjectView(project);
     } catch (error) {
       throw userFacingError(error);
@@ -704,6 +705,7 @@ async function start(): Promise<void> {
   registerIpc();
   registerAgentIpc(agentSetup.service, assertTrustedSender);
   registerCaptionIpc({ media: localMedia, content: localContent, projects: localProjects }, assertTrustedSender);
+  registerProjectIpc({ media: localMedia, content: localContent, projects: localProjects, userData }, assertTrustedSender);
   registerSetupIpc(speech, assertTrustedSender);
   const { licenceChanged } = agentSetup;
   registerLicenceIpc(licence, assertTrustedSender, licenceChanged);

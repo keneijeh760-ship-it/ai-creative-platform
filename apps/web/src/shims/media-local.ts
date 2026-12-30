@@ -7,6 +7,7 @@ export * from '../../../../packages/media-local/src/timeline-actions';
 export * from '../../../../packages/media-local/src/frame-layout';
 export * from '../../../../packages/media-local/src/visual-effects';
 export * from '../../../../packages/media-local/src/export-options';
+export * from '../../../../packages/media-local/src/project-format';
 export * from '../../../../packages/media-local/src/sound-effects';
 export * from '../../../../packages/media-local/src/wav';
 export { runLocalEditAgentLoop } from '../../../../packages/media-local/src/agent-tools';

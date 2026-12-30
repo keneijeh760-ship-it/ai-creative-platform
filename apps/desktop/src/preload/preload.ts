@@ -21,6 +21,7 @@ import { createAgentBridge } from './agent-bridge';
 import { createCaptionBridge } from './caption-bridge';
 import { createAppInfoBridge, createSpeechBridge } from './setup-bridge';
 import { createLicenceBridge } from './licence-bridge';
+import { createProjectBridge } from './project-bridge';
 import { parseAddClipInput, parseConfirmFlag, parseLocalAddClipResult, parseLocalAssetId, parseLocalCheckpointResult, parseLocalEditInput, parseLocalHistoryView, parseLocalProjectContentView } from '../shared/local-content-view';
 import { parseLocalProjectId, parseLocalProjectList, parseLocalProjectName, parseLocalProjectView } from '../shared/local-project-view';
 
@@ -42,6 +43,7 @@ const bridge: DesktopBridge = {
   speech: process.platform === 'win32' ? createSpeechBridge(invoke) : null,
   appInfo: createAppInfoBridge(invoke),
   licence: createLicenceBridge(invoke),
+  projectTools: createProjectBridge(invoke),
   getRefreshToken: () => invoke(IPC.sessionGet) as Promise<string | null>,
   setRefreshToken: (token) => invoke(IPC.sessionSet, token) as Promise<void>,
   clearRefreshToken: () => invoke(IPC.sessionClear) as Promise<void>,
@@ -66,8 +68,8 @@ const bridge: DesktopBridge = {
   exportLocalRender: (jobId) =>
     invoke(IPC.localRenderExport, jobId) as Promise<{ saved: boolean; path: string | null }>,
   listLocalProjects: async () => parseLocalProjectList(await invoke(IPC.localProjectsList)) as LocalProjectList,
-  createLocalProject: async (name, shape) =>
-    parseLocalProjectView(await invoke(IPC.localProjectsCreate, parseLocalProjectName(name), shape)) as LocalProjectManifest,
+  createLocalProject: async (name, format) =>
+    parseLocalProjectView(await invoke(IPC.localProjectsCreate, parseLocalProjectName(name), format)) as LocalProjectManifest,
   renameLocalProject: async (projectId, name) =>
     parseLocalProjectView(
       await invoke(IPC.localProjectsRename, parseLocalProjectId(projectId), parseLocalProjectName(name)),

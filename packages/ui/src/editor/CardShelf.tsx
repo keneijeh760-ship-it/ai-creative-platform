@@ -75,11 +75,12 @@ function Presets({ presets, zoom, visuals }: { presets: readonly GraphicPreset[]
   );
 }
 
-function GridChoice({ asset, place, onToggle }: { asset: LocalMediaAsset; place: number; onToggle: () => void }) {
+/** A picture or video to choose, with its number in the order once it is. */
+export function PictureChoice({ asset, place, where, onToggle }: { asset: LocalMediaAsset; place: number; where: string; onToggle: () => void }) {
   const { frames } = useFilmFrames(asset);
   const picture = asset.kind === 'IMAGE' ? asset.previewUrl : frameAt(frames, 1)?.url;
   return (
-    <button type="button" aria-pressed={place > 0} aria-label={`${asset.fileName} in the grid`} title={asset.fileName} onClick={onToggle}>
+    <button type="button" aria-pressed={place > 0} aria-label={`${asset.fileName} in the ${where}`} title={asset.fileName} onClick={onToggle}>
       {picture ? <img src={picture} alt="" draggable={false} /> : <span>{asset.fileName}</span>}
       {place > 0 ? <strong>{place}</strong> : null}
     </button>
@@ -101,7 +102,7 @@ function PhotoGrid({ visuals, assets }: { visuals: Visuals; assets: LocalMediaAs
           <p className="ed-hint">Choose 2 to 4, in the order you want them.</p>
           <div className="ed-stickers ed-grid-choice">
             {pictures.map((asset) => (
-              <GridChoice key={asset.id} asset={asset} place={now.indexOf(asset.id) + 1} onToggle={() => toggle(asset.id)} />
+              <PictureChoice key={asset.id} asset={asset} where="grid" place={now.indexOf(asset.id) + 1} onToggle={() => toggle(asset.id)} />
             ))}
           </div>
           <Button

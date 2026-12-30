@@ -1,9 +1,11 @@
 import {
   ClipCaptions,
   ClipEffects,
+  ClipGroup,
   clipSpeed,
   rationalSeconds,
   TextTitles,
+  TimelineMarkers,
   type ClipKeyframe,
   type ClipView,
   type CompositionView,
@@ -273,7 +275,7 @@ export function splitEffects(effects: ClipEffects | null, leftDuration: Rational
 }
 
 /** Captions and keyframes are relative to the clip start, so a split divides them. See `cutPart` for a caption across the cut. */
-function splitTimed(effects: ClipEffects | null, leftDuration: RationalTime): { left: ClipEffects | null; right: ClipEffects | null } {
+export function splitTimed(effects: ClipEffects | null, leftDuration: RationalTime): { left: ClipEffects | null; right: ClipEffects | null } {
   if (!effects?.captions && !effects?.keyframes) return { left: effects, right: effects };
   const at = leftDuration.numerator / leftDuration.denominator;
   const { captions, keyframes, ...rest } = effects;
@@ -656,7 +658,8 @@ export function restoreTimeline(current: LocalProjectContent, payload: unknown):
     linkGroups,
   };
   // Only an edit of the text records what the text was.
-  return record.titles === undefined ? restored : withTitles(restored, TextTitles.parse(record.titles));
+  const withText = record.titles === undefined ? restored : withTitles(restored, TextTitles.parse(record.titles));
+  return record.markers === undefined ? withText : withMarkers(withText, TimelineMarkers.parse(record.markers));
 }
 
 export function syncLinkedClipIds(content: LocalProjectContent): LocalProjectContent {
@@ -685,6 +688,21 @@ export function withTitles(content: LocalProjectContent, titles: CompositionView
   if (titles?.length) composition.titles = titles;
   else delete composition.titles;
   return { ...content, composition };
+}
+
+export function withMarkers(content: LocalProjectContent, markers: CompositionView['markers']): LocalProjectContent {
+  const composition = { ...content.composition };
+  if (markers?.length) composition.markers = [...markers].sort((a, b) => a.atSeconds - b.atSeconds);
+  else delete composition.markers;
+  return { ...content, composition };
+}
+
+/** The group is only there when the clip is in one, so projects without groups are stored as they always were. */
+export function parseGroup(value: unknown): Pick<ClipView, 'group'> {
+  if (value === undefined) return {};
+  const parsed = ClipGroup.safeParse(value);
+  if (!parsed.success) throw new LocalProjectError('This local project content is corrupt and was left unchanged.', 'CORRUPT');
+  return { group: parsed.data };
 }
 
 export function restoreInverse(current: LocalProjectContent): Record<string, unknown> {
@@ -898,6 +916,7 @@ function parseClipSnapshot(value: unknown): ClipView {
     outPoint: record.outPoint == null ? null : parseRational(record.outPoint),
     label: typeof record.label === 'string' ? record.label : null,
     effects: parseStoredEffects(record.effects),
+    ...parseGroup(record.group),
   };
 }
 

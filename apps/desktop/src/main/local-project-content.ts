@@ -6,6 +6,7 @@ import {
   DEFAULT_STILL_DURATION,
   rationalSeconds,
   TextTitles,
+  TimelineMarkers,
   ClipEffects,
   clipSpeed,
   type ClipView,
@@ -17,6 +18,7 @@ import {
   type TrackView,
 } from '@acp/contracts';
 import { DEFAULT_FRAME_SHAPE, frameShape, type FrameSize } from '@acp/media-local';
+import type { ProjectVersionView } from '@acp/ui';
 import { assertLocalProjectId, LocalProjectError, type LocalProjectStore } from './local-projects';
 import {
   applyAddTrack,
@@ -42,6 +44,7 @@ import {
   parseReorderTracksPayload,
   parseSetClipEffectsPayload,
   parseSetTrackStatePayload,
+  parseGroup,
   parseStoredEffects,
   parseUnlinkClipsPayload,
   parseSetCaptionsPayload,
@@ -51,12 +54,14 @@ import {
   shiftTimed,
   sourceEndOf,
   splitEffects,
+  withMarkers,
   withTitles,
   syncLinkedClipIds,
 } from './local-timeline-ops';
 import { applyEditActions, parseEditBatchPayload } from './local-edit-batch';
 import { applySetVisuals, parseSetVisualsPayload } from './local-visuals';
-import { applySetFrame, parseFrameShape, parseSetFramePayload, withFrameSize } from './local-frame-shape';
+import { applySetFrame, parseProjectFormat, parseSetFramePayload, withFormat, withFrameSize } from './local-frame-shape';
+import { type LocalVersions, MAX_VERSIONS, parseVersionName, parseVersions, withVersion } from './local-versions';
 import { ZERO, addRational, compareRational, subtractRational, toSourceTime, toTimelineTime } from './local-rational';
 
 export const LOCAL_CONTENT_SCHEMA_VERSION = 1;
@@ -463,23 +468,31 @@ export class LocalProjectContentStore {
     });
   }
 
-  /**
-   * Gives a new project its shape. This is part of creating it, so it is recorded but is not an undo step. The default
-   * shape writes nothing.
-   */
-  async startWithShape(projectIdInput: unknown, shapeInput: unknown): Promise<LocalProjectContent> {
+  /** Gives a new project its shape, size and frame rate. The defaults write nothing. */
+  async startWithFormat(projectIdInput: unknown, formatInput: unknown): Promise<LocalProjectContent> {
+    const format = parseProjectFormat(formatInput);
+    return this.start(projectIdInput, (empty) => withFormat(empty, format));
+  }
+
+  /** Fills a new project with the timeline of another one. `content` already has media ids of its own. */
+  async startAsCopy(projectIdInput: unknown, content: LocalProjectContent): Promise<LocalProjectContent> {
+    return this.start(projectIdInput, ({ projectId }) => ({ ...content, projectId }));
+  }
+
+  /** This is part of creating the project, so it is recorded but is not an undo step. */
+  private async start(projectIdInput: unknown, fill: (empty: LocalProjectContent) => LocalProjectContent): Promise<LocalProjectContent> {
     const projectId = assertLocalProjectId(projectIdInput);
-    const shape = parseFrameShape(shapeInput);
     return this.serial(projectId, async () => {
       await this.projects.get(projectId);
       await this.recover(projectId);
       const current = await this.readOrBootstrap(projectId);
       if (current.revision !== 0) throw new LocalProjectError('This project was already started.', 'INVALID_INPUT');
-      if (shape === DEFAULT_FRAME_SHAPE) return current;
+      const filled = fill(current);
+      if (JSON.stringify(filled.composition) === JSON.stringify(current.composition) && filled.assets.length === 0) return current;
       await this.commit(
         projectId,
         current,
-        { ...withFrameSize(current, frameShape(shape)!), revision: 1 },
+        { ...filled, revision: 1 },
         // The journal format is fixed. This record type is the one for changes that are not undo steps.
         { commandType: 'RecordLocalAssets', payload: { assetIds: [] }, inverse: { type: 'RemoveLocalAssets', payload: { assetIds: [] } } },
         { kind: 'none' },
@@ -507,6 +520,65 @@ export class LocalProjectContentStore {
         current,
         content,
         { commandType: 'ApplyEditBatch', payload: { baseRevision: payload.baseRevision, actions: [] }, inverse: restoreInverse(current) },
+        { kind: 'edit' },
+      );
+      return this.readValidContent(projectId);
+    });
+  }
+
+  async versions(projectIdInput: unknown): Promise<ProjectVersionView[]> {
+    const projectId = assertLocalProjectId(projectIdInput);
+    return this.serial(projectId, async () => {
+      await this.projects.get(projectId);
+      return versionViews(await this.readVersions(projectId));
+    });
+  }
+
+  /** Keeps the whole timeline under a name, next to the journal. The history goes on as before. */
+  async saveVersion(projectIdInput: unknown, nameInput: unknown): Promise<ProjectVersionView[]> {
+    const projectId = assertLocalProjectId(projectIdInput);
+    const name = parseVersionName(nameInput);
+    return this.serial(projectId, async () => {
+      await this.projects.get(projectId);
+      await this.recover(projectId);
+      const content = await this.readOrBootstrap(projectId);
+      const saved = await this.readVersions(projectId);
+      if (saved.versions.length >= MAX_VERSIONS) throw new LocalProjectError(`A project can have ${MAX_VERSIONS} saved versions. Delete one first.`, 'INVALID_INPUT');
+      saved.versions.push({ id: this.createId(), name, createdAt: new Date().toISOString(), content });
+      return this.writeVersions(projectId, saved);
+    });
+  }
+
+  async removeVersion(projectIdInput: unknown, versionId: unknown): Promise<ProjectVersionView[]> {
+    const projectId = assertLocalProjectId(projectIdInput);
+    return this.serial(projectId, async () => {
+      await this.projects.get(projectId);
+      const saved = await this.readVersions(projectId);
+      return this.writeVersions(projectId, { ...saved, versions: saved.versions.filter((version) => version.id !== versionId) });
+    });
+  }
+
+  /** Puts a saved version on the timeline as one undo step, stored like a change of shape. */
+  async restoreVersion(projectIdInput: unknown, versionId: unknown): Promise<LocalProjectContent> {
+    const projectId = assertLocalProjectId(projectIdInput);
+    return this.serial(projectId, async () => {
+      await this.projects.get(projectId);
+      await this.recover(projectId);
+      const current = await this.readOrBootstrap(projectId);
+      const version = (await this.readVersions(projectId)).versions.find((item) => item.id === versionId);
+      if (!version) throw new LocalProjectError('That version is no longer there.', 'NOT_FOUND');
+      const content = withVersion(current, version);
+      if (JSON.stringify(content.composition) === JSON.stringify(current.composition)) return current;
+      const inverse = restoreInverse(current);
+      await this.commit(
+        projectId,
+        current,
+        content,
+        {
+          commandType: 'ApplyEditBatch',
+          payload: { baseRevision: current.revision, actions: [] },
+          inverse: { ...inverse, payload: { ...(inverse.payload as object), titles: current.composition.titles ?? [] } },
+        },
         { kind: 'edit' },
       );
       return this.readValidContent(projectId);
@@ -985,6 +1057,16 @@ export class LocalProjectContentStore {
     await this.replaceFile(this.projectDir(projectId), 'checkpoint.json', `${JSON.stringify(checkpoint, null, 2)}\n`, (raw) => parseCheckpoint(raw, projectId));
   }
 
+  private async readVersions(projectId: string): Promise<LocalVersions> {
+    const path = join(this.projectDir(projectId), 'versions.json');
+    return (await this.exists(path)) ? parseVersions(await this.io.readFile(path, 'utf8'), projectId) : { schemaVersion: 1, projectId, versions: [] };
+  }
+
+  private async writeVersions(projectId: string, saved: LocalVersions): Promise<ProjectVersionView[]> {
+    await this.replaceFile(this.projectDir(projectId), 'versions.json', `${JSON.stringify(saved)}\n`, (raw) => parseVersions(raw, projectId));
+    return versionViews(saved);
+  }
+
   private async writeContent(projectId: string, content: LocalProjectContent): Promise<void> {
     await this.replaceFile(this.projectDir(projectId), 'content.json', `${JSON.stringify(content, null, 2)}\n`, (raw) => parseContent(raw, projectId));
   }
@@ -1080,6 +1162,9 @@ export class LocalProjectContentStore {
     }
   }
 }
+
+/** The newest first, without the timelines. */
+const versionViews = ({ versions }: LocalVersions): ProjectVersionView[] => versions.map(({ id, name, createdAt }) => ({ id, name, createdAt })).reverse();
 
 export function emptyContent(projectId: string, createId: () => string = () => randomUUID()): LocalProjectContent {
   return {
@@ -1493,6 +1578,7 @@ function parseComposition(value: unknown): CompositionView {
     height: record.height as number,
     tracks: (record.tracks as unknown[]).map(parseTrack),
     ...parseTitles(record.titles),
+    ...parseMarkers(record.markers),
   };
 }
 
@@ -1500,6 +1586,12 @@ function parseTitles(value: unknown): Pick<CompositionView, 'titles'> {
   if (value === undefined) return {};
   const parsed = TextTitles.safeParse(value);
   return parsed.success ? { titles: parsed.data } : invalidContent();
+}
+
+function parseMarkers(value: unknown): Pick<CompositionView, 'markers'> {
+  if (value === undefined) return {};
+  const parsed = TimelineMarkers.safeParse(value);
+  return parsed.success ? { markers: parsed.data } : invalidContent();
 }
 
 function parseTrack(value: unknown): TrackView {
@@ -1535,6 +1627,7 @@ function parseClip(value: unknown): ClipView {
     outPoint: record.outPoint == null ? null : parseRational(record.outPoint, 'This local project content is corrupt and was left unchanged.'),
     label: typeof record.label === 'string' ? record.label : null,
     effects: parseStoredEffects(record.effects),
+    ...parseGroup(record.group),
   };
 }
 
@@ -1834,12 +1927,12 @@ function applyInverse(current: LocalProjectContent, inverse: Record<string, unkn
 }
 
 /**
- * Every record holds the full result of its edit, so the size before an edit is in the record that came before it. A
+ * Every record holds the full result of its edit, so the size and frame rate before an edit are in the record that came before it. A
  * project without any record is one that was created in the default shape. Null when that history was lost.
  */
-function frameSizeBefore(journal: LocalProjectJournal, operation: LocalJournalOperation): FrameSize | null {
+function frameSizeBefore(journal: LocalProjectJournal, operation: LocalJournalOperation): (FrameSize & { frameRate: RationalTime }) | null {
   const previous = journal.operations.find((item) => item.status === 'committed' && item.revision === operation.baseRevision);
-  return previous?.nextContent.composition ?? (operation.baseRevision === 0 ? frameShape(DEFAULT_FRAME_SHAPE)! : null);
+  return previous?.nextContent.composition ?? (operation.baseRevision === 0 ? { ...frameShape(DEFAULT_FRAME_SHAPE)!, frameRate: DEFAULT_COMPOSITION_FPS } : null);
 }
 
 function reapplyOperation(current: LocalProjectContent, operation: LocalJournalOperation, createId: () => string): LocalProjectContent {
@@ -1881,8 +1974,8 @@ function reapplyOperation(current: LocalProjectContent, operation: LocalJournalO
   if (operation.commandType === 'ApplyEditBatch' || operation.commandType === 'SetCaptions') {
     // The recorded result already holds every generated id, so redo never replays the actions.
     const { composition, linkGroups } = operation.nextContent;
-    const { width, height, tracks, titles } = composition;
-    return withTitles({ ...current, composition: { ...current.composition, width, height, tracks }, linkGroups }, titles);
+    const { width, height, frameRate, tracks, titles, markers } = composition;
+    return withMarkers(withTitles({ ...current, composition: { ...current.composition, width, height, frameRate, tracks }, linkGroups }, titles), markers);
   }
   throw new LocalProjectError('The latest undone edit cannot be redone.', 'INVALID_INPUT');
 }

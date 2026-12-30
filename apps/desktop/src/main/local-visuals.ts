@@ -1,31 +1,46 @@
-import { ClipEffects, ClipSpeed, type CompositionView, TextTitles } from '@acp/contracts';
+import { ClipEffects, ClipSpeed, type CompositionView, type LocalCut, TextTitles, TimelineMarkers } from '@acp/contracts';
+import { applyCut, parseCut } from './local-cutting';
+import { applyFill, type LocalFill, parseFill } from './local-fill';
 import type { LocalProjectContent } from './local-project-content';
 import { LocalProjectError } from './local-projects';
 import { applyFreeze, applySpeed } from './local-speed';
-import { applySetClipEffects, compactEffects, restoreInverse, withTitles } from './local-timeline-ops';
+import { applySetClipEffects, compactEffects, restoreInverse, withMarkers, withTitles } from './local-timeline-ops';
 
 export interface LocalSetVisualsPayload {
   baseRevision: number;
   /** All the text of the project. Leave out to keep it. */
   titles?: NonNullable<CompositionView['titles']>;
+  /** All the markers of the project. Leave out to keep them. */
+  markers?: NonNullable<CompositionView['markers']>;
   /** New effects of these clips, such as one filter for all of them. */
   clips?: { clipId: string; effects: ClipEffects | null }[];
   /** A new speed of a clip and the clips linked to it, or a held frame put in at a moment of the timeline. */
   timing?: { clipId: string; speed: number } | { clipId: string; freezeAtSeconds: number; seconds: number };
+  /** Copying, replacing, removing and the like. */
+  cut?: LocalCut;
+  /** The clips of a filled-in template. */
+  fill?: LocalFill;
 }
 
 export function parseSetVisualsPayload(value: unknown): LocalSetVisualsPayload {
   const invalid = (): never => {
     throw new LocalProjectError('Those settings are out of range.', 'INVALID_INPUT');
   };
-  const { baseRevision, titles, clips, timing } = (value ?? {}) as Record<string, unknown>;
-  if (!Number.isSafeInteger(baseRevision) || (titles === undefined && clips === undefined && timing === undefined)) return invalid();
+  const { baseRevision, titles, clips, timing, markers, cut, fill } = (value ?? {}) as Record<string, unknown>;
+  if (!Number.isSafeInteger(baseRevision) || (titles === undefined && clips === undefined && timing === undefined && markers === undefined && cut === undefined && fill === undefined)) return invalid();
   const payload: LocalSetVisualsPayload = { baseRevision: baseRevision as number };
   if (titles !== undefined) {
     const parsed = TextTitles.safeParse(titles);
     if (!parsed.success) return invalid();
     payload.titles = parsed.data;
   }
+  if (markers !== undefined) {
+    const parsed = TimelineMarkers.safeParse(markers);
+    if (!parsed.success) return invalid();
+    payload.markers = parsed.data;
+  }
+  if (cut !== undefined) payload.cut = parseCut(cut);
+  if (fill !== undefined) payload.fill = parseFill(fill);
   if (clips !== undefined) {
     if (!Array.isArray(clips) || clips.length > 5000) return invalid();
     payload.clips = clips.map((item) => {
@@ -56,10 +71,20 @@ export function applySetVisuals(current: LocalProjectContent, payload: LocalSetV
   for (const clip of payload.clips ?? []) content = applySetClipEffects(content, clip).content;
   const { timing } = payload;
   if (timing) content = 'speed' in timing ? applySpeed(content, timing) : applyFreeze(content, timing, createId);
+  if (payload.cut) content = applyCut(content, payload.cut, createId);
+  if (payload.fill) content = applyFill(content, payload.fill, createId);
   if (payload.titles) content = withTitles(content, payload.titles);
+  if (payload.markers) content = withMarkers(content, payload.markers);
   const inverse = restoreInverse(current);
   return {
     content: { ...content, revision: current.revision + 1 },
-    inverse: payload.titles ? { ...inverse, payload: { ...(inverse.payload as object), titles: current.composition.titles ?? [] } } : inverse,
+    inverse: {
+      ...inverse,
+      payload: {
+        ...(inverse.payload as object),
+        ...(payload.titles || payload.cut ? { titles: current.composition.titles ?? [] } : {}),
+        ...(payload.markers || payload.cut ? { markers: current.composition.markers ?? [] } : {}),
+      },
+    },
   };
 }

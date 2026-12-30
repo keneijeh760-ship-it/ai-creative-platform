@@ -40,6 +40,7 @@ import {
   writeCleanSound,
 } from '@acp/media-local';
 import type { CompositionView } from '@acp/contracts';
+import type { FrameRequest } from '@acp/ui';
 import { userFacingError } from './ipc-validation';
 import { timelineSummary, toTimelineEditActions } from './local-media-director';
 import type { LocalContentAsset, LocalProjectContent } from './local-project-content';
@@ -200,6 +201,8 @@ export interface LocalMediaProjectContext {
 
 interface RenderJob {
   view: LocalRenderJobView;
+  /** Settles when the job is over, however it ended. */
+  over: Promise<void>;
   projectId: string;
   outputPath: string;
   controller: AbortController;
@@ -775,6 +778,19 @@ export class LocalMediaStore {
     }
   }
 
+  /** The same files for a copy of a project, under the new ids. Only the list is new. */
+  async copyProject(from: string, to: string, ids: ReadonlyMap<string, string>): Promise<void> {
+    const copies = await this.bindings(to);
+    for (const asset of await this.bindings(from)) {
+      const id = ids.get(asset.id);
+      if (!id) continue;
+      const copy: DeviceMediaBinding = { ...asset, id, projectId: to, previewUrl: `acplocal://media/${id}`, indexStatus: 'idle', indexError: null };
+      copies.push(copy);
+      this.byId.set(id, copy);
+    }
+    await this.saveProject(to);
+  }
+
   cancelEditAgent(projectId: string): void {
     this.editRuns.get(projectId)?.abort();
   }
@@ -887,7 +903,16 @@ export class LocalMediaStore {
     return this.saveCopy(entry.previewPath, 'local-edit-preview.mp4', parent);
   }
 
-  async startCompositionRender(projectId: string, revision: number, project: CompositionView, options: ExportOptions = DEFAULT_EXPORT): Promise<LocalRenderJobView> {
+  /** The picture of one moment, made by the same steps as the export. Asks where to save it. */
+  async saveFrame(projectId: string, composition: CompositionView, still: FrameRequest, parent: BrowserWindow | null): Promise<{ saved: boolean }> {
+    const { id } = await this.startCompositionRender(projectId, 0, composition, DEFAULT_EXPORT, still);
+    const job = this.renderJobs.get(id)!;
+    await job.over;
+    if (job.view.status !== 'SUCCEEDED') throw new Error(job.view.error ?? 'The picture could not be made.');
+    return { saved: (await this.exportRender(id, parent)).saved };
+  }
+
+  async startCompositionRender(projectId: string, revision: number, project: CompositionView, options: ExportOptions = DEFAULT_EXPORT, still?: FrameRequest): Promise<LocalRenderJobView> {
     const assets = await this.bindings(projectId);
     const composition = forExport(project, options);
     const renderTracks = composition.tracks.filter((track) => track.kind === 'VIDEO' || track.kind === 'AUDIO');
@@ -897,7 +922,7 @@ export class LocalMediaStore {
     const id = randomUUID();
     const controller = this.startWork();
     const view: LocalRenderJobView = { id, status: 'RUNNING', progress: 0, previewUrl: null, error: null };
-    const job: RenderJob = { view, projectId, outputPath: '', controller };
+    const job: RenderJob = { view, over: Promise.resolve(), projectId, outputPath: '', controller };
     this.renderJobs.set(id, job);
     const finish = (change: Partial<LocalRenderJobView>): LocalRenderJobView => {
       Object.assign(view, change);
@@ -912,10 +937,10 @@ export class LocalMediaStore {
       return finish({ status: 'FAILED', error: `Media is offline: ${names.join(', ')}. Relink it or remove its clips.` });
     }
     const fingerprint = createHash('sha256')
-      .update(JSON.stringify([RENDERER_VERSION, options, composition, [...byId.values()].map((asset) => [asset.id, asset.sha256]).sort()]))
+      .update(JSON.stringify([RENDERER_VERSION, options, ...(still ? [still] : []), composition, [...byId.values()].map((asset) => [asset.id, asset.sha256]).sort()]))
       .digest('hex')
       .slice(0, 24);
-    const outputPath = join(this.cacheDir, 'renders', fingerprint, `composition.${exportExtension(options)}`);
+    const outputPath = join(this.cacheDir, 'renders', fingerprint, `composition.${still?.format ?? exportExtension(options)}`);
     job.outputPath = outputPath;
     const succeed = () => finish({ status: 'SUCCEEDED', progress: 100, previewUrl: `acplocal://preview/${id}` });
     const snapshot = {
@@ -971,13 +996,14 @@ export class LocalMediaStore {
           outFile: outputPath,
           quality: options.quality,
           soundOnly: options.kind === 'SOUND',
+          still,
           signal: controller.signal,
           onProgress: (progress) => (view.progress = Math.min(99, Math.max(view.progress, Math.floor(progress)))),
         });
       }
       succeed();
     };
-    void render().catch((error: unknown) => {
+    job.over = render().catch((error: unknown) => {
       const cancelled = controller.signal.aborted;
       finish({ status: cancelled ? 'CANCELLED' : 'FAILED', error: cancelled ? null : userFacingError(error).message });
     });
@@ -1039,7 +1065,8 @@ export class LocalMediaStore {
 
   /** Never returns the chosen path: absolute paths stay out of the renderer. */
   private async saveCopy(source: string, defaultPath: string, parent: BrowserWindow | null): Promise<{ saved: boolean; path: null }> {
-    const options = { defaultPath, filters: [extname(source) === '.m4a' ? { name: 'M4A', extensions: ['m4a'] } : { name: 'MP4', extensions: ['mp4'] }] };
+    const extension = extname(source).slice(1);
+    const options = { defaultPath, filters: [{ name: extension.toUpperCase(), extensions: [extension] }] };
     const result = parent ? await dialog.showSaveDialog(parent, options) : await dialog.showSaveDialog(options);
     if (result.canceled || !result.filePath) return { saved: false, path: null };
     await this.copyExport(source, result.filePath);

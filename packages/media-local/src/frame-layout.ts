@@ -28,7 +28,8 @@ export function frameShape(id: unknown): (typeof FRAME_SHAPES)[number] | undefin
 }
 
 export function shapeOf(size: FrameSize): (typeof FRAME_SHAPES)[number] | undefined {
-  return FRAME_SHAPES.find((shape) => shape.width === size.width && shape.height === size.height);
+  // At any number of pixels, because a project can also be 1440p or 4K.
+  return FRAME_SHAPES.find((shape) => shape.width * size.height === shape.height * size.width);
 }
 
 /** Largest zoom a clip can store. */

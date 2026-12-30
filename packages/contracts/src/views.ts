@@ -1,3 +1,4 @@
+import type { ClipGroup, TimelineMarker } from './cutting';
 import { z } from 'zod';
 import type {
   ActorType,
@@ -210,6 +211,8 @@ export interface ClipView {
   outPoint: RationalTime | null;
   label: string | null;
   effects: ClipEffects | null;
+  /** Left out while the clip is in no group. */
+  group?: ClipGroup;
 }
 
 export interface TrackView {
@@ -232,6 +235,8 @@ export interface CompositionView {
   tracks: TrackView[];
   /** Left out while the project has none. */
   titles?: TextTitle[];
+  /** Left out while the project has none. */
+  markers?: TimelineMarker[];
 }
 
 export interface EditProposalView {

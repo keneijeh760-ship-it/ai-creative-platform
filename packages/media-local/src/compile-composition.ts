@@ -950,10 +950,21 @@ export interface CompileCompositionInput {
   quality?: ExportQuality;
   /** Leaves the picture out and writes an M4A file. */
   soundOnly?: boolean;
+  /** Writes one moment as a picture instead of a video. */
+  still?: { seconds: number; format: 'png' | 'jpg' };
+}
+
+/** The frame of a moment, as a short section that starts where nothing needs an earlier frame. */
+export function stillSection(seconds: number, totalFrames: number, framesPerSecond: number, whole: FrameWindow[]): FrameWindow {
+  const frame = clamp(Math.floor(seconds * framesPerSecond + 0.001), 0, totalFrames - 1);
+  // A second of room, so a source with another frame rate is read as it is in the video.
+  let startFrame = Math.max(0, frame - Math.round(framesPerSecond));
+  for (let inside; startFrame > 0 && (inside = whole.find((item) => startFrame >= item.startFrame && startFrame < item.endFrame)); ) startFrame = Math.max(0, inside.startFrame - 1);
+  return { startFrame, endFrame: frame + 1 };
 }
 
 export async function compileComposition(input: CompileCompositionInput): Promise<{ outFile: string; durationSeconds: number }> {
-  const { snapshot, signal, soundOnly = false } = input;
+  const { snapshot, signal, soundOnly = false, still } = input;
   const tracks = stackedTracks(snapshot).map((track) => ({ ...track, clips: track.clips.map((clip) => ({ ...clip })) }));
   const clips = tracks.flatMap((track) => track.clips);
   if (clips.length === 0) throw new Error('The composition has no clips to render');
@@ -978,6 +989,7 @@ export async function compileComposition(input: CompileCompositionInput): Promis
     for (const clip of [...track.clips].sort((a, b) => a.startSeconds - b.startSeconds)) {
       const drawn = !soundOnly && track.kind === 'VIDEO' && clip.sourceKind !== 'AUDIO';
       const audible =
+        !still &&
         clip.sourceKind !== 'IMAGE' &&
         clip.hasAudio === true &&
         clip.speed !== 0 &&
@@ -1065,13 +1077,17 @@ export async function compileComposition(input: CompileCompositionInput): Promis
       } else sources[index] = sound;
     }
     const encodeArgs = await getMediaEngine().encodeVideoArgs({ preferHardware: process.env.ACP_HW_ENCODE === '1', width, height, quality: input.quality });
-    const outputName = soundOnly ? 'output.m4a' : 'output.mp4';
-    const sections = planRenderSections(
-      sources.map(({ startFrame, pictureEnd }) => ({ startFrame, endFrame: pictureEnd })),
-      totalFrames,
-      input.maxSourcesPerPass,
-      whole,
-    );
+    const outputName = `output.${still?.format ?? (soundOnly ? 'm4a' : 'mp4')}`;
+    // An animated picture always plays from its start.
+    const moving = sources.filter(({ path }) => extname(path).toLowerCase() === '.gif').map(({ startFrame, pictureEnd }) => ({ startFrame: startFrame + 1, endFrame: pictureEnd }));
+    const sections = still
+      ? [stillSection(still.seconds, totalFrames, rate.numerator / rate.denominator, [...whole, ...moving])]
+      : planRenderSections(
+          sources.map(({ startFrame, pictureEnd }) => ({ startFrame, endFrame: pictureEnd })),
+          totalFrames,
+          input.maxSourcesPerPass,
+          whole,
+        );
     const joined = sections.length > 1;
     const renderShare = joined ? 92 : 99;
     const fps = `${rate.numerator}/${rate.denominator}`;
@@ -1087,7 +1103,7 @@ export async function compileComposition(input: CompileCompositionInput): Promis
       const filters = [
         `color=c=black:s=${width}x${height}:r=${fps},format=yuv420p,setsar=1${canvas.matrix ? `,setparams=colorspace=${canvas.matrix}` : ''},trim=end_frame=${frames}[base]`,
         // A silent bed keeps an audio stream in every export and fixes the length of the mix.
-        `anullsrc=r=${SAMPLE_RATE}:cl=stereo,aformat=sample_fmts=fltp,atrim=end_sample=${samples}[bed]`,
+        ...(still ? [] : [`anullsrc=r=${SAMPLE_RATE}:cl=stereo,aformat=sample_fmts=fltp,atrim=end_sample=${samples}[bed]`]),
       ];
       let picture = 'base';
       const sounds = ['[bed]'];
@@ -1145,9 +1161,14 @@ export async function compileComposition(input: CompileCompositionInput): Promis
         picture = 'captioned';
       }
       if (soundOnly) filters.shift();
-      else filters.push(`[${picture}]format=yuv420p[vout]`);
+      else if (still) {
+        // Through the colours of the video, so the picture is what a player shows of it. JPG has numbers of its own.
+        const colours = `scale=in_color_matrix=${canvas.matrix ?? (height >= 720 ? 'bt709' : 'bt601')}:in_range=tv:flags=accurate_rnd+full_chroma_int,format=rgb24`;
+        const jpg = still.format === 'jpg' ? ',scale=out_color_matrix=bt601:out_range=pc,format=yuvj444p' : '';
+        filters.push(`[${picture}]format=yuv420p,trim=start_frame=${frames - 1}:end_frame=${frames},setpts=0,${colours}${jpg}[vout]`);
+      } else filters.push(`[${picture}]format=yuv420p[vout]`);
       const mix = `amix=inputs=${sounds.length}:duration=first:dropout_transition=0:normalize=0`;
-      filters.push(`${sounds.join('')}${mix}${joined ? '' : `,${LIMITER}`}[aout]`);
+      if (!still) filters.push(`${sounds.join('')}${mix}${joined ? '' : `,${LIMITER}`}[aout]`);
       await fs.writeFile(join(workDir, `graph-${index}.txt`), filters.join(';\n'), 'utf8');
 
       const seconds = toSeconds(frames, rate);
@@ -1158,10 +1179,14 @@ export async function compileComposition(input: CompileCompositionInput): Promis
           graphFlag,
           `graph-${index}.txt`,
           ...(soundOnly ? [] : ['-map', '[vout]']),
-          '-map',
-          '[aout]',
-          ...(soundOnly ? ['-movflags', '+faststart'] : encodeArgs),
-          ...(joined ? ['-c:a', 'pcm_f32le', `section-${index}.mov`] : ['-c:a', 'aac', '-b:a', '192k', outputName]),
+          ...(still
+            ? ['-frames:v', '1', '-update', '1', ...(still.format === 'jpg' ? ['-c:v', 'mjpeg', '-q:v', '2'] : ['-c:v', 'png']), outputName]
+            : [
+                '-map',
+                '[aout]',
+                ...(soundOnly ? ['-movflags', '+faststart'] : encodeArgs),
+                ...(joined ? ['-c:a', 'pcm_f32le', `section-${index}.mov`] : ['-c:a', 'aac', '-b:a', '192k', outputName]),
+              ]),
         ],
         {
           signal,

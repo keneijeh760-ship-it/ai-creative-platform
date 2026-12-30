@@ -1,6 +1,6 @@
 import type { ClipEffects, CompositionView, MediaIndex, TextTitle, LocalTimelineEditAction } from '@acp/contracts';
-import type { ExportOptions, FrameShapeId } from '@acp/media-local';
-import type { AgentApi, AppInfoApi, CaptionApi, CaptionSpeechApi, ClipTiming, LicenceApi, SpeechSetupApi } from '@acp/ui';
+import type { ExportOptions, ProjectFormat } from '@acp/media-local';
+import type { AgentApi, AppInfoApi, CaptionApi, CaptionSpeechApi, ClipTiming, LicenceApi, ProjectToolsApi, SpeechSetupApi, TimelineFill } from '@acp/ui';
 
 /** Shape of `window.acp`, the only API the renderer gets from the preload script. */
 
@@ -173,7 +173,7 @@ export interface DesktopBridge {
   cancelLocalRender(jobId: string): Promise<void>;
   exportLocalRender(jobId: string): Promise<{ saved: boolean; path: string | null }>;
   listLocalProjects(): Promise<LocalProjectList>;
-  createLocalProject(name: string, shape?: FrameShapeId): Promise<LocalProjectManifest>;
+  createLocalProject(name: string, format?: ProjectFormat): Promise<LocalProjectManifest>;
   renameLocalProject(projectId: string, name: string): Promise<LocalProjectManifest>;
   getLocalProject(projectId: string): Promise<LocalProjectManifest>;
   getLocalProjectContent(projectId: string): Promise<LocalProjectContentView>;
@@ -207,6 +207,7 @@ export interface DesktopBridge {
   appInfo: AppInfoApi;
   /** The licence for AI. The key itself never comes back to the window. */
   licence: LicenceApi;
+  projectTools: ProjectToolsApi;
   /** Aborts the in-flight director run for this project; that run rejects with "Edit request cancelled". */
   cancelLocalEditAgent(projectId: string): Promise<void>;
   /** Null when the source has no audio stream. */
@@ -216,9 +217,9 @@ export interface DesktopBridge {
   setLocalClipEffects(projectId: string, payload: { clipId: string; effects: ClipEffects | null }): Promise<LocalProjectContentView>;
   setLocalTrackState(projectId: string, payload: { trackId: string; muted?: boolean; locked?: boolean }): Promise<LocalProjectContentView>;
   /** The text on the video, or the effects of several clips, as one undo step. */
-  setLocalVisuals(projectId: string, payload: { baseRevision: number; titles?: TextTitle[]; clips?: { clipId: string; effects: ClipEffects | null }[]; timing?: ClipTiming }): Promise<LocalProjectContentView>;
-  /** Shape of the video, how every clip fills it, or both, as one undo step. */
-  setLocalFrame(projectId: string, payload: { baseRevision: number; shape?: FrameShapeId; framing?: 'fit' | 'fill' }): Promise<LocalProjectContentView>;
+  setLocalVisuals(projectId: string, payload: { baseRevision: number; titles?: TextTitle[]; clips?: { clipId: string; effects: ClipEffects | null }[]; timing?: ClipTiming; fill?: TimelineFill }): Promise<LocalProjectContentView>;
+  /** Shape, size and frame rate of the video, and how every clip fills it, as one undo step. */
+  setLocalFrame(projectId: string, payload: ProjectFormat & { baseRevision: number; framing?: 'fit' | 'fill' }): Promise<LocalProjectContentView>;
   /** All-or-nothing: one journal entry, one undo. Rejects when `baseRevision` is stale or an action is unsupported. */
   applyLocalEditBatch(projectId: string, payload: { baseRevision: number; actions: LocalTimelineEditAction[] }): Promise<LocalProjectContentView>;
 }

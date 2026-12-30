@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { DEFAULT_TRANSITION_SECONDS, isKey, VIDEO_EFFECTS, type VideoEffectId } from '../../../media-local/src/visual-effects';
 import type { LocalMediaAsset } from '../platform';
 import { clipEnd, clipStart, framesPerSecond, normaliseEffects, type PlaybackPlan, toTime, visibleLayers } from './composition';
+import type { Filled } from './fillTemplates';
 import { gridActions } from './photoGrid';
 import type { PlaybackClock } from './playback';
 import { type Template, templateChange } from './templates';
@@ -23,6 +24,7 @@ export type Visuals = ReturnType<typeof useVisuals>;
 
 /** Filters, transitions, effects and text, for the shelves of the media panel and the inspector. */
 export function useVisuals({
+  projectId,
   composition,
   plan,
   clock,
@@ -31,6 +33,7 @@ export function useVisuals({
   onSelect,
   onNotice,
 }: {
+  projectId: string;
   composition: CompositionView | undefined;
   plan: PlaybackPlan;
   clock: PlaybackClock;
@@ -144,6 +147,19 @@ export function useVisuals({
     [commands, composition, onNotice],
   );
 
+  /** Puts the clips, words and music of a filled-in template on the timeline as one step. */
+  const applyFilled = useCallback(
+    async (make: (now: CompositionView) => Filled | null): Promise<boolean> => {
+      const done = await commands.setVisuals((now) => {
+        const filled = make(now);
+        return filled ? { fill: filled.fill, titles: filled.titles } : {};
+      });
+      if (done) onNotice('Your video is on the timeline. Undo takes it off.');
+      return Boolean(done);
+    },
+    [commands, onNotice],
+  );
+
   const selectTitle = useCallback(
     (id: string | null) => {
       if (id) onSelect([]);
@@ -197,7 +213,7 @@ export function useVisuals({
   );
 
   return useMemo(
-    () => ({ clock, shown: selected[0]?.clip ?? null, setFilter, setTransition, setMotion, toggleEffect, setSpeed, holdFrame, applyTemplate, copyEffects, pasteEffects, canPaste: copied !== null, titles, title, selectTitle, addTitle, addGrid, updateTitle, removeTitle, copyTitle }),
-    [addTitle, addGrid, clock, copied, holdFrame, setSpeed, copyEffects, pasteEffects, copyTitle, removeTitle, selectTitle, selected, setFilter, setMotion, setTransition, title, titles, toggleEffect, updateTitle, applyTemplate],
+    () => ({ projectId, composition, applyFilled, clock, shown: selected[0]?.clip ?? null, setFilter, setTransition, setMotion, toggleEffect, setSpeed, holdFrame, applyTemplate, copyEffects, pasteEffects, canPaste: copied !== null, titles, title, selectTitle, addTitle, addGrid, updateTitle, removeTitle, copyTitle }),
+    [projectId, composition, applyFilled, addTitle, addGrid, clock, copied, holdFrame, setSpeed, copyEffects, pasteEffects, copyTitle, removeTitle, selectTitle, selected, setFilter, setMotion, setTransition, title, titles, toggleEffect, updateTitle, applyTemplate],
   );
 }
