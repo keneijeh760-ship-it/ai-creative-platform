@@ -5,6 +5,7 @@ import {
   DEFAULT_COMPOSITION_FPS,
   DEFAULT_STILL_DURATION,
   rationalSeconds,
+  TextTitles,
   type ClipView,
   type CommandPayload,
   type CompositionView,
@@ -47,9 +48,11 @@ import {
   restoreTimeline,
   shiftCaptions,
   splitEffects,
+  withTitles,
   syncLinkedClipIds,
 } from './local-timeline-ops';
 import { applyEditActions, parseEditBatchPayload } from './local-edit-batch';
+import { applySetVisuals, parseSetVisualsPayload } from './local-visuals';
 import { applySetFrame, parseFrameShape, parseSetFramePayload, withFrameSize } from './local-frame-shape';
 import { ZERO, addRational, compareRational, subtractRational } from './local-rational';
 
@@ -496,6 +499,31 @@ export class LocalProjectContentStore {
         current,
         content,
         { commandType: 'ApplyEditBatch', payload: { baseRevision: payload.baseRevision, actions: [] }, inverse: restoreInverse(current) },
+        { kind: 'edit' },
+      );
+      return this.readValidContent(projectId);
+    });
+  }
+
+  /**
+   * Text on the video and the look of several clips, as one undo step. Stored like a change of shape, because the journal
+   * format has no record type for it either.
+   */
+  async setVisuals(projectIdInput: unknown, payloadInput: unknown): Promise<LocalProjectContent> {
+    const projectId = assertLocalProjectId(projectIdInput);
+    const payload = parseSetVisualsPayload(payloadInput);
+    return this.serial(projectId, async () => {
+      await this.projects.get(projectId);
+      await this.recover(projectId);
+      const current = await this.readOrBootstrap(projectId);
+      if (payload.baseRevision !== current.revision) throw new LocalProjectError('The timeline changed at the same time. Try that again.', 'INVALID_INPUT');
+      const { content, inverse } = applySetVisuals(current, payload);
+      if (JSON.stringify(content.composition) === JSON.stringify(current.composition)) return current;
+      await this.commit(
+        projectId,
+        current,
+        content,
+        { commandType: 'ApplyEditBatch', payload: { baseRevision: payload.baseRevision, actions: [] }, inverse },
         { kind: 'edit' },
       );
       return this.readValidContent(projectId);
@@ -1451,7 +1479,14 @@ function parseComposition(value: unknown): CompositionView {
     width: record.width as number,
     height: record.height as number,
     tracks: (record.tracks as unknown[]).map(parseTrack),
+    ...parseTitles(record.titles),
   };
+}
+
+function parseTitles(value: unknown): Pick<CompositionView, 'titles'> {
+  if (value === undefined) return {};
+  const parsed = TextTitles.safeParse(value);
+  return parsed.success ? { titles: parsed.data } : invalidContent();
 }
 
 function parseTrack(value: unknown): TrackView {
@@ -1830,8 +1865,8 @@ function reapplyOperation(current: LocalProjectContent, operation: LocalJournalO
   if (operation.commandType === 'ApplyEditBatch' || operation.commandType === 'SetCaptions') {
     // The recorded result already holds every generated id, so redo never replays the actions.
     const { composition, linkGroups } = operation.nextContent;
-    const { width, height, tracks } = composition;
-    return { ...current, composition: { ...current.composition, width, height, tracks }, linkGroups };
+    const { width, height, tracks, titles } = composition;
+    return withTitles({ ...current, composition: { ...current.composition, width, height, tracks }, linkGroups }, titles);
   }
   throw new LocalProjectError('The latest undone edit cannot be redone.', 'INVALID_INPUT');
 }

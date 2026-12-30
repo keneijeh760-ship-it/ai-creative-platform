@@ -105,7 +105,7 @@ describe('frame shape', () => {
 
   it('refuses other sizes and stale requests', async () => {
     const { store, setFrame } = await setup();
-    for (const change of [{ shape: '4:3' }, { shape: null }, { framing: 'stretch' }, {}]) await assert.rejects(setFrame(change), /Choose/);
+    for (const change of [{ shape: '7:3' }, { shape: null }, { framing: 'stretch' }, {}]) await assert.rejects(setFrame(change), /Choose/);
     await assert.rejects(store.setFrame(PROJECT, { baseRevision: 7, shape: '1:1' }), /changed at the same time/);
     assert.deepEqual(size(await store.open(PROJECT)), [1920, 1080]);
   });

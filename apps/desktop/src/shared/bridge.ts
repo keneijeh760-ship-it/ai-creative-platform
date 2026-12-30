@@ -1,4 +1,4 @@
-import type { ClipEffects, CompositionView, MediaIndex, TimelineEditAction } from '@acp/contracts';
+import type { ClipEffects, CompositionView, MediaIndex, TextTitle, TimelineEditAction } from '@acp/contracts';
 import type { FrameShapeId } from '@acp/media-local';
 import type { AgentApi, AppInfoApi, CaptionApi, CaptionSpeechApi, LicenceApi, SpeechSetupApi } from '@acp/ui';
 
@@ -212,6 +212,8 @@ export interface DesktopBridge {
   getLocalWaveform(projectId: string, assetId: string): Promise<LocalWaveformView | null>;
   setLocalClipEffects(projectId: string, payload: { clipId: string; effects: ClipEffects | null }): Promise<LocalProjectContentView>;
   setLocalTrackState(projectId: string, payload: { trackId: string; muted?: boolean; locked?: boolean }): Promise<LocalProjectContentView>;
+  /** The text on the video, or the effects of several clips, as one undo step. */
+  setLocalVisuals(projectId: string, payload: { baseRevision: number; titles?: TextTitle[]; clips?: { clipId: string; effects: ClipEffects | null }[] }): Promise<LocalProjectContentView>;
   /** Shape of the video, how every clip fills it, or both, as one undo step. */
   setLocalFrame(projectId: string, payload: { baseRevision: number; shape?: FrameShapeId; framing?: 'fit' | 'fill' }): Promise<LocalProjectContentView>;
   /** All-or-nothing: one journal entry, one undo. Rejects when `baseRevision` is stale or an action is unsupported. */
@@ -268,6 +270,7 @@ export const IPC = {
   localProjectRepairLinks: 'acp:local-projects:repair-links',
   localProjectSetClipEffects: 'acp:local-projects:set-clip-effects',
   localProjectSetTrackState: 'acp:local-projects:set-track-state',
+  localProjectSetVisuals: 'acp:local-projects:set-visuals',
   localProjectSetFrame: 'acp:local-projects:set-frame',
   localProjectApplyBatch: 'acp:local-projects:apply-batch',
   localDirectorStatus: 'acp:local-edit:director-status',

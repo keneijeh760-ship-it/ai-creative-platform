@@ -2,7 +2,9 @@ import {
   ClipCaptions,
   ClipEffects,
   rationalSeconds,
+  TextTitles,
   type ClipView,
+  type CompositionView,
   type RationalTime,
   type TrackKind,
   type TrackRole,
@@ -151,8 +153,14 @@ export interface LocalSetTrackStatePayload {
 export function parseStoredEffects(value: unknown): ClipEffects | null {
   if (value == null) return null;
   const parsed = ClipEffects.safeParse(value);
-  if (!parsed.success) throw new LocalProjectError('This local project content is corrupt and was left unchanged.', 'CORRUPT');
-  return parsed.data;
+  if (parsed.success) return parsed.data;
+  const newer = parsed.error.issues.some((issue) => issue.code === 'unrecognized_keys');
+  throw new LocalProjectError(
+    newer
+      ? 'This project was made in a newer version of ClipAide, and was left unchanged. Update ClipAide to open it.'
+      : 'This local project content is corrupt and was left unchanged.',
+    'CORRUPT',
+  );
 }
 
 export function parseSetClipEffectsPayload(value: unknown): LocalSetClipEffectsPayload {
@@ -236,8 +244,27 @@ export function applySetTrackState(
   };
 }
 
-/** Caption cues are relative to the clip start, so a split divides them. A cue across the cut shows on both sides. */
+/** What belongs to the start of a clip stays on the left half of a split, and what belongs to its end on the right half. */
 export function splitEffects(effects: ClipEffects | null, leftDuration: RationalTime): { left: ClipEffects | null; right: ClipEffects | null } {
+  const halves = splitCaptions(effects, leftDuration);
+  const without = (half: ClipEffects | null, ends: 'fadeInSeconds' | 'fadeOutSeconds'): ClipEffects | null => {
+    if (!half) return null;
+    const next = { ...half };
+    delete next[ends];
+    if (ends === 'fadeInSeconds') delete next.transitionIn;
+    if (next.audio) {
+      const audio = { ...next.audio };
+      delete audio[ends];
+      if (Object.keys(audio).length > 0) next.audio = audio;
+      else delete next.audio;
+    }
+    return compactEffects(next);
+  };
+  return { left: without(halves.left, 'fadeOutSeconds'), right: without(halves.right, 'fadeInSeconds') };
+}
+
+/** Caption cues are relative to the clip start, so a split divides them. A cue across the cut shows on both sides. */
+function splitCaptions(effects: ClipEffects | null, leftDuration: RationalTime): { left: ClipEffects | null; right: ClipEffects | null } {
   if (!effects?.captions) return { left: effects, right: effects };
   const at = leftDuration.numerator / leftDuration.denominator;
   const { captions, ...rest } = effects;
@@ -255,10 +282,10 @@ export function splitEffects(effects: ClipEffects | null, leftDuration: Rational
 
 /** Keeps captions on their words when the start of a clip moves inside its source. */
 export function shiftCaptions(effects: ClipEffects | null, by: RationalTime): ClipEffects | null {
-  return effects?.captions && by.numerator !== 0 ? splitEffects(effects, by).right : effects;
+  return effects?.captions && by.numerator !== 0 ? splitCaptions(effects, by).right : effects;
 }
 
-function compactEffects(effects: ClipEffects): ClipEffects | null {
+export function compactEffects(effects: ClipEffects): ClipEffects | null {
   return Object.values(effects).some((value) => value !== undefined) ? effects : null;
 }
 
@@ -583,12 +610,14 @@ export function restoreTimeline(current: LocalProjectContent, payload: unknown):
   const tracks = record.tracks.map(parseTrackSnapshot);
   const clipIds = new Set(tracks.flatMap((track) => track.clips.map((clip) => clip.id)));
   const linkGroups = parseLinkGroups(record.linkGroups ?? [], clipIds);
-  return {
+  const restored = {
     ...current,
     revision: current.revision + 1,
     composition: { ...current.composition, tracks },
     linkGroups,
   };
+  // Only an edit of the text records what the text was.
+  return record.titles === undefined ? restored : withTitles(restored, TextTitles.parse(record.titles));
 }
 
 export function syncLinkedClipIds(content: LocalProjectContent): LocalProjectContent {
@@ -609,6 +638,14 @@ export function syncLinkedClipIds(content: LocalProjectContent): LocalProjectCon
       })),
     },
   };
+}
+
+export function withTitles(content: LocalProjectContent, titles: CompositionView['titles']): LocalProjectContent {
+  const composition = { ...content.composition };
+  // A project without text is stored as it always was, so older versions can still open it.
+  if (titles?.length) composition.titles = titles;
+  else delete composition.titles;
+  return { ...content, composition };
 }
 
 export function restoreInverse(current: LocalProjectContent): Record<string, unknown> {

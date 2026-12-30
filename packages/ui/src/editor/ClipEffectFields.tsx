@@ -1,0 +1,199 @@
+import type { ClipEffects, ClipLayout } from '@acp/contracts';
+import { FILTERS, isKey, MOTIONS, TRANSITIONS, VIDEO_EFFECTS, worksOnTop } from '../../../media-local/src/visual-effects';
+import { Button } from '../components/primitives';
+import { Section, SliderField } from './Inspector';
+
+interface Fields {
+  effects: ClipEffects;
+  /** Shows a change without saving it. `onCommit` saves what is shown. */
+  onPreview: (change: (effects: ClipEffects) => ClipEffects) => void;
+  onCommit: () => void;
+}
+
+const percent = (value: number) => Math.round(value * 100);
+
+export function LookFields({ effects, onPreview, onCommit }: Fields) {
+  const { look } = effects;
+  const filter = FILTERS.find((item) => item.id === look?.id);
+  const set = (part: NonNullable<ClipEffects['look']>) => onPreview((now) => ({ ...now, look: { ...now.look, ...part } }));
+  return (
+    <Section
+      title="Filter"
+      onReset={
+        look
+          ? () => {
+              onPreview(({ look: _look, ...rest }) => rest);
+              onCommit();
+            }
+          : null
+      }
+    >
+      <div className="ed-row">
+        <span>Filter</span>
+        <select
+          className="ed-select"
+          aria-label="Filter"
+          value={filter?.id ?? ''}
+          onChange={(e) => {
+            onPreview((now) => {
+              const next = { ...now.look };
+              if (e.target.value) next.id = e.target.value;
+              else delete next.id;
+              return { ...now, look: next };
+            });
+            onCommit();
+          }}
+        >
+          <option value="">None</option>
+          {FILTERS.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      {filter ? <SliderField label="Strength" unit="%" min={0} max={100} step={1} value={percent(look?.strength ?? 1)} origin={0} onPreview={(value) => set({ strength: value / 100 })} onCommit={onCommit} /> : null}
+      <SliderField label="Warmth" min={-100} max={100} step={1} value={percent(look?.temperature ?? 0)} origin={0} onPreview={(value) => set({ temperature: value / 100 })} onCommit={onCommit} />
+      <SliderField label="Tint" min={-100} max={100} step={1} value={percent(look?.tint ?? 0)} origin={0} onPreview={(value) => set({ tint: value / 100 })} onCommit={onCommit} />
+    </Section>
+  );
+}
+
+const DEFAULT_LAYOUT: ClipLayout = { x: 0.75, y: 0.25, scale: 0.4 };
+
+export function LayoutFields({ effects, onPreview, onCommit }: Fields) {
+  const { layout } = effects;
+  const set = (part: Partial<ClipLayout>) => onPreview((now) => ({ ...now, layout: { ...(now.layout ?? DEFAULT_LAYOUT), ...part } }));
+  return (
+    <Section title="Picture on top">
+      <label className="ed-check">
+        <input
+          type="checkbox"
+          checked={layout !== undefined}
+          onChange={(e) => {
+            if (e.target.checked) set({});
+            else onPreview(({ layout: _layout, ...rest }) => rest);
+            onCommit();
+          }}
+        />
+        Show over the tracks below
+      </label>
+      {layout ? (
+        <>
+          <SliderField label="Size" unit="%" min={5} max={200} step={1} value={percent(layout.scale)} origin={100} onPreview={(value) => set({ scale: value / 100 })} onCommit={onCommit} />
+          <SliderField label="Across" unit="%" min={0} max={100} step={1} value={percent(layout.x)} origin={50} onPreview={(value) => set({ x: value / 100 })} onCommit={onCommit} />
+          <SliderField label="Down" unit="%" min={0} max={100} step={1} value={percent(layout.y)} origin={50} onPreview={(value) => set({ y: value / 100 })} onCommit={onCommit} />
+          <SliderField label="Turn" unit="°" min={-180} max={180} step={1} value={Math.round(layout.rotation ?? 0)} origin={0} onPreview={(rotation) => set({ rotation })} onCommit={onCommit} />
+          <SliderField label="Opacity" unit="%" min={0} max={100} step={1} value={percent(layout.opacity ?? 1)} origin={0} onPreview={(value) => set({ opacity: value / 100 })} onCommit={onCommit} />
+          {([['flipX', 'Mirror left to right'], ['flipY', 'Upside down']] as const).map(([key, label]) => (
+            <label key={key} className="ed-check">
+              <input
+                type="checkbox"
+                checked={layout[key] ?? false}
+                onChange={(e) => {
+                  set({ [key]: e.target.checked });
+                  onCommit();
+                }}
+              />
+              {label}
+            </label>
+          ))}
+        </>
+      ) : (
+        <p className="ed-hint">Use this for a small picture, a logo or a second video on an upper track.</p>
+      )}
+    </Section>
+  );
+}
+
+const seconds = (value: number) => Number(value.toFixed(1));
+
+export function EffectFields({ effects, onPreview, onCommit, length, afterClip, onCopy, onPaste }: Fields & { onCopy: () => void; /** Null when nothing was copied. */ onPaste: (() => void) | null; length: number; /** Another clip ends where this one starts. */ afterClip: boolean }) {
+  const { transitionIn, motion, layout } = effects;
+  const longest = Math.min(5, seconds(length));
+  const choose = (change: (now: ClipEffects) => ClipEffects) => {
+    onPreview(change);
+    onCommit();
+  };
+  const fade = (key: 'fadeInSeconds' | 'fadeOutSeconds') => (value: number) =>
+    onPreview((now) => {
+      const next = { ...now };
+      if (value > 0) next[key] = value;
+      else delete next[key];
+      return next;
+    });
+  return (
+    <>
+      <Section title="Transition">
+        <div className="ed-row">
+          <span>At the start</span>
+          <select
+            className="ed-select"
+            aria-label="Transition"
+            value={transitionIn?.id ?? ''}
+            onChange={(e) =>
+              choose(({ transitionIn: before, ...now }) => (e.target.value ? { ...now, transitionIn: { id: e.target.value, seconds: before?.seconds ?? Math.min(0.5, longest) } } : now))
+            }
+          >
+            <option value="">Plain cut</option>
+            {TRANSITIONS.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        {transitionIn ? (
+          <SliderField label="Length" unit="s" min={0.1} max={Math.max(0.2, longest)} step={0.1} value={seconds(transitionIn.seconds)} origin={0.1} onPreview={(value) => onPreview((now) => ({ ...now, transitionIn: { ...now.transitionIn!, seconds: value } }))} onCommit={onCommit} />
+        ) : null}
+        {transitionIn && !afterClip ? <p className="ed-hint">No clip touches the start of this one, so it comes in over black or the track below.</p> : null}
+      </Section>
+      <Section title="Fade">
+        <SliderField label="Fade in" unit="s" min={0} max={longest} step={0.1} value={seconds(effects.fadeInSeconds ?? 0)} origin={0} onPreview={fade('fadeInSeconds')} onCommit={onCommit} />
+        <SliderField label="Fade out" unit="s" min={0} max={longest} step={0.1} value={seconds(effects.fadeOutSeconds ?? 0)} origin={0} onPreview={fade('fadeOutSeconds')} onCommit={onCommit} />
+      </Section>
+      {layout ? (
+        <p className="ed-hint">Movement and most picture effects are for clips that fill the frame, not for a picture on top.</p>
+      ) : (
+        <Section title="Movement">
+          <div className="ed-row">
+            <span>Movement</span>
+            <select className="ed-select" aria-label="Movement" value={motion ?? ''} onChange={(e) => choose(({ motion: _motion, ...now }) => (e.target.value ? { ...now, motion: e.target.value } : now))}>
+              <option value="">None</option>
+              {MOTIONS.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </Section>
+      )}
+      <Section title="Picture effects">
+        {VIDEO_EFFECTS.filter((item) => (layout ? worksOnTop(item.id) : !isKey(item.id))).map((item) => (
+          <SliderField
+            key={item.id}
+            label={item.label}
+            unit="%"
+            min={0}
+            max={100}
+            step={1}
+            value={percent(effects.videoEffects?.find((used) => used.id === item.id)?.amount ?? 0)}
+            origin={0}
+            onPreview={(value) => onPreview((now) => ({ ...now, videoEffects: [...(now.videoEffects?.filter((used) => used.id !== item.id) ?? []), { id: item.id, amount: value / 100 }] }))}
+            onCommit={onCommit}
+          />
+        ))}
+        {layout ? null : <p className="ed-hint">Green and blue screen are in the Effects shelf on the left. They turn the clip into a picture on top.</p>}
+      </Section>
+      <div className="cp-actions">
+        <Button variant="secondary" onClick={onCopy}>
+          Copy look and effects
+        </Button>
+        <Button variant="secondary" disabled={!onPaste} onClick={() => onPaste?.()}>
+          Paste
+        </Button>
+      </div>
+    </>
+  );
+}

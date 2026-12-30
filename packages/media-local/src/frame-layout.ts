@@ -12,6 +12,7 @@ export const FRAME_SHAPES = [
   { id: '16:9', label: 'Wide', width: 1920, height: 1080, use: 'YouTube, TV and websites' },
   { id: '9:16', label: 'Vertical', width: 1080, height: 1920, use: 'TikTok, Reels and Shorts' },
   { id: '4:5', label: 'Portrait', width: 1080, height: 1350, use: 'Instagram and Facebook feeds' },
+  { id: '4:3', label: 'Classic', width: 1440, height: 1080, use: 'Slides and older screens' },
   { id: '1:1', label: 'Square', width: 1080, height: 1080, use: 'Feed posts' },
 ] as const;
 
@@ -42,35 +43,70 @@ export function fillScale(source: FrameSize, frame: FrameSize): number {
 
 export type CaptionStyle = 'hormozi_pop' | 'clean_lower';
 
+/** The fonts that ship with the app. `ascent` and `descent` are the numbers FFmpeg sizes text by, for 1 em. */
+export const TEXT_FONTS = [
+  { id: 'montserrat', label: 'Montserrat', family: 'Montserrat Black', file: 'Montserrat-Black.ttf', weight: 900, ascent: 2271 / 2048, descent: 928 / 2048, size: 1 },
+  { id: 'inter', label: 'Inter', family: 'Inter', file: 'Inter-Regular.ttf', weight: 400, ascent: 1984 / 2048, descent: 494 / 2048, size: 1 },
+  { id: 'anton', label: 'Anton', family: 'Anton', file: 'Anton-Regular.ttf', weight: 400, ascent: 2876 / 2048, descent: 674 / 2048, size: 1.1 },
+  { id: 'fira', label: 'Fira Condensed', family: 'Fira Sans Condensed ExtraBold', file: 'FiraSansCondensed-ExtraBold.ttf', weight: 800, ascent: 0.935, descent: 0.265, size: 1.15 },
+  { id: 'unbounded', label: 'Unbounded', family: 'Unbounded ExtraBold', file: 'Unbounded-ExtraBold.ttf', weight: 800, ascent: 1.262, descent: 0.286, size: 0.85 },
+  { id: 'playpen', label: 'Playpen', family: 'Playpen Sans Bold', file: 'PlaypenSans-Bold.ttf', weight: 700, ascent: 1.294, descent: 0.502, size: 1 },
+  { id: 'serif', label: 'Noto Serif', family: 'Noto Serif Display ExtraBold', file: 'NotoSerifDisplay-ExtraBold.ttf', weight: 800, ascent: 1.069, descent: 0.293, size: 1.1 },
+  { id: 'andika', label: 'Andika', family: 'Andika', file: 'Andika-Bold.ttf', weight: 700, ascent: 2500 / 2048, descent: 800 / 2048, size: 1 },
+] as const;
+export type TextFont = (typeof TEXT_FONTS)[number];
+
+/** The parts of a stored text style. Everything left out comes from the preset. */
+export interface TextLook {
+  font?: string;
+  size?: number;
+  color?: string;
+  outline?: { color: string; width: number };
+  box?: { color: string; opacity: number };
+  upperCase?: boolean;
+  highlight?: string;
+  position?: { x: number; y: number };
+  animation?: string;
+}
+
+export const TEXT_ANIMATIONS = [
+  { id: 'fade', label: 'Fade' },
+  { id: 'rise', label: 'Rise' },
+  { id: 'words', label: 'Word by word' },
+] as const;
+/** Length of a fade or a rise. */
+export const TEXT_ANIMATION_SECONDS = 0.25;
+/** How far text rises, in lines. */
+export const TEXT_RISE = 0.6;
+
 export interface CaptionLayout {
   /** Every length below is measured on a frame of this size, whose short side is 1080. Scale it to the real frame. */
   frameWidth: number;
   frameHeight: number;
   family: string;
   weight: number;
-  /** ASS and libass size a font by ascent plus descent. This is also the distance between lines. */
+  /** Height of a line, which is what FFmpeg calls the font size. */
   lineHeight: number;
-  /** The same size as CSS and canvas measure it. */
+  /** Size of the letters, which is what a browser calls the font size. */
   fontSize: number;
-  /** From the top of a line to its baseline. */
+  /** Top of a line to its baseline. */
   ascent: number;
   outline: number;
   shadow: number;
   shadowOpacity: number;
-  /** Clear space on the left and on the right. */
   side: number;
-  /** Clear space under the last line. */
   bottom: number;
+  color: string;
+  outlineColor: string;
+  box: { color: string; opacity: number; padding: number } | null;
+  highlight: string | null;
+  /** Middle of the text on the same frame. Null puts it `bottom` above the lower edge. */
+  middle: { x: number; y: number } | null;
 }
 
-/**
- * Ascent and descent come from the font files, in units of 1/2048 of the font size. Both fonts ship with the app, in
- * `packages/media-local/fonts`: they have the naira sign and every letter of Yoruba, Igbo and Hausa, and each platform
- * draws the same text. The family is the name inside the file, which is how FFmpeg finds it.
- */
 const CAPTION_STYLES = {
-  hormozi_pop: { family: 'Montserrat Black', weight: 900, lineHeight: 80, ascent: 2271, descent: 928, outline: 4, shadow: 2, shadowOpacity: 105 / 255, side: 80, bottom: 120 },
-  clean_lower: { family: 'Inter', weight: 400, lineHeight: 45, ascent: 1984, descent: 494, outline: 2, shadow: 1, shadowOpacity: 127 / 255, side: 40, bottom: 60 },
+  hormozi_pop: { font: 'montserrat', lineHeight: 80, outline: 4, shadow: 2, shadowOpacity: 105 / 255, side: 80, bottom: 120 },
+  clean_lower: { font: 'inter', lineHeight: 45, outline: 2, shadow: 1, shadowOpacity: 127 / 255, side: 40, bottom: 60 },
 } as const;
 
 /**
@@ -82,27 +118,61 @@ const VERTICAL_SIDE = 150;
 /** Vertical and square videos fill the width of a phone, so the same text needs to be larger in the frame. */
 const NARROW_TEXT = 4 / 3;
 
-export function captionLayout(preset: CaptionStyle, frame: FrameSize): CaptionLayout {
+export function textFont(id: string | undefined, preset: CaptionStyle = 'hormozi_pop'): TextFont {
+  return TEXT_FONTS.find((font) => font.id === id) ?? TEXT_FONTS.find((font) => font.id === CAPTION_STYLES[preset].font)!;
+}
+
+export function captionLayout(preset: CaptionStyle, frame: FrameSize, look: TextLook = {}): CaptionLayout {
   const style = CAPTION_STYLES[preset];
+  const own = textFont(undefined, preset);
+  const font = textFont(look.font, preset);
   const unit = Math.min(frame.width, frame.height) / 1080;
   const vertical = frame.height / frame.width > 1.5;
-  const size = frame.width > frame.height ? 1 : NARROW_TEXT;
-  const lineHeight = style.lineHeight * size;
-  const fontSize = (lineHeight * 2048) / (style.ascent + style.descent);
+  const size = (frame.width > frame.height ? 1 : NARROW_TEXT) * (look.size ?? 1);
+  const fontSize = ((style.lineHeight * size) / (own.ascent + own.descent)) * (font === own ? 1 : font.size / own.size);
+  const lineHeight = fontSize * (font.ascent + font.descent);
+  const frameWidth = Math.round(frame.width / unit);
+  const frameHeight = Math.round(frame.height / unit);
   return {
-    frameWidth: Math.round(frame.width / unit),
-    frameHeight: Math.round(frame.height / unit),
-    family: style.family,
-    weight: style.weight,
+    frameWidth,
+    frameHeight,
+    family: font.family,
+    weight: font.weight,
     lineHeight,
     fontSize,
-    ascent: (fontSize * style.ascent) / 2048,
-    outline: style.outline * size,
-    shadow: style.shadow * size,
+    ascent: fontSize * font.ascent,
+    outline: style.outline * size * (look.outline?.width ?? 1),
+    shadow: look.box ? 0 : style.shadow * size,
     shadowOpacity: style.shadowOpacity,
     side: vertical ? VERTICAL_SIDE : style.side,
     bottom: vertical ? VERTICAL_BOTTOM : style.bottom,
+    color: look.color ?? '#ffffff',
+    outlineColor: look.outline?.color ?? '#000000',
+    box: look.box ? { ...look.box, padding: fontSize * 0.2 } : null,
+    highlight: look.highlight ?? null,
+    middle: look.position ? { x: look.position.x * frameWidth, y: look.position.y * frameHeight } : null,
   };
+}
+
+/** Text of its own starts in the middle of the frame. */
+export function titleLayout(frame: FrameSize, look: TextLook = {}): CaptionLayout {
+  return captionLayout('hormozi_pop', frame, { position: { x: 0.5, y: 0.5 }, ...look });
+}
+
+export function shownText(text: string, look?: TextLook): string {
+  return look?.upperCase ? text.toUpperCase() : text;
+}
+
+/** When each word is said, as shares of the time of a caption. Speech gives no times for words, so longer words get more. */
+export function wordShares(text: string): { start: number; end: number }[] {
+  const lengths = text.split(/\s+/).filter(Boolean).map((word) => word.length + 2);
+  const total = lengths.reduce((sum, length) => sum + length, 0);
+  let at = 0;
+  return lengths.map((length) => {
+    const start = at / total;
+    at += length;
+    return { start, end: at / total };
+  });
 }
 
 /**

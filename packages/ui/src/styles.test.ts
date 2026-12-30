@@ -68,6 +68,9 @@ describe('stylesheets', () => {
       'inspector-w',
       'assistant-w',
       'timeline-h',
+      'box',
+      'edge',
+      'swatch',
     ];
     const defined = new Set([...css.matchAll(/--([\w-]+):/g)].map((match) => match[1]!).concat(inline));
     const missing = [...css.matchAll(/var\(--([\w-]+)/g)]

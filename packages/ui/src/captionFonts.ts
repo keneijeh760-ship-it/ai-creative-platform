@@ -1,23 +1,34 @@
-/** The caption fonts of `frame-layout`, for a page or a worker. FFmpeg reads the same files. */
+/** The fonts of `frame-layout`, for a page or a worker. FFmpeg reads the same files. Written out, so the build finds each file. */
 const FONTS = [
   { family: 'Montserrat Black', weight: '900', url: () => new URL('../../media-local/fonts/Montserrat-Black.ttf', import.meta.url).href },
   { family: 'Inter', weight: '400', url: () => new URL('../../media-local/fonts/Inter-Regular.ttf', import.meta.url).href },
+  { family: 'Anton', weight: '400', url: () => new URL('../../media-local/fonts/Anton-Regular.ttf', import.meta.url).href },
+  { family: 'Fira Sans Condensed ExtraBold', weight: '800', url: () => new URL('../../media-local/fonts/FiraSansCondensed-ExtraBold.ttf', import.meta.url).href },
+  { family: 'Unbounded ExtraBold', weight: '800', url: () => new URL('../../media-local/fonts/Unbounded-ExtraBold.ttf', import.meta.url).href },
+  { family: 'Playpen Sans Bold', weight: '700', url: () => new URL('../../media-local/fonts/PlaypenSans-Bold.ttf', import.meta.url).href },
+  { family: 'Noto Serif Display ExtraBold', weight: '800', url: () => new URL('../../media-local/fonts/NotoSerifDisplay-ExtraBold.ttf', import.meta.url).href },
+  { family: 'Andika', weight: '700', url: () => new URL('../../media-local/fonts/Andika-Bold.ttf', import.meta.url).href },
 ];
 
-const loading = new WeakMap<FontFaceSet, Promise<void>>();
+const loading = new WeakMap<FontFaceSet, Map<string, Promise<void>>>();
 
-/** Text must be measured with the real font, or lines break in other places. Loads once for each page or worker. */
-export function loadCaptionFonts(fonts: FontFaceSet): Promise<void> {
-  let ready = loading.get(fonts);
-  if (!ready) {
-    ready = Promise.all(
-      FONTS.map(async ({ family, weight, url }) => {
-        fonts.add(await new FontFace(family, `url("${url()}")`, { weight }).load());
-      }),
-    ).then(() => undefined);
-    // A failed download may be tried again.
-    ready.catch(() => loading.delete(fonts));
-    loading.set(fonts, ready);
-  }
-  return ready;
+/** Text must be measured with the real font, or lines break in other places. Each font loads once for a page or worker. */
+export async function loadCaptionFonts(fonts: FontFaceSet, families: Iterable<string>): Promise<void> {
+  let known = loading.get(fonts);
+  if (!known) loading.set(fonts, (known = new Map()));
+  const loads = known;
+  await Promise.all(
+    [...new Set(families)].map((wanted) => {
+      const font = FONTS.find(({ family }) => family === wanted);
+      if (!font) return undefined;
+      let ready = loads.get(wanted);
+      if (!ready) {
+        ready = new FontFace(font.family, `url("${font.url()}")`, { weight: font.weight }).load().then((face) => void fonts.add(face));
+        // A failed download may be tried again.
+        ready.catch(() => loads.delete(wanted));
+        loads.set(wanted, ready);
+      }
+      return ready;
+    }),
+  );
 }

@@ -250,8 +250,10 @@ describe('compileComposition with real FFmpeg', { timeout: 60_000 }, () => {
       expect(await at('fill', { scale: fill, x: 0.5, y: 0.5 }, 0.1, 0)).toBe('red');
       expect(await at('fill-low', { scale: fill, x: 0.5, y: 0.5 }, 0.9, 1)).toBe('blue');
       if (wide) continue;
-      expect(await at('left', { scale: fill, x: 0, y: 0.5 }, shape.id === '1:1' ? 0.8 : 1, 0.5)).toBe('red');
-      expect(await at('right', { scale: fill, x: 1, y: 0.5 }, shape.id === '1:1' ? 0.2 : 0, 0.5)).toBe('blue');
+      // Between the middle of the frame and the place where the colours meet once the picture is moved to one side.
+      const inside = { '4:3': 0.6, '1:1': 0.8 }[shape.id as string] ?? 1;
+      expect(await at('left', { scale: fill, x: 0, y: 0.5 }, inside, 0.5)).toBe('red');
+      expect(await at('right', { scale: fill, x: 1, y: 0.5 }, 1 - inside, 0.5)).toBe('blue');
       if (shape.id === '9:16') expect(await at('gone', { scale: 4, x: 0.5, y: 0 }, 0.5, 0.5)).toBe('black');
     }
   });

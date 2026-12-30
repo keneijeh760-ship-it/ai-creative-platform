@@ -1,11 +1,33 @@
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
-import { buildAssDocument, type AssCaptionTrack } from './captions-ass';
+import { type AssCaptionTrack, buildAssDocument, captionFamilies } from './captions-ass';
 import { copyCaptionFonts } from './caption-fonts';
 import { FfmpegCancelledError, runFfmpeg } from './ffmpeg';
+import type { TextLook } from './frame-layout';
 import { getMediaEngine } from './native-engine';
 import { probeMedia } from './probe';
+import {
+  BACKDROP_DETAIL,
+  BACKDROP_SIZE,
+  backdropBlur,
+  barHeight,
+  blurRadius,
+  cubeFile,
+  effectAmount,
+  KEY_DOUBLINGS,
+  type LookSettings,
+  lookMatrix,
+  motionOf,
+  type Motion,
+  type Move,
+  type Range,
+  screenKey,
+  spillCube,
+  splitShift,
+  type Transition,
+  transitionOf,
+} from './visual-effects';
 
 export interface CompositionClipTransform {
   scale: number;
@@ -16,17 +38,37 @@ export interface CompositionClipTransform {
 export interface CompositionClipCaptions {
   preset: 'hormozi_pop' | 'clean_lower';
   cues: Array<{ startSeconds: number; endSeconds: number; text: string }>;
+  style?: TextLook;
 }
 
 export interface CompositionClipAudio {
   duckUnderBrollDb?: number;
   gainDb?: number;
+  fadeInSeconds?: number;
+  fadeOutSeconds?: number;
 }
 
 export interface CompositionClipColor {
   brightness: number;
   contrast: number;
   saturation: number;
+}
+
+export interface CompositionClipLayout {
+  x: number;
+  y: number;
+  scale: number;
+  rotation?: number;
+  opacity?: number;
+  flipX?: boolean;
+  flipY?: boolean;
+}
+
+export interface CompositionTitle {
+  startSeconds: number;
+  durationSeconds: number;
+  text: string;
+  style?: TextLook;
 }
 
 export interface CompositionClipSnapshot {
@@ -42,6 +84,15 @@ export interface CompositionClipSnapshot {
   captions?: CompositionClipCaptions | null;
   audio?: CompositionClipAudio | null;
   color?: CompositionClipColor | null;
+  look?: LookSettings | null;
+  /** From the clip that ends where this one starts, or from what lies below. */
+  transitionIn?: { id: string; seconds: number } | null;
+  fadeInSeconds?: number;
+  fadeOutSeconds?: number;
+  motion?: string;
+  videoEffects?: { id: string; amount: number }[];
+  /** Draws the clip as a picture over the tracks below it. */
+  layout?: CompositionClipLayout | null;
   /** Whether the source file has an audio stream. Probed when omitted. */
   hasAudio?: boolean;
   /** Channel count of that stream. Probed when omitted, so mono sources keep their level in the stereo mix. */
@@ -64,6 +115,7 @@ export interface CompositionRenderSnapshot {
   height: number;
   frameRate: number;
   tracks: CompositionTrackSnapshot[];
+  titles?: CompositionTitle[];
 }
 
 const SAMPLE_RATE = 48_000;
@@ -89,6 +141,10 @@ interface PlannedSource extends FrameWindow {
   /** False when only the sound of this source is used. */
   drawn: boolean;
   audible: boolean;
+  /** Later than `endFrame` while the next clip still comes in over this one. */
+  pictureEnd: number;
+  arrives?: { transition: Transition; frames: number };
+  leaves?: { transition: Transition; startFrame: number; frames: number };
 }
 
 /** 29.97 and friends arrive as decimals; FFmpeg needs the exact NTSC fraction to stay on the frame grid. */
@@ -167,10 +223,17 @@ async function fillAudioInfo(clips: CompositionClipSnapshot[], paths: Record<str
 }
 
 /** Splits the timeline so that no section needs more than `limit` sources, cutting only where clips start or end. */
-export function planRenderSections(sources: FrameWindow[], totalFrames: number, limit = MAX_SOURCES_PER_PASS): FrameWindow[] {
+export function planRenderSections(
+  sources: FrameWindow[],
+  totalFrames: number,
+  limit = MAX_SOURCES_PER_PASS,
+  /** Fades and transitions, which must be whole. */
+  whole: FrameWindow[] = [],
+): FrameWindow[] {
   if (sources.length <= limit) return [{ startFrame: 0, endFrame: totalFrames }];
   const edges = [...new Set([0, totalFrames, ...sources.flatMap((source) => [source.startFrame, source.endFrame])])]
     .filter((frame) => frame >= 0 && frame <= totalFrames)
+    .filter((frame) => frame === 0 || frame === totalFrames || !whole.some((item) => frame >= item.startFrame && frame < item.endFrame))
     .sort((a, b) => a - b);
   const count = (startFrame: number, endFrame: number) =>
     sources.filter((source) => source.startFrame < endFrame && source.endFrame > startFrame).length;
@@ -194,43 +257,217 @@ export function colorFilter({ brightness, contrast, saturation }: { brightness: 
   return `lutyuv=y='(val-128)*${contrast}+128.5+${brightness}*255':u=${chroma}:v=${chroma}`;
 }
 
-function pictureChain(input: number, source: PlannedSource, window: FrameWindow, width: number, height: number, rate: FrameRate): string {
+interface Canvas {
+  width: number;
+  height: number;
+  rate: FrameRate;
+}
+
+/** `from` to `to` while `progress` goes from 0 to 1. */
+const along = ([from, to]: Range, progress: string) => (from === to ? `${from}` : `(${from}+${to - from}*${progress})`);
+const easedProgress = (offset: number, frames: number) => {
+  const p = `clip((n+${offset})/${frames},0,1)`;
+  return `(${p}*${p}*(3-2*${p}))`;
+};
+
+/** An empty picture. Full colour resolution, so a slow movement goes in steps of one pixel and not of two. */
+function emptyPicture(name: string, { width, height, rate }: Canvas, frames: number, opacity: 0 | 1): string {
+  const size = `s=${width}x${height}:r=${rate.numerator}/${rate.denominator}`;
+  return `color=c=black@${opacity}:${size},format=${opacity ? 'yuv444p' : 'yuva444p'},trim=end_frame=${frames}[${name}]`;
+}
+
+/** Moves a full picture with FFmpeg expressions of the frame number `n`. Lengths are shares of the frame. */
+function shifted(from: string, to: string, canvas: Canvas, frames: number, solid: boolean, { x = '0', y = '0', scale }: { x?: string; y?: string; scale?: string }): string[] {
+  const size = scale ? `scale=w='max(2,round(${canvas.width}*${scale}))':h='max(2,round(${canvas.height}*${scale}))':eval=frame,` : '';
+  return [
+    `[${from}]${size}format=${solid ? 'yuv444p' : 'yuva444p'}[${to}s]`,
+    emptyPicture(`${to}c`, canvas, frames, solid ? 1 : 0),
+    `[${to}c][${to}s]overlay=x='round((W-w)/2+W*(${x}))':y='round((H-h)/2+H*(${y}))':eval=frame:format=yuv444:eof_action=pass[${to}]`,
+  ];
+}
+
+/** `offset` is the number of the first frame here, counted from the start of the move. */
+function moveChains(from: string, to: string, move: Move, offset: number, length: number, canvas: Canvas, frames: number): string[] {
+  const e = easedProgress(offset, length);
+  const chains: string[] = [];
+  let at = from;
+  const next = (made: (name: string) => string[]) => {
+    const name = `${to}${chains.length}`;
+    chains.push(...made(name));
+    at = name;
+  };
+  if (move.wipe) {
+    // Pushing the picture out of the frame and back again leaves only the part that stayed inside.
+    const away = `(1-${e})`;
+    const sign = move.wipe === 'left' || move.wipe === 'top' ? '' : '-';
+    const back = sign ? '' : '-';
+    const axis = move.wipe === 'left' || move.wipe === 'right' ? 'x' : 'y';
+    const source = at;
+    next((name) => shifted(source, name, canvas, frames, false, { [axis]: `${sign}${away}` }));
+    const pushed = at;
+    next((name) => shifted(pushed, name, canvas, frames, false, { [axis]: `${back}${away}` }));
+  }
+  if (move.x || move.y || move.scale) {
+    const source = at;
+    next((name) =>
+      shifted(source, name, canvas, frames, false, {
+        ...(move.x ? { x: along(move.x, e) } : {}),
+        ...(move.y ? { y: along(move.y, e) } : {}),
+        ...(move.scale ? { scale: along(move.scale, e) } : {}),
+      }),
+    );
+  }
+  const fade = move.opacity ? `format=yuva444p,fade=t=in:start_frame=${-offset}:nb_frames=${length}:alpha=1` : 'null';
+  return [...chains, `[${at}]${fade}[${to}]`];
+}
+
+function motionChains(from: string, to: string, motion: Motion, offset: number, length: number, canvas: Canvas, frames: number): string[] {
+  const seconds = `((n+${offset})*${canvas.rate.denominator}/${canvas.rate.numerator})`;
+  const p = `((n+${offset})/${length})`;
+  const part = (range: Range | undefined, wave: Range | undefined, neutral: number) =>
+    `(${range ? along(range, p) : neutral}${wave ? `+${wave[0]}*sin(2*PI*${wave[1]}*${seconds})` : ''})`;
+  return shifted(from, to, canvas, frames, true, {
+    x: part(motion.move.x, motion.wave?.x, 0),
+    y: part(motion.move.y, motion.wave?.y, 0),
+    scale: part(motion.move.scale, motion.wave?.scale, 1),
+  });
+}
+
+const spillFile = (channel: 1 | 2) => `spill-${channel}.cube`;
+
+/** The same calculation as `vignetteAt`, for one picture that is then repeated. */
+function vignettePicture(name: string, amount: number, { width, height, rate }: Canvas, frames: number): string {
+  const k = `clip((hypot((X+0.5)*2/W-1,(Y+0.5)*2/H-1)/sqrt(2)-0.35)/0.65,0,1)`;
+  const size = `s=${width}x${height}:r=${rate.numerator}/${rate.denominator}`;
+  return `color=c=black:${size},format=yuva420p,trim=end_frame=1,geq=lum=16:cb=128:cr=128:a='st(0,${k});255*${amount}*ld(0)*ld(0)*(3-2*ld(0))',loop=loop=-1:size=1:start=0,setpts=N,trim=end_frame=${frames}[${name}]`;
+}
+
+/** Ends in `[v<input>]`: full pictures of the frame size, see-through where the tracks below must show. */
+function pictureChain(input: number, source: PlannedSource, window: FrameWindow, canvas: Canvas, lut: string | null): string[] {
   const { clip } = source;
-  const range = visibleRange(source, window);
+  const { width, height, rate } = canvas;
+  const range = visibleRange({ startFrame: source.startFrame, endFrame: source.pictureEnd }, window);
+  const frames = range.endFrame - range.startFrame;
+  const elapsed = range.startFrame - source.startFrame;
+  const { layout } = clip;
   const steps = [
     // Hold the last frame when the source is a still or ends early, then cut to the exact frame count.
     `fps=${rate.numerator}/${rate.denominator}:start_time=0`,
     'tpad=stop_mode=clone:stop=-1',
-    `trim=end_frame=${range.endFrame - range.startFrame}`,
+    `trim=end_frame=${frames}`,
   ];
-  // Transparent stills are flattened onto black, the same as the preview shows them.
-  if (clip.sourceKind === 'IMAGE') steps.push('format=gbrap', 'premultiply=inplace=1');
+  // Transparent stills are flattened onto black, the same as the preview shows them. A picture on top keeps its shape.
+  if (clip.sourceKind === 'IMAGE') steps.push(...(layout ? ['format=gbrap'] : ['format=gbrap', 'premultiply=inplace=1']));
   steps.push("scale=w='if(eq(sar,1),iw,trunc(iw*sar/2)*2)':h=ih", 'setsar=1');
-  const zoom = clip.transform && clip.transform.scale > 1 ? clamp(clip.transform.scale, 1, 4) : 1;
-  const zoomedW = Math.round((width * zoom) / 2) * 2;
-  const zoomedH = Math.round((height * zoom) / 2) * 2;
-  // Scaled once from the source, so a zoomed picture keeps the detail the source has.
-  steps.push(`scale=${zoomedW}:${zoomedH}:force_original_aspect_ratio=decrease`, 'format=yuv420p');
   const chains: string[] = [];
-  if (zoom > 1) {
-    // The picture sits in the middle of a frame that is `zoom` times larger, and the position picks which part of that
-    // frame is shown. Overlay accepts a picture that is partly or completely outside.
-    const left = Math.round((zoomedW - width) * clamp(clip.transform!.x, 0, 1));
-    const top = Math.round((zoomedH - height) * clamp(clip.transform!.y, 0, 1));
-    const frames = range.endFrame - range.startFrame;
-    chains.push(
-      `[${input}:v:0]${steps.splice(0).join(',')}[p${input}]`,
-      `color=c=black:s=${width}x${height}:r=${rate.numerator}/${rate.denominator},format=yuv420p,trim=end_frame=${frames}[b${input}]`,
-    );
-    steps.push(`[b${input}][p${input}]overlay=x=(${zoomedW}-w)/2-${left}:y=(${zoomedH}-h)/2-${top}:eval=init`);
+  let open = `[${input}:v:0]`;
+  /** Ends the running chain in a name. */
+  const close = (name: string) => {
+    chains.push(`${open}${steps.splice(0).join(',') || 'null'}[${name}]`);
+    open = `[${name}]`;
+  };
+  const colours = () => {
+    if (clip.color) steps.push(colorFilter(clip.color));
+    if (lut) steps.push(`format=${layout ? 'gbrap' : 'gbrp'}`, `lut3d=${lut}:interp=trilinear`);
+    const split = effectAmount(clip.videoEffects, 'split');
+    // The filter takes at most 255 pixels.
+    const shift = Math.min(255, Math.round(splitShift(split) * width));
+    if (shift > 0) steps.push(`format=${layout ? 'gbrap' : 'gbrp'}`, `rgbashift=rh=${-shift}:bh=${shift}:edge=smear`);
+  };
+  if (layout) {
+    const size = clamp(layout.scale, 0.02, 4);
+    steps.push(`scale=${Math.max(2, Math.round(width * size))}:${Math.max(2, Math.round(height * size))}:force_original_aspect_ratio=decrease`);
+    if (layout.flipX) steps.push('hflip');
+    if (layout.flipY) steps.push('vflip');
+    const key = screenKey(clip.videoEffects);
+    if (key) {
+      const other = (channel: string, at: number) => `${channel}=${at === key.channel ? -2 : 1}`;
+      steps.push('format=gbrap', `colorchannelmixer=${other('ar', 0)}:${other('ag', 1)}:${other('ab', 2)}:aa=${(2 * key.limit).toFixed(4)}`);
+      for (let i = 0; i < KEY_DOUBLINGS; i++) steps.push('colorchannelmixer=aa=2');
+      steps.push(`lut3d=${spillFile(key.channel)}:interp=trilinear`);
+    } else steps.push('format=yuva444p');
+    colours();
+    steps.push('format=gbrap');
+    if (layout.rotation) {
+      const angle = `${layout.rotation}*PI/180`;
+      steps.push(`rotate=${angle}:ow='rotw(${angle})':oh='roth(${angle})':c=black@0`);
+    }
+    if (layout.opacity !== undefined && layout.opacity < 1) steps.push(`colorchannelmixer=aa=${clamp(layout.opacity, 0, 1)}`);
+    steps.push('format=yuva444p');
+    close(`p${input}`);
+    chains.push(emptyPicture(`b${input}`, canvas, frames, 0));
+    steps.push(`[b${input}][p${input}]overlay=x='round(W*${layout.x}-w/2)':y='round(H*${layout.y}-h/2)':eval=init:format=yuv444`);
+    open = '';
   } else {
-    steps.push(`pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black`);
+    const zoom = clip.transform && clip.transform.scale > 1 ? clamp(clip.transform.scale, 1, 4) : 1;
+    const zoomedW = Math.round((width * zoom) / 2) * 2;
+    const zoomedH = Math.round((height * zoom) / 2) * 2;
+    const backdrop = effectAmount(clip.videoEffects, 'backdrop');
+    if (backdrop > 0) {
+      const small = (size: number) => Math.round((size * BACKDROP_SIZE) / BACKDROP_DETAIL / 2) * 2;
+      const large = (size: number) => Math.round((size * BACKDROP_SIZE) / 2) * 2;
+      close(`s${input}`);
+      chains.push(
+        `[s${input}]split[f${input}][h${input}]`,
+        `[h${input}]scale=${small(width)}:${small(height)}:force_original_aspect_ratio=increase:flags=area,crop=${small(width)}:${small(height)},setsar=1,format=gbrp,` +
+          `gblur=sigma=${((backdropBlur(backdrop) * width) / BACKDROP_DETAIL).toFixed(3)}:steps=3,scale=${large(width)}:${large(height)}:flags=bicubic,crop=${width}:${height},format=yuv420p[q${input}]`,
+      );
+      open = `[f${input}]`;
+    }
+    // Scaled once from the source, so a zoomed picture keeps the detail the source has.
+    steps.push(`scale=${zoomedW}:${zoomedH}:force_original_aspect_ratio=decrease`, 'format=yuv420p');
+    if (zoom > 1 || backdrop > 0) {
+      // The picture sits in the middle of a frame that is `zoom` times larger, and the position picks which part of that
+      // frame is shown. Overlay accepts a picture that is partly or completely outside.
+      const left = Math.round((zoomedW - width) * clamp(clip.transform?.x ?? 0, 0, 1));
+      const top = Math.round((zoomedH - height) * clamp(clip.transform?.y ?? 0, 0, 1));
+      close(`p${input}`);
+      if (backdrop <= 0) chains.push(`color=c=black:s=${width}x${height}:r=${rate.numerator}/${rate.denominator},format=yuv420p,trim=end_frame=${frames}[q${input}]`);
+      steps.push(`[q${input}][p${input}]overlay=x=(${zoomedW}-w)/2-${left}:y=(${zoomedH}-h)/2-${top}:eval=init`);
+      open = '';
+    } else {
+      steps.push(`pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black`);
+    }
+    colours();
+    const motion = motionOf(clip.motion);
+    if (motion) {
+      close(`l${input}`);
+      chains.push(...motionChains(`l${input}`, `m${input}`, motion, elapsed, source.endFrame - source.startFrame, canvas, frames));
+      open = `[m${input}]`;
+    }
+    const blur = blurRadius(effectAmount(clip.videoEffects, 'blur')) * width;
+    if (blur > 0) steps.push(`gblur=sigma=${blur.toFixed(3)}:steps=3`);
+    const vignette = effectAmount(clip.videoEffects, 'vignette');
+    if (vignette > 0) {
+      close(`g${input}`);
+      chains.push(vignettePicture(`e${input}`, vignette, canvas, frames));
+      steps.push(`[g${input}][e${input}]overlay=0:0:eof_action=pass`);
+      open = '';
+    }
+    const bar = Math.round(barHeight(effectAmount(clip.videoEffects, 'bars')) * height);
+    if (bar > 0) steps.push(`drawbox=0:0:iw:${bar}:black:fill`, `drawbox=0:ih-${bar}:iw:${bar}:black:fill`);
   }
-  if (clip.color) steps.push(colorFilter(clip.color));
+  const alpha = layout ? ':alpha=1' : '';
+  const fadeIn = Math.round((clip.fadeInSeconds ?? 0) * (rate.numerator / rate.denominator));
+  const fadeOut = Math.round((clip.fadeOutSeconds ?? 0) * (rate.numerator / rate.denominator));
+  if (fadeIn > elapsed) steps.push(`fade=t=in:start_frame=0:nb_frames=${fadeIn}${alpha}`);
+  if (fadeOut > 0) steps.push(`fade=t=out:start_frame=${Math.max(0, source.endFrame - fadeOut - range.startFrame)}:nb_frames=${fadeOut}${alpha}`);
+
+  const { arrives, leaves } = source;
+  if (arrives && elapsed < arrives.frames && Object.keys(arrives.transition.incoming).length > 0) {
+    close(`t${input}`);
+    chains.push(...moveChains(`t${input}`, `i${input}`, arrives.transition.incoming, elapsed, arrives.frames, canvas, frames));
+    open = `[i${input}]`;
+  }
+  if (leaves?.transition.outgoing && leaves.startFrame < range.endFrame) {
+    close(`u${input}`);
+    chains.push(...moveChains(`u${input}`, `o${input}`, leaves.transition.outgoing, range.startFrame - leaves.startFrame, leaves.frames, canvas, frames));
+    open = `[o${input}]`;
+  }
   // The fps filter leaves a time base of one frame, so timestamps are frame numbers.
   steps.push('setsar=1', `setpts=N+${range.startFrame - window.startFrame}`);
-  chains.push(`${zoom > 1 ? '' : `[${input}:v:0]`}${steps.join(',')}[v${input}]`);
-  return chains.join(';\n');
+  close(`v${input}`);
+  return chains;
 }
 
 function soundChain(input: number, source: PlannedSource, window: FrameWindow, duckWindows: FrameWindow[], rate: FrameRate): string {
@@ -247,6 +484,13 @@ function soundChain(input: number, source: PlannedSource, window: FrameWindow, d
   ];
   const gainDb = clip.audio?.gainDb;
   if (typeof gainDb === 'number' && gainDb !== 0) steps.push(`volume=${dbToLinear(gainDb).toFixed(6)}`);
+  const { fadeInSeconds = 0, fadeOutSeconds = 0 } = clip.audio ?? {};
+  const samples = (seconds: number) => Math.round(seconds * SAMPLE_RATE);
+  if (toSeconds(range.startFrame - source.startFrame, rate) < fadeInSeconds) steps.push(`afade=t=in:ss=0:ns=${samples(fadeInSeconds)}`);
+  if (fadeOutSeconds > 0) {
+    const from = toSamples(source.endFrame, rate) - samples(fadeOutSeconds) - toSamples(range.startFrame, rate);
+    steps.push(`afade=t=out:ss=${Math.max(0, from)}:ns=${samples(fadeOutSeconds)}`);
+  }
   if (delay > 0) steps.push(`adelay=${delay}S:all=1`);
   const duckDb = clip.audio?.duckUnderBrollDb;
   if (typeof duckDb === 'number') {
@@ -262,25 +506,33 @@ function soundChain(input: number, source: PlannedSource, window: FrameWindow, d
   return `[${input}:a:0]${steps.join(',')}[a${input}]`;
 }
 
-function captionTracks(sources: PlannedSource[], window: FrameWindow, rate: FrameRate): AssCaptionTrack[] {
+function captionTracks(sources: PlannedSource[], titles: CompositionTitle[], window: FrameWindow, rate: FrameRate): AssCaptionTrack[] {
   const windowStart = toSeconds(window.startFrame, rate);
-  return sources.flatMap((source) => {
-    const captions = source.clip.captions;
-    if (!source.drawn || !captions?.cues.length) return [];
-    const range = visibleRange(source, window);
-    const cues = captions.cues
-      .map((cue) => ({
-        startSeconds: Math.max(toSeconds(range.startFrame, rate), source.clip.startSeconds + cue.startSeconds) - windowStart,
-        endSeconds: Math.min(toSeconds(range.endFrame, rate), source.clip.startSeconds + cue.endSeconds) - windowStart,
-        text: cue.text,
-      }))
-      .filter((cue) => cue.endSeconds > cue.startSeconds);
-    return cues.length > 0 ? [{ preset: captions.preset, cues }] : [];
+  /** The part of a text between two moments, in the time of this section. */
+  const cut = (text: string, start: number, end: number, from: number, to: number) => ({
+    startSeconds: Math.max(from, start) - windowStart,
+    endSeconds: Math.min(to, end) - windowStart,
+    text,
+    whole: { startSeconds: start - windowStart, endSeconds: end - windowStart },
   });
+  const captions = sources.flatMap((source): AssCaptionTrack[] => {
+    const { captions: own, startSeconds: at } = source.clip;
+    if (!source.drawn || !own?.cues.length) return [];
+    const range = visibleRange(source, window);
+    const cues = own.cues
+      .map((cue) => cut(cue.text, at + cue.startSeconds, at + cue.endSeconds, toSeconds(range.startFrame, rate), toSeconds(range.endFrame, rate)))
+      .filter((cue) => cue.endSeconds > cue.startSeconds);
+    return cues.length > 0 ? [{ preset: own.preset, cues, ...(own.style ? { style: own.style } : {}) }] : [];
+  });
+  const texts = titles.flatMap((title): AssCaptionTrack[] => {
+    const cue = cut(title.text, title.startSeconds, title.startSeconds + title.durationSeconds, windowStart, toSeconds(window.endFrame, rate));
+    return cue.endSeconds > cue.startSeconds ? [{ preset: 'title', cues: [cue], ...(title.style ? { style: title.style } : {}) }] : [];
+  });
+  return [...captions, ...texts];
 }
 
 function sourceArgs(source: PlannedSource, window: FrameWindow, rate: FrameRate): string[] {
-  const range = visibleRange(source, window);
+  const range = visibleRange({ startFrame: source.startFrame, endFrame: source.pictureEnd }, window);
   // A few frames of slack so rate conversion always has the frame it needs at the end. The filters cut exactly.
   const seconds = toSeconds(range.endFrame - range.startFrame + 3, rate) + 0.1;
   if (source.clip.sourceKind === 'IMAGE') {
@@ -349,9 +601,32 @@ export async function compileComposition(input: CompileCompositionInput): Promis
         clip.sourceKind !== 'IMAGE' &&
         clip.hasAudio === true &&
         (track.kind === 'AUDIO' || !soundIsDetached(clip, audioTrackClips, toSeconds(1, rate)));
-      if (drawn || audible) sources.push({ clip, path: resolve(input.paths[clip.assetId]!), ...span(clip), drawn, audible });
+      const frames = span(clip);
+      if (drawn || audible) sources.push({ clip, path: resolve(input.paths[clip.assetId]!), ...frames, pictureEnd: frames.endFrame, drawn, audible });
+    }
+    const own = sources.filter((source) => source.drawn && track.clips.includes(source.clip));
+    for (const source of own) {
+      const transition = transitionOf(source.clip.transitionIn?.id);
+      if (!transition) continue;
+      const frames = clamp(toFrames(source.clip.transitionIn!.seconds, rate), 1, source.endFrame - source.startFrame);
+      source.arrives = { transition, frames };
+      const before = own.find((other) => other !== source && Math.abs(other.endFrame - source.startFrame) <= 1);
+      if (!before) continue;
+      before.leaves = { transition, startFrame: source.startFrame, frames };
+      before.pictureEnd = source.startFrame + frames;
     }
   }
+  const fadeFrames = (seconds: number | undefined) => Math.ceil(((seconds ?? 0) * rate.numerator) / rate.denominator);
+  const whole = sources.flatMap(({ clip, startFrame, endFrame, arrives }) => {
+    const first = Math.max(arrives?.frames ?? 0, fadeFrames(clip.fadeInSeconds), fadeFrames(clip.audio?.fadeInSeconds));
+    const last = Math.max(fadeFrames(clip.fadeOutSeconds), fadeFrames(clip.audio?.fadeOutSeconds));
+    return [
+      ...(first > 0 ? [{ startFrame: arrives ? startFrame : startFrame + 1, endFrame: startFrame + first }] : []),
+      ...(last > 0 ? [{ startFrame: Math.max(startFrame + 1, endFrame - last), endFrame }] : []),
+    ];
+  });
+  const canvas: Canvas = { width, height, rate };
+  const titles = snapshot.titles ?? [];
   const duckWindows = tracks
     .filter((track) => track.kind === 'VIDEO' && track.role === 'BROLL' && !track.muted)
     .flatMap((track) => track.clips.map(span));
@@ -372,19 +647,27 @@ export async function compileComposition(input: CompileCompositionInput): Promis
   };
 
   try {
-    const timelineCaptions = captionTracks(sources, { startFrame: 0, endFrame: totalFrames }, rate);
+    const timelineCaptions = captionTracks(sources, titles, { startFrame: 0, endFrame: totalFrames }, rate);
     if (timelineCaptions.length > 0) await fs.writeFile(join(outDir, 'captions.ass'), buildAssDocument(timelineCaptions, { width, height }), 'utf8');
     const graphFlag = await filterGraphOption();
     const encodeArgs = await getMediaEngine().encodeVideoArgs({ preferHardware: process.env.ACP_HW_ENCODE === '1', width, height });
-    const sections = planRenderSections(sources, totalFrames, input.maxSourcesPerPass);
+    const sections = planRenderSections(
+      sources.map(({ startFrame, pictureEnd }) => ({ startFrame, endFrame: pictureEnd })),
+      totalFrames,
+      input.maxSourcesPerPass,
+      whole,
+    );
     const joined = sections.length > 1;
     const renderShare = joined ? 92 : 99;
     const fps = `${rate.numerator}/${rate.denominator}`;
     report(0);
 
+    for (const channel of new Set(sources.flatMap(({ clip }) => (clip.layout ? (screenKey(clip.videoEffects)?.channel ?? []) : []))))
+      await fs.writeFile(join(workDir, spillFile(channel)), spillCube(channel), 'utf8');
+
     for (const [index, section] of sections.entries()) {
       const frames = section.endFrame - section.startFrame;
-      const active = sources.filter((source) => source.startFrame < section.endFrame && source.endFrame > section.startFrame);
+      const active = sources.filter((source) => source.startFrame < section.endFrame && source.pictureEnd > section.startFrame);
       const samples = toSamples(section.endFrame, rate) - toSamples(section.startFrame, rate);
       const filters = [
         `color=c=black:s=${width}x${height}:r=${fps},format=yuv420p,setsar=1,trim=end_frame=${frames}[base]`,
@@ -393,25 +676,40 @@ export async function compileComposition(input: CompileCompositionInput): Promis
       ];
       let picture = 'base';
       const sounds = ['[bed]'];
-      active.forEach((source, i) => {
+      for (const [i, source] of active.entries()) {
         if (source.drawn) {
-          const range = visibleRange(source, section);
-          const from = toSeconds(range.startFrame - section.startFrame - 0.5, rate).toFixed(6);
-          const to = toSeconds(range.endFrame - section.startFrame - 0.5, rate).toFixed(6);
-          filters.push(pictureChain(i, source, section, width, height, rate));
-          filters.push(`[${picture}][v${i}]overlay=0:0:eof_action=pass:enable='between(t,${from},${to})'[vo${i}]`);
+          const range = visibleRange({ startFrame: source.startFrame, endFrame: source.pictureEnd }, section);
+          const { arrives } = source;
+          const dip = arrives?.transition.dip;
+          // In a dip, the new clip takes over behind the colour.
+          const half = dip ? Math.ceil(arrives!.frames / 2) : 0;
+          const enable = (from: number, to: number) =>
+            `enable='between(t,${toSeconds(from - section.startFrame - 0.5, rate).toFixed(6)},${toSeconds(to - section.startFrame - 0.5, rate).toFixed(6)})'`;
+          const matrix = lookMatrix(source.clip.look);
+          const lut = matrix ? `look-${index}-${i}.cube` : null;
+          if (lut) await fs.writeFile(join(workDir, lut), cubeFile(matrix!), 'utf8');
+          filters.push(...pictureChain(i, source, section, canvas, lut));
+          filters.push(`[${picture}][v${i}]overlay=0:0:eof_action=pass:${enable(Math.max(range.startFrame, source.startFrame + half), range.endFrame)}[vo${i}]`);
           picture = `vo${i}`;
+          if (dip && source.startFrame >= section.startFrame) {
+            const rest = arrives!.frames - half;
+            const fades = `fade=t=in:start_frame=0:nb_frames=${Math.max(1, half)}:alpha=1,fade=t=out:start_frame=${half}:nb_frames=${Math.max(1, rest)}:alpha=1`;
+            const start = source.startFrame - section.startFrame;
+            filters.push(`color=c=0x${dip.slice(1)}:s=${width}x${height}:r=${fps},format=yuva420p,trim=end_frame=${arrives!.frames},${fades},setpts=N+${start}[w${i}]`);
+            filters.push(`[${picture}][w${i}]overlay=0:0:eof_action=pass:${enable(source.startFrame, source.startFrame + arrives!.frames)}[vw${i}]`);
+            picture = `vw${i}`;
+          }
         }
-        if (source.audible) {
+        if (source.audible && source.endFrame > section.startFrame) {
           filters.push(soundChain(i, source, section, duckWindows, rate));
           sounds.push(`[a${i}]`);
         }
-      });
-      const captions = captionTracks(active, section, rate);
+      }
+      const captions = captionTracks(active, titles, section, rate);
       if (captions.length > 0) {
         // Relative name plus cwd: no drive colons or quotes from the user's folders to escape inside the graph.
         if (!fontsReady) {
-          await copyCaptionFonts(join(workDir, 'fonts'));
+          await copyCaptionFonts(join(workDir, 'fonts'), captionFamilies(timelineCaptions));
           fontsReady = true;
         }
         await fs.writeFile(join(workDir, `captions-${index}.ass`), buildAssDocument(captions, { width, height }), 'utf8');

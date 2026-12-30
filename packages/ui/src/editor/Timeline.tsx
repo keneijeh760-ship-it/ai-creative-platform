@@ -48,7 +48,9 @@ import { IconButton, LiveText, MenuButton } from './controls';
 import { ASSET_DRAG_TYPE } from './MediaPool';
 import { type PlaybackClock, useAtPlayhead } from './playback';
 import { TimelineClip } from './TimelineClip';
+import { TextLane } from './TextLane';
 import { TrackHeader } from './TrackHeader';
+import type { Visuals } from './useVisuals';
 import type { TimelineActions } from './useTimelineActions';
 import type { LocalEditorCommands } from './useLocalEditor';
 
@@ -95,6 +97,7 @@ export function Timeline({
   onSnap,
   onSelect,
   onDropAsset,
+  visuals,
 }: {
   content: LocalProjectContentView;
   assets: LocalMediaAsset[];
@@ -110,6 +113,7 @@ export function Timeline({
   onSnap: (on: boolean) => void;
   onSelect: (ids: string[]) => void;
   onDropAsset: (asset: LocalMediaAsset, trackId: string, start: number) => void;
+  visuals: Visuals;
 }) {
   const { composition } = content;
   const fps = framesPerSecond(composition);
@@ -682,6 +686,7 @@ export function Timeline({
               <div ref={playheadGrip} className="tl-playhead-grip" />
             </div>
           </div>
+          {visuals.titles.length > 0 ? <TextLane visuals={visuals} pxPerSec={pxPerSec} fps={fps} /> : null}
           <div className="tl-lanes" onPointerDown={onLanesPointerDown}>
             {tracks.map((track, index) => {
               const height = heightOf(track.kind);
@@ -910,6 +915,13 @@ function TimelineToolbar({
           }
           disabled={linkState === 'none'}
           onClick={actions.toggleLink}
+        />
+        <IconButton
+          icon="closeGaps"
+          label="Close gaps"
+          tip="Take out empty time between clips"
+          disabled={!actions.hasGaps}
+          onClick={actions.closeGaps}
         />
         <IconButton
           icon="magnet"

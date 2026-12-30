@@ -92,19 +92,48 @@ describe('render plan', () => {
   const asset = (id: string, kind: LocalMediaAsset['kind']) =>
     ({ id, kind, bindingStatus: 'available', durationSeconds: 60, previewUrl: 'blob:x' }) as LocalMediaAsset;
 
+  /** The clips on screen from a frame on, from the back to the front. */
+  const shown = (plan: ReturnType<typeof planRender>) => plan.frames.map(({ from, layers }) => [from, layers.map((layer) => plan.pictures[layer.run]!.clip.clipId).join(' ')] as const);
+
   it('shows the upper track over the lower one, and black in a gap', () => {
     const plan = planRender(
       composition(track('V1', 'VIDEO', 0, [clip('a', 'one', 0, 4), clip('c', 'one', 5, 1)]), track('V2', 'VIDEO', 2, [clip('b', 'two', 1, 1)])),
       [asset('one', 'VIDEO'), asset('two', 'VIDEO')],
     );
     expect(plan.totalFrames).toBe(180);
-    expect(plan.pictures.map(({ startFrame, endFrame, clip: shown }) => [startFrame, endFrame, shown?.clipId ?? null])).toEqual([
-      [0, 30, 'a'],
-      [30, 60, 'b'],
-      [60, 120, 'a'],
-      [120, 150, null],
-      [150, 180, 'c'],
+    expect(shown(plan)).toEqual([
+      [0, 'a'],
+      [30, 'b'],
+      [60, 'a'],
+      [120, ''],
+      [150, 'c'],
     ]);
+  });
+
+  it('draws the old clip under the new one while it comes in, and a small picture over both', () => {
+    const effects = { transitionIn: { id: 'dissolve', seconds: 0.5 } };
+    const plan = planRender(
+      composition(
+        track('V1', 'VIDEO', 0, [clip('a', 'one', 0, 1), { ...clip('b', 'two', 1, 1), effects }]),
+        track('V2', 'VIDEO', 2, [{ ...clip('top', 'one', 1.2, 0.8), effects: { layout: { x: 0.8, y: 0.2, scale: 0.3 } } }]),
+      ),
+      [asset('one', 'VIDEO'), asset('two', 'VIDEO')],
+    );
+    const names = shown(plan).filter(([, now], i, all) => i === 0 || all[i - 1]![1] !== now);
+    expect(names).toEqual([
+      [0, 'a'],
+      [30, 'a b'],
+      [36, 'a b top'],
+      [45, 'b top'],
+    ]);
+    expect(plan.pictures.map(({ startFrame, endFrame, clip: { clipId } }) => [clipId, startFrame, endFrame])).toEqual([
+      ['a', 0, 45],
+      ['b', 30, 60],
+      ['top', 36, 60],
+    ]);
+    // Frame 37 is seven of fifteen on the way.
+    const layers = plan.frames.findLast((item) => item.from <= 37)!.layers;
+    expect(layers[1]!.moves[0]!.opacity).toBeCloseTo(7 / 15, 3);
   });
 
   it('leaves muted tracks silent', () => {

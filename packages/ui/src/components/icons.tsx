@@ -137,6 +137,17 @@ const glyphs = {
   clock: <path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16ZM12 7.5V12l3 2" />,
   markIn: <path d="M14 5H9.5v14H14M13 12h6" />,
   markOut: <path d="M10 5h4.5v14H10M11 12H5" />,
+  text: <path d="M5 7.5V5h14v2.5M12 5v14M9 19h6" />,
+  filter: (
+    <>
+      <circle cx="9" cy="9.5" r="5" />
+      <circle cx="15" cy="9.5" r="5" />
+      <circle cx="12" cy="14.8" r="5" />
+    </>
+  ),
+  transition: <path d="M4 5.5h7v13H4zM13 5.5h7v13h-7M8 12h8M13.5 9.5 16 12l-2.5 2.5" />,
+  effects: <path d="M11 4.5 12.8 10l5.5 1.8-5.5 1.8L11 19l-1.8-5.4L3.7 11.8 9.2 10 11 4.5ZM18.5 4v4M16.5 6h4M19 16.5v3M17.5 18h3" />,
+  closeGaps: <path d="M3.5 6v12M20.5 6v12M6 12h4.5M8.5 9.5 11 12l-2.5 2.5M18 12h-4.5M15.5 9.5 13 12l2.5 2.5" />,
   menu: <path d="M4.5 7h15M4.5 12h15M4.5 17h15" />,
 } satisfies Record<string, ReactNode>;
 

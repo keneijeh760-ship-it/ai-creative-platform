@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { captionLayout } from './frame-layout';
+import { captionLayout, TEXT_FONTS } from './frame-layout';
 import { SOUND_EFFECTS } from './sound-effects';
 
 const file = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url));
@@ -30,22 +30,29 @@ function characters(font: Buffer): Set<number> {
   return found;
 }
 
-const FONTS = { hormozi_pop: 'Montserrat-Black.ttf', clean_lower: 'Inter-Regular.ttf' } as const;
+/** Signs a font lacks. The preview and FFmpeg then take them from a font of the computer. */
+const LACKS: Record<string, string> = { fira: '₵', playpen: '₵' };
 
 describe('files that ship with the app', () => {
-  it.each(Object.entries(FONTS))('%s: the font has every letter our customers write, and the sizes the layout expects', (preset, name) => {
+  it.each(TEXT_FONTS.map((font) => [font.id, font] as const))('%s: the font has every letter our customers write, and the sizes the layout expects', (id, { file: name, ascent, descent }) => {
     const font = file(`fonts/${name}`);
     const has = characters(font);
     // Yoruba, Igbo and Hausa, with the dots and tone marks, and the signs for money.
     const wanted = 'ẹọṣẸỌṢịụṅỊỤṄɓɗƙƴƁƊƘƳńǹáàéèíìóòúùÁÀÉÈÍÌÓÒÚÙ₦₵€£$éçñü“”‘’…' + '\u0300\u0301\u0304\u0323';
-    expect([...wanted].filter((letter) => !has.has(letter.codePointAt(0)!))).toEqual([]);
+    expect([...wanted].filter((letter) => !has.has(letter.codePointAt(0)!)).join('')).toBe(LACKS[id] ?? '');
 
     // FFmpeg sizes text by these two numbers.
     const perEm = table(font, 'head').readUInt16BE(18);
-    const [ascent, descent] = [table(font, 'OS/2').readUInt16BE(74), table(font, 'OS/2').readUInt16BE(76)];
-    const layout = captionLayout(preset as keyof typeof FONTS, { width: 1920, height: 1080 });
-    expect(layout.ascent / layout.lineHeight).toBeCloseTo(ascent / (ascent + descent), 3);
-    expect(layout.fontSize / layout.lineHeight).toBeCloseTo(perEm / (ascent + descent), 3);
+    expect(ascent).toBeCloseTo(table(font, 'OS/2').readUInt16BE(74) / perEm, 3);
+    expect(descent).toBeCloseTo(table(font, 'OS/2').readUInt16BE(76) / perEm, 3);
+    const layout = captionLayout('hormozi_pop', { width: 1920, height: 1080 }, { font: id });
+    expect(layout.fontSize / layout.lineHeight).toBeCloseTo(1 / (ascent + descent), 3);
+  });
+
+  it('ships a licence for every font', () => {
+    const files = readdirSync(new URL('../fonts', import.meta.url));
+    expect(files.filter((name) => name.endsWith('.ttf')).sort()).toEqual(TEXT_FONTS.map((font) => font.file).sort());
+    for (const { file: name } of TEXT_FONTS) expect(files).toContain(`${name.split('-')[0]}-OFL.txt`);
   });
 
   it('has a sound for every entry of the list, with the length it states', () => {

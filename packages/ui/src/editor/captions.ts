@@ -79,6 +79,48 @@ export function toSrt(captions: readonly Pick<TimelineCaption, 'start' | 'end' |
     .join('\r\n');
 }
 
+const SRT_TIMES = /(?:(\d+):)?(\d+):(\d+)[,.](\d{1,3})\s*-->\s*(?:(\d+):)?(\d+):(\d+)[,.](\d{1,3})/;
+
+/** Reads SubRip and simple WebVTT. Formatting tags are dropped. */
+export function fromSrt(file: string): Pick<TimelineCaption, 'start' | 'end' | 'text'>[] {
+  const seconds = (parts: (string | undefined)[]) => Number(parts[0] ?? 0) * 3600 + Number(parts[1]) * 60 + Number(parts[2]) + Number(parts[3]!.padEnd(3, '0')) / 1000;
+  return file
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .split(/\n[ \t]*\n/)
+    .flatMap((block) => {
+      const lines = block.split('\n');
+      const at = lines.findIndex((line) => SRT_TIMES.test(line));
+      if (at < 0) return [];
+      const times = SRT_TIMES.exec(lines[at]!)!.slice(1);
+      const text = lines
+        .slice(at + 1)
+        .map((line) => line.replace(/<[^>]*>|\{\\[^}]*\}/g, '').trim())
+        .filter(Boolean)
+        .join(' ')
+        .slice(0, MAX_CAPTION_CHARACTERS);
+      const [start, end] = [seconds(times.slice(0, 4)), seconds(times.slice(4))];
+      return text && end - start >= MIN_CAPTION_SECONDS ? [{ start, end, text }] : [];
+    });
+}
+
+/** Puts captions with timeline times on the lowest picture track. A caption goes to the clip that shows most of it. */
+export function placeCaptions(
+  captions: readonly Pick<TimelineCaption, 'start' | 'end' | 'text'>[],
+  composition: Pick<CompositionView, 'tracks'>,
+): { clipId: string; cues: CaptionCue[] }[] {
+  const track = composition.tracks.filter((item) => item.kind === 'VIDEO' && !item.locked && item.clips.length > 0).sort((a, b) => a.sortIndex - b.sortIndex)[0];
+  const spans = (track?.clips ?? []).map((clip) => ({ clipId: clip.id, start: clipStart(clip), length: rationalToSeconds(clip.duration), cues: [] as CaptionCue[] }));
+  for (const { start, end, text } of captions) {
+    const shares = spans.map((span) => Math.min(end, span.start + span.length) - Math.max(start, span.start));
+    const best = shares.indexOf(Math.max(...shares));
+    if (best < 0 || shares[best]! < MIN_CAPTION_SECONDS) continue;
+    const span = spans[best]!;
+    span.cues.push({ startSeconds: Math.max(0, start - span.start), endSeconds: Math.min(span.length, end - span.start), text });
+  }
+  return spans.filter((span) => span.cues.length > 0).map(({ clipId, cues }) => ({ clipId, cues: cues.sort((a, b) => a.startSeconds - b.startSeconds) }));
+}
+
 /** The clip that captions for a selected clip go to: itself, or the picture that a selected sound clip is linked with. */
 export function captionTarget(
   selected: { clip: ClipView; track: TrackView } | undefined,

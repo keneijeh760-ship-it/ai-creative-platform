@@ -1,41 +1,92 @@
-import type { ClipCaptions, ClipColorEffects, ClipEffects } from '@acp/contracts';
-import { captionLayout, wrapCaption } from '../../../../packages/media-local/src/frame-layout';
+import type { ClipEffects } from '@acp/contracts';
+import {
+  BACKDROP_DETAIL,
+  BACKDROP_SIZE,
+  backdropBlur,
+  barHeight,
+  blurRadius,
+  effectAmount,
+  fadeAt,
+  lookMatrix,
+  motionAt,
+  motionOf,
+  type Placement,
+  screenKey,
+  SPILL_LIMIT,
+  splitShift,
+  vignetteStops,
+} from '../../../../packages/media-local/src/visual-effects';
 import { colorMatrix, isNeutralColor } from '../../../../packages/ui/src/editor/composition';
 
 const VERTEX = `#version 300 es
 in vec2 position;
 out vec2 uv;
 void main() {
-  uv = position * 0.5 + 0.5;
+  uv = vec2(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5);
   gl_Position = vec4(position, 0.0, 1.0);
 }`;
-const FRAGMENT = `#version 300 es
+/** The two colour steps of the preview's SVG filter, each kept between 0 and 1, then red and blue moved apart. */
+const COLOUR = `#version 300 es
 precision highp float;
 uniform sampler2D picture;
-uniform mat3 look;
-uniform vec3 offset;
+uniform mat3 first;
+uniform vec3 firstOffset;
+uniform mat3 second;
+uniform vec3 secondOffset;
+uniform float split;
+uniform vec4 key;
+uniform int spill;
+in vec2 uv;
+out vec4 color;
+vec4 graded(float dx) {
+  vec4 found = texture(picture, vec2(uv.x + dx, uv.y));
+  if (spill > 0) {
+    found.a *= clamp(dot(key.rgb, found.rgb) + key.a, 0.0, 1.0);
+    float limit = %SPILL% * (found.r + found.g + found.b - found[spill]);
+    found[spill] = min(found[spill], limit);
+  }
+  vec3 one = clamp(first * found.rgb + firstOffset, 0.0, 1.0);
+  return vec4(clamp(second * one + secondOffset, 0.0, 1.0), found.a);
+}
+void main() {
+  vec4 middle = graded(0.0);
+  vec3 rgb = split > 0.0 ? vec3(graded(split).r, middle.g, graded(-split).b) : middle.rgb;
+  color = vec4(rgb * middle.a, middle.a);
+}`.replace('%SPILL%', SPILL_LIMIT.toFixed(4));
+const BLUR = `#version 300 es
+precision highp float;
+uniform sampler2D picture;
+uniform vec2 direction;
+uniform float sigma;
 in vec2 uv;
 out vec4 color;
 void main() {
-  color = vec4(clamp(look * texture(picture, vec2(uv.x, 1.0 - uv.y)).rgb + offset, 0.0, 1.0), 1.0);
+  int reach = int(ceil(sigma * 3.0));
+  vec3 sum = vec3(0.0);
+  float weights = 0.0;
+  for (int i = -reach; i <= reach; i++) {
+    float weight = exp(-0.5 * float(i * i) / (sigma * sigma));
+    sum += texture(picture, uv + direction * float(i)).rgb * weight;
+    weights += weight;
+  }
+  color = vec4(sum / weights, 1.0);
 }`;
 
-/** The same matrix the preview gives its SVG filter. Canvas filters are missing in Safari, so this runs on the GPU. */
-class ColorPass {
+/** One calculation for every pixel. Canvas filters are missing in Safari, so this runs on the GPU. */
+class PixelPass {
   readonly canvas: OffscreenCanvas;
   private readonly gl: WebGL2RenderingContext;
-  private readonly look: WebGLUniformLocation | null;
-  private readonly offset: WebGLUniformLocation | null;
+  private readonly program: WebGLProgram;
 
-  constructor(width: number, height: number) {
+  constructor(width: number, height: number, fragment: string) {
     this.canvas = new OffscreenCanvas(width, height);
-    const gl = this.canvas.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: true });
-    if (!gl) throw new Error('This browser has graphics acceleration turned off, which colour changes need. Turn it on, or reset the colour of your clips.');
+    const gl = this.canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: true });
+    if (!gl) throw new Error('This browser has graphics acceleration turned off, which filters and effects need. Turn it on, or reset the colour of your clips.');
     this.gl = gl;
-    const program = gl.createProgram();
+    const program = (this.program = gl.createProgram());
     for (const [type, source] of [
       [gl.VERTEX_SHADER, VERTEX],
-      [gl.FRAGMENT_SHADER, FRAGMENT],
+      [gl.FRAGMENT_SHADER, fragment],
     ] as const) {
       const shader = gl.createShader(type)!;
       gl.shaderSource(shader, source);
@@ -55,21 +106,20 @@ class ColorPass {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    this.look = gl.getUniformLocation(program, 'look');
-    this.offset = gl.getUniformLocation(program, 'offset');
     gl.viewport(0, 0, width, height);
   }
 
-  apply(source: OffscreenCanvas, color: ClipColorEffects): void {
+  run(source: OffscreenCanvas, set: (gl: WebGL2RenderingContext, at: (name: string) => WebGLUniformLocation | null) => void): OffscreenCanvas {
     const { gl } = this;
     if (gl.isContextLost()) throw new Error('The graphics driver reset during the export. Start it again.');
-    const m = colorMatrix(color);
-    gl.uniformMatrix3fv(this.look, true, [m[0]!, m[1]!, m[2]!, m[5]!, m[6]!, m[7]!, m[10]!, m[11]!, m[12]!]);
-    gl.uniform3f(this.offset, m[4]!, m[9]!, m[14]!);
+    set(gl, (name) => gl.getUniformLocation(this.program, name));
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return this.canvas;
   }
 }
+
+const NEUTRAL = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 
 export interface Picture {
   width: number;
@@ -77,31 +127,159 @@ export interface Picture {
   draw(context: OffscreenCanvasRenderingContext2D, x: number, y: number, width: number, height: number): void;
 }
 
-/** Draws one finished frame: picture fitted on black, then zoom, colour and caption, in the order the preview uses. */
+export interface DrawnLayer {
+  picture: Picture | null;
+  effects: ClipEffects | null;
+  /** Since the start of the clip. */
+  seconds: number;
+  length: number;
+  shown: boolean;
+  moves: Placement[];
+  shade: { color: string; opacity: number } | null;
+}
+
+function surface(width: number, height: number, alpha: boolean): OffscreenCanvasRenderingContext2D {
+  const context = new OffscreenCanvas(width, height).getContext('2d', { alpha });
+  if (!context) throw new Error('This browser could not open a drawing surface for the export.');
+  context.imageSmoothingQuality = 'high';
+  return context;
+}
+
+/** Draws one finished frame without its text: every layer with its zoom, colour and effects, in the order the preview uses. */
 export class Compositor {
   readonly canvas: OffscreenCanvas;
-  private readonly context: OffscreenCanvasRenderingContext2D;
-  private colors: ColorPass | null = null;
+  readonly context: OffscreenCanvasRenderingContext2D;
+  private own: OffscreenCanvasRenderingContext2D | null = null;
+  private spare: OffscreenCanvasRenderingContext2D | null = null;
+  private colours: PixelPass | null = null;
+  private blur: PixelPass | null = null;
+  private small: OffscreenCanvasRenderingContext2D | null = null;
+  private smallBlur: PixelPass | null = null;
 
   constructor(
     readonly width: number,
     readonly height: number,
   ) {
-    this.canvas = new OffscreenCanvas(width, height);
-    const context = this.canvas.getContext('2d', { alpha: false });
-    if (!context) throw new Error('This browser could not open a drawing surface for the export.');
-    this.context = context;
-    context.imageSmoothingQuality = 'high';
+    this.context = surface(width, height, false);
+    this.canvas = this.context.canvas;
   }
 
-  draw(picture: Picture | null, effects: ClipEffects | null, seconds: number): void {
+  draw(layers: DrawnLayer[]): void {
     const { context, width, height } = this;
     context.fillStyle = '#000';
     context.fillRect(0, 0, width, height);
-    if (!picture) return;
+    for (const layer of layers) {
+      if (layer.shown && layer.picture) this.layer(layer);
+      if (layer.shade) {
+        context.globalAlpha = layer.shade.opacity;
+        context.fillStyle = layer.shade.color;
+        context.fillRect(0, 0, width, height);
+        context.globalAlpha = 1;
+      }
+    }
+  }
+
+  private layer({ picture, effects, seconds, length, moves }: DrawnLayer): void {
+    const { width, height } = this;
+    let from = (this.own ??= surface(width, height, true));
+    const layout = effects?.layout;
+    from.clearRect(0, 0, width, height);
+    if (!layout) {
+      from.fillStyle = '#000';
+      from.fillRect(0, 0, width, height);
+    }
+    this.place(from, picture!, effects);
+    /** Puts the result of a calculation back on the canvas of this layer. */
+    const back = (canvas: OffscreenCanvas) => {
+      from.clearRect(0, 0, width, height);
+      from.drawImage(canvas, 0, 0);
+    };
+
+    const look = lookMatrix(effects?.look);
+    const split = splitShift(effectAmount(effects?.videoEffects, 'split'));
+    const key = layout ? screenKey(effects?.videoEffects) : null;
+    if (look || key || split > 0 || !isNeutralColor(effects?.color)) {
+      const wide = isNeutralColor(effects?.color) ? null : colorMatrix(effects!.color!);
+      // The stored matrix has a column for opacity that these do not need.
+      const first = wide ? [0, 1, 2, 4, 5, 6, 7, 9, 10, 11, 12, 14].map((i) => wide[i]!) : NEUTRAL;
+      this.colours ??= new PixelPass(width, height, COLOUR);
+      back(
+        this.colours.run(from.canvas, (gl, at) => {
+          for (const [name, m] of [['first', first], ['second', look ?? NEUTRAL]] as const) {
+            gl.uniformMatrix3fv(at(name), true, [m[0]!, m[1]!, m[2]!, m[4]!, m[5]!, m[6]!, m[8]!, m[9]!, m[10]!]);
+            gl.uniform3f(at(`${name}Offset`), m[3]!, m[7]!, m[11]!);
+          }
+          gl.uniform1f(at('split'), split);
+          gl.uniform4f(at('key'), ...(key?.alpha ?? ([0, 0, 0, 1] as const)));
+          gl.uniform1i(at('spill'), key?.channel ?? 0);
+        }),
+      );
+    }
+    let dimmed = fadeAt(seconds, length, effects?.fadeInSeconds, effects?.fadeOutSeconds);
+    if (!layout) {
+      const motion = motionOf(effects?.motion);
+      if (motion) {
+        const moved = (this.spare ??= surface(width, height, true));
+        moved.fillStyle = '#000';
+        moved.fillRect(0, 0, width, height);
+        moved.save();
+        this.transform(moved, motionAt(motion, seconds, length));
+        moved.drawImage(from.canvas, 0, 0);
+        moved.restore();
+        [this.own, this.spare] = [moved, from];
+        from = moved;
+      }
+      const sigma = blurRadius(effectAmount(effects?.videoEffects, 'blur')) * width;
+      if (sigma > 0) {
+        const blur = (this.blur ??= new PixelPass(width, height, BLUR));
+        for (const [x, y] of [[1 / width, 0], [0, 1 / height]] as const)
+          back(
+            blur.run(from.canvas, (gl, at) => {
+              gl.uniform2f(at('direction'), x, y);
+              gl.uniform1f(at('sigma'), sigma);
+            }),
+          );
+      }
+      this.edges(from, effects);
+      if (dimmed < 1) {
+        from.fillStyle = `rgb(0 0 0 / ${1 - dimmed})`;
+        from.fillRect(0, 0, width, height);
+        dimmed = 1;
+      }
+    }
+
+    const { context } = this;
+    context.save();
+    context.globalAlpha = moves.reduce((all, move) => all * move.opacity, dimmed);
+    for (const move of [...moves].reverse()) this.transform(context, move);
+    const hidden = moves.find((move) => move.hidden)?.hidden;
+    if (hidden) {
+      context.beginPath();
+      context.rect(hidden.left * width, hidden.top * height, (1 - hidden.left - hidden.right) * width, (1 - hidden.top - hidden.bottom) * height);
+      context.clip();
+    }
+    context.drawImage(from.canvas, 0, 0);
+    context.restore();
+  }
+
+  private place(context: OffscreenCanvasRenderingContext2D, picture: Picture, effects: ClipEffects | null): void {
+    const { width, height } = this;
     const fit = Math.min(width / picture.width, height / picture.height);
     const w = picture.width * fit;
     const h = picture.height * fit;
+    const layout = effects?.layout;
+    if (layout) {
+      context.save();
+      context.globalAlpha = layout.opacity ?? 1;
+      context.translate(layout.x * width, layout.y * height);
+      context.rotate(((layout.rotation ?? 0) * Math.PI) / 180);
+      context.scale(layout.scale * (layout.flipX ? -1 : 1), layout.scale * (layout.flipY ? -1 : 1));
+      picture.draw(context, -w / 2, -h / 2, w, h);
+      context.restore();
+      return;
+    }
+    const backdrop = effectAmount(effects?.videoEffects, 'backdrop');
+    if (backdrop > 0) this.backdrop(context, picture, backdropBlur(backdrop));
     const zoom = effects?.transform && effects.transform.scale > 1 ? effects.transform : { scale: 1, x: 0, y: 0 };
     picture.draw(
       context,
@@ -110,43 +288,60 @@ export class Compositor {
       w * zoom.scale,
       h * zoom.scale,
     );
-    if (effects?.color && !isNeutralColor(effects.color)) {
-      this.colors ??= new ColorPass(width, height);
-      this.colors.apply(this.canvas, effects.color);
-      context.drawImage(this.colors.canvas, 0, 0);
-    }
-    const captions = effects?.captions;
-    const cue = captions?.cues.find((item) => seconds >= item.startSeconds && seconds < item.endSeconds);
-    if (captions && cue) this.caption(captions.preset, cue.text);
   }
 
-  private caption(preset: ClipCaptions['preset'], text: string): void {
-    const { context, width } = this;
-    const layout = captionLayout(preset, this);
-    const scale = width / layout.frameWidth;
-    context.font = `${layout.weight} ${layout.fontSize}px "${layout.family}", Arial, sans-serif`;
-    context.fontKerning = 'none';
-    context.textAlign = 'center';
-    context.textBaseline = 'alphabetic';
-    context.lineJoin = 'round';
-    context.lineWidth = layout.outline * 2;
-    const lines = wrapCaption(text, layout.frameWidth - 2 * layout.side, (line) => context.measureText(line).width);
-    const top = layout.frameHeight - layout.bottom - lines.length * layout.lineHeight;
-    context.save();
+  /** The picture itself, larger than the frame and blurred. */
+  private backdrop(context: OffscreenCanvasRenderingContext2D, picture: Picture, spread: number): void {
+    const width = Math.round((this.width * BACKDROP_SIZE) / BACKDROP_DETAIL);
+    const height = Math.round((this.height * BACKDROP_SIZE) / BACKDROP_DETAIL);
+    const small = (this.small ??= surface(width, height, true));
+    const blur = (this.smallBlur ??= new PixelPass(width, height, BLUR));
+    const cover = Math.max(width / picture.width, height / picture.height);
+    const w = picture.width * cover;
+    const h = picture.height * cover;
+    small.fillStyle = '#000';
+    small.fillRect(0, 0, width, height);
+    picture.draw(small, (width - w) / 2, (height - h) / 2, w, h);
+    for (const [x, y] of [[1 / width, 0], [0, 1 / height]] as const)
+      small.drawImage(
+        blur.run(small.canvas, (gl, at) => {
+          gl.uniform2f(at('direction'), x, y);
+          gl.uniform1f(at('sigma'), (spread * this.width) / BACKDROP_DETAIL);
+        }),
+        0,
+        0,
+      );
+    const [left, top] = [(this.width * (1 - BACKDROP_SIZE)) / 2, (this.height * (1 - BACKDROP_SIZE)) / 2];
+    context.drawImage(small.canvas, left, top, this.width * BACKDROP_SIZE, this.height * BACKDROP_SIZE);
+  }
+
+  /** Scales about the middle, then shifts by shares of the frame. */
+  private transform(context: OffscreenCanvasRenderingContext2D, { x, y, scale }: Pick<Placement, 'x' | 'y' | 'scale'>): void {
+    const { width, height } = this;
+    context.translate(width / 2 + x * width, height / 2 + y * height);
     context.scale(scale, scale);
-    // The shadow lies under the text of every line.
-    for (const shadow of [true, false]) {
-      const offset = shadow ? layout.shadow : 0;
-      context.globalAlpha = shadow ? layout.shadowOpacity : 1;
-      context.strokeStyle = '#000';
-      context.fillStyle = shadow ? '#000' : '#fff';
-      lines.forEach((line, i) => {
-        const x = layout.frameWidth / 2 + offset;
-        const y = top + i * layout.lineHeight + layout.ascent + offset;
-        context.strokeText(line, x, y);
-        if (!shadow) context.fillText(line, x, y);
-      });
+    context.translate(-width / 2, -height / 2);
+  }
+
+  private edges(context: OffscreenCanvasRenderingContext2D, effects: ClipEffects | null): void {
+    const { width, height } = this;
+    const vignette = effectAmount(effects?.videoEffects, 'vignette');
+    if (vignette > 0) {
+      const gradient = context.createRadialGradient(0, 0, 0, 0, 0, 1);
+      for (const { at, opacity } of vignetteStops(vignette)) gradient.addColorStop(at, `rgb(0 0 0 / ${opacity})`);
+      context.save();
+      context.translate(width / 2, height / 2);
+      // The ellipse goes through the corners.
+      context.scale(width / Math.SQRT2, height / Math.SQRT2);
+      context.fillStyle = gradient;
+      context.fillRect(-1, -1, 2, 2);
+      context.restore();
     }
-    context.restore();
+    const bar = Math.round(barHeight(effectAmount(effects?.videoEffects, 'bars')) * height);
+    if (bar > 0) {
+      context.fillStyle = '#000';
+      context.fillRect(0, 0, width, bar);
+      context.fillRect(0, height - bar, width, bar);
+    }
   }
 }

@@ -1,4 +1,4 @@
-import type { CaptionPreset, CompositionView } from '@acp/contracts';
+import type { CaptionPreset, CompositionView, TextStyle } from '@acp/contracts';
 import { useQuery } from '@tanstack/react-query';
 import { type CSSProperties, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { describeError } from '../errors';
@@ -21,7 +21,10 @@ import {
 import { framesPerSecond, timecode } from './composition';
 import { IconButton } from './controls';
 import { TimeField } from './Inspector';
-import type { PlaybackClock } from './playback';
+import type { LiveValue, PlaybackClock } from './playback';
+import type { LiveEffects } from './ProgramMonitor';
+import { CAPTION_LOOKS } from './textPresets';
+import { TextStyleFields } from './TextStyleFields';
 import type { CaptionTools } from './useCaptions';
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
@@ -33,6 +36,7 @@ export function CaptionsPanel({
   hasVideo,
   clock,
   tools,
+  live,
   onJump,
   onClose,
 }: {
@@ -43,6 +47,7 @@ export function CaptionsPanel({
   hasVideo: boolean;
   clock: PlaybackClock;
   tools: CaptionTools;
+  live: LiveValue<LiveEffects>;
   onJump: () => void;
   onClose: () => void;
 }) {
@@ -50,9 +55,27 @@ export function CaptionsPanel({
   const captionsApi = platform.captions!;
   const fps = framesPerSecond(composition);
   const captions = useMemo(() => listCaptions(composition), [composition]);
-  const stored = composition.tracks.flatMap((track) => track.clips).find((clip) => clip.effects?.captions)?.effects?.captions?.preset;
+  const first = composition.tracks.flatMap((track) => track.clips).find((clip) => clip.effects?.captions)?.effects?.captions;
+  const stored = first?.preset;
   const [picked, setPicked] = useState<CaptionPreset>('hormozi_pop');
   const style = stored ?? picked;
+  const [draft, setDraft] = useState<TextStyle | null>(null);
+  const latest = useRef<TextStyle | null>(null);
+  useEffect(() => () => live.set(null), [live]);
+  const { setStyle } = tools;
+  const preview = (next: TextStyle) => {
+    latest.current = next;
+    setDraft(next);
+    live.set({ captionStyle: next });
+  };
+  const keep = async (next: TextStyle | null = latest.current) => {
+    if (!next && latest.current) return;
+    await setStyle({ style: next && Object.keys(next).length > 0 ? next : null });
+    if (latest.current !== null && latest.current !== next) return;
+    latest.current = null;
+    setDraft(null);
+    live.set(null);
+  };
   const [said, setSaid] = useState('');
   const [failed, setFailed] = useState<string | null>(null);
   const styleId = useId();
@@ -102,6 +125,14 @@ export function CaptionsPanel({
     [clock, fps, onJump],
   );
 
+  const picker = useRef<HTMLInputElement>(null);
+  const open = async (file: File) => {
+    setFailed(null);
+    const placed = file.size > 5_000_000 ? 0 : await tools.importSrt(await file.text(), style);
+    if (placed > 0) setSaid(`${plural(placed, 'caption')} added.`);
+    else setFailed('No captions in that file fall on your clips. It needs times like 00:00:01,000 --> 00:00:03,000.');
+  };
+
   const save = async () => {
     setFailed(null);
     try {
@@ -128,7 +159,7 @@ export function CaptionsPanel({
             onChange={(e) => {
               const next = e.target.value as CaptionPreset;
               setPicked(next);
-              void tools.setStyle(next);
+              void setStyle({ preset: next });
             }}
           >
             {CAPTION_STYLES.map(({ id, label }) => (
@@ -138,16 +169,59 @@ export function CaptionsPanel({
             ))}
           </select>
         </div>
+        {first ? (
+          <section className="ed-section" aria-label="Caption look">
+            <header>
+              <h4>Look</h4>
+            </header>
+            <div className="ed-chips" role="group" aria-label="Ready looks">
+              {CAPTION_LOOKS.map((look) => (
+                <button
+                  key={look.id}
+                  type="button"
+                  aria-pressed={JSON.stringify(first.style ?? {}) === JSON.stringify(look.style ?? {})}
+                  onClick={() => {
+                    latest.current = null;
+                    void keep(look.style ?? null);
+                  }}
+                >
+                  {look.label}
+                </button>
+              ))}
+            </div>
+            <details className="ed-more">
+              <summary>Font, colors and animation</summary>
+              <TextStyleFields style={draft ?? first.style ?? {}} preset={style} onPreview={preview} onCommit={() => void keep()} />
+            </details>
+          </section>
+        ) : null}
         {captionsApi.speech ? (
           <FromSpeech tools={tools} preset={style} targetClipId={targetClipId} hasVideo={hasVideo} hasCaptions={captions.length > 0} />
         ) : null}
         <section className="ed-section">
           <header>
             <h4>{captions.length > 0 ? plural(captions.length, 'caption') : 'No captions yet'}</h4>
+          </header>
+          <div className="cp-actions">
+            <Button variant="secondary" disabled={!hasVideo} onClick={() => picker.current?.click()}>
+              Open SRT file
+            </Button>
+            <input
+              ref={picker}
+              type="file"
+              accept=".srt,.vtt"
+              hidden
+              aria-label="Caption file"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) void open(file);
+              }}
+            />
             <Button variant="secondary" disabled={captions.length === 0} onClick={() => void save()}>
               Save SRT file
             </Button>
-          </header>
+          </div>
           {failed ? (
             <p className="ed-field-problem" role="alert">
               {failed}
@@ -172,7 +246,7 @@ export function CaptionsPanel({
               ))}
             </ol>
           ) : captionsApi.speech ? null : (
-            <p className="ed-hint">Captions are made from speech in the Windows app. Here you can correct the captions a project already has.</p>
+            <p className="ed-hint">Captions are made from speech in the Windows app. Here you can open an SRT file, or correct the captions a project already has.</p>
           )}
         </section>
       </div>

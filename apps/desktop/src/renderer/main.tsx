@@ -68,6 +68,7 @@ const platform: PlatformAdapter = {
   getLocalWaveform: (projectId, assetId) => bridge.getLocalWaveform(projectId, assetId),
   setLocalClipEffects: (projectId, payload) => bridge.setLocalClipEffects(projectId, payload),
   setLocalTrackState: (projectId, payload) => bridge.setLocalTrackState(projectId, payload),
+  setLocalVisuals: (projectId, payload) => bridge.setLocalVisuals(projectId, payload),
   setLocalFrame: (projectId, payload) => bridge.setLocalFrame(projectId, payload),
   applyLocalEditBatch: (projectId, payload) => bridge.applyLocalEditBatch(projectId, payload),
 };

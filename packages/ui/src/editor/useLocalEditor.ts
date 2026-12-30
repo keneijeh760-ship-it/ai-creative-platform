@@ -1,6 +1,6 @@
-import type { ClipCaptions, ClipEffects, RationalTime, TimelineEditAction } from '@acp/contracts';
+import type { ClipCaptions, ClipEffects, CompositionView, RationalTime, TextTitle, TimelineEditAction } from '@acp/contracts';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { FrameShapeId } from '../../../media-local/src/frame-layout';
 import type { SoundEffectId } from '../../../media-local/src/sound-effects';
 import { describeError } from '../errors';
@@ -22,6 +22,11 @@ export interface AddClipInput {
   inPoint?: RationalTime;
   outPoint?: RationalTime;
   duration?: RationalTime;
+}
+
+export interface VisualsChange {
+  titles?: TextTitle[];
+  clips?: { clipId: string; effects: ClipEffects | null }[];
 }
 
 export type LocalEditorCommands = ReturnType<typeof useLocalEditor>['commands'];
@@ -77,14 +82,23 @@ export function useLocalEditor(projectId: string) {
     }
   }, []);
 
+  /** One edit at a time, so a quick second edit starts from the result of the first. */
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
   const edit = useCallback(
-    (work: () => Promise<LocalProjectContentView>) =>
-      attempt(async () => {
-        const next = await work();
-        queryClient.setQueryData(queryKeys.localProjectContent(projectId), next);
-        await queryClient.invalidateQueries({ queryKey: queryKeys.localProjectHistory(projectId) });
+    (work: () => Promise<LocalProjectContentView>) => {
+      const result = queue.current.then(() =>
+        attempt(async () => {
+          const next = await work();
+          queryClient.setQueryData(queryKeys.localProjectContent(projectId), next);
+          return next;
+        }),
+      );
+      queue.current = result;
+      return result.then(async (next) => {
+        if (next) await queryClient.invalidateQueries({ queryKey: queryKeys.localProjectHistory(projectId) });
         return next;
-      }),
+      });
+    },
     [attempt, projectId, queryClient],
   );
 
@@ -125,6 +139,12 @@ export function useLocalEditor(projectId: string) {
       /** The shape of the video, how every clip fills it, or both. */
       setFrame: (change: { shape?: FrameShapeId; framing?: 'fit' | 'fill' }) =>
         edit(() => platform.setLocalFrame!(projectId, { baseRevision: revision(), ...change })),
+      /** Text on the video, or the effects of several clips, as one undo step. Worked out from the newest content. */
+      setVisuals: (change: (now: CompositionView) => VisualsChange) =>
+        edit(() => {
+          const now = queryClient.getQueryData<LocalProjectContentView>(queryKeys.localProjectContent(projectId))!;
+          return platform.setLocalVisuals!(projectId, { baseRevision: now.revision, ...change(now.composition) });
+        }),
       /** Captions of several clips as one undo step. */
       setCaptions: (clips: { clipId: string; captions: ClipCaptions }[]) =>
         edit(() => platform.captions!.set(projectId, { baseRevision: revision(), clips })),

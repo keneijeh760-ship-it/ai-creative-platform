@@ -500,6 +500,15 @@ function registerIpc(): void {
       throw userFacingError(error);
     }
   });
+  handle(IPC.localProjectSetVisuals, async (event, projectId: unknown, payload: unknown) => {
+    assertTrustedSender(event);
+    if (!localContent) throw new Error('Local project content store not ready');
+    try {
+      return parseLocalProjectContentView(await localContent.setVisuals(parseLocalProjectId(projectId), parseLocalEditInput(payload, 'SetVisuals')));
+    } catch (error) {
+      throw userFacingError(error);
+    }
+  });
   handle(IPC.localProjectSetFrame, async (event, projectId: unknown, payload: unknown) => {
     assertTrustedSender(event);
     if (!localContent) throw new Error('Local project content store not ready');

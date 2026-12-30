@@ -84,6 +84,7 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
     setLocalClipEffects: edit('setClipEffects') as (projectId: string, payload: { clipId: string; effects: ClipEffects | null }) => ReturnType<typeof open>,
     setLocalTrackState: edit('setTrackState'),
     setLocalFrame: edit('setFrame'),
+    setLocalVisuals: edit('setVisuals'),
     applyLocalEditBatch: edit('applyBatch'),
     // No `speech`: this version has no speech recognition, so captions can be corrected here but not made.
     captions: {

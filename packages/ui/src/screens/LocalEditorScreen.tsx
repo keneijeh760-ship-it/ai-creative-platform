@@ -32,6 +32,8 @@ import { useAssistant } from '../editor/useAssistant';
 import { useCaptions } from '../editor/useCaptions';
 import { useExport } from '../editor/useExport';
 import { useLocalEditor } from '../editor/useLocalEditor';
+import { useVisuals } from '../editor/useVisuals';
+import { TextInspector } from '../editor/TextInspector';
 import { useTimelineActions } from '../editor/useTimelineActions';
 import { type FrameChange, Viewer, type ViewerMode } from '../editor/Viewer';
 import { describeError } from '../errors';
@@ -91,7 +93,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
   // The captions panel takes the place of the inspector, next to the picture it is about.
   const offersCaptions =
     platform.captions !== undefined &&
-    (platform.captions.speech !== undefined || captionsOpen || items.some((item) => item.clip.effects?.captions));
+    composition !== undefined;
   const toggleCaptions = useCallback(() => {
     setCaptionsOpen(!captionsShown);
     if (!layout.inspector) toggle('inspector');
@@ -124,12 +126,18 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
     commands,
     onSelect: setSelection,
   });
+  const visuals = useVisuals({ composition, plan, clock, selectedIds, commands, onSelect: setSelection, onNotice: setNotice });
+  const { selectTitle } = visuals;
   const assistant = useAssistant({ projectId, content: data, assets, refresh });
 
-  const select = useCallback((ids: string[]) => {
-    setSelection(ids);
-    setMode('program');
-  }, []);
+  const select = useCallback(
+    (ids: string[]) => {
+      setSelection(ids);
+      selectTitle(null);
+      setMode('program');
+    },
+    [selectTitle],
+  );
   const selectMedia = useCallback(
     (id: string) => {
       clock.pause();
@@ -275,7 +283,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
       clock.seek(clock.getDuration());
     }),
     split: actions.split,
-    remove: actions.remove,
+    remove: () => (visuals.title && selectedIds.length === 0 ? void visuals.removeTitle(visuals.title.id) : actions.remove()),
     undo: () => canUndo && undo(),
     redo: () => canRedo && redo(),
     nudge: actions.nudge,
@@ -286,6 +294,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
     tool: setTool,
     deselect: () => {
       setSelection([]);
+      selectTitle(null);
       setTool('select');
     },
     help: openShortcuts,
@@ -359,6 +368,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
                 onImport={importMedia}
                 onDragAsset={onDrag}
                 onAddSound={addSound}
+                visuals={visuals}
               />
               <Resizer
                 label="Resize media panel"
@@ -402,11 +412,15 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
                   )}
                   clock={clock}
                   tools={captionTools}
+                  live={live}
                   onJump={showProgram}
                   onClose={toggleCaptions}
                 />
+              ) : visuals.title && selectedIds.length === 0 ? (
+                <TextInspector key={visuals.title.id} title={visuals.title} composition={composition} duration={plan.duration} live={live} visuals={visuals} />
               ) : (
                 <Inspector
+                  visuals={visuals}
                   composition={composition}
                   project={project.data}
                   assets={assets}
@@ -449,6 +463,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
           onSnap={setSnap}
           onSelect={select}
           onDropAsset={dropAsset}
+          visuals={visuals}
         />
       </main>
       {layout.assistant ? (

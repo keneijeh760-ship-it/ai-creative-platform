@@ -43,6 +43,43 @@ export type ClipTransform = z.infer<typeof ClipTransform>;
 export const CaptionPreset = z.enum(['hormozi_pop', 'clean_lower']);
 export type CaptionPreset = z.infer<typeof CaptionPreset>;
 
+const HexColor = z.string().regex(/^#[0-9a-f]{6}$/i);
+
+/** How text looks. Everything left out comes from the preset. An unknown font is drawn in the font of the preset. */
+export const TextStyle = z
+  .object({
+    font: z.string().min(1).max(40).optional(),
+    /** Share of the size of the preset. */
+    size: z.number().min(0.4).max(4).optional(),
+    color: HexColor.optional(),
+    outline: z.object({ color: HexColor, width: z.number().min(0).max(4) }).strict().optional(),
+    box: z.object({ color: HexColor, opacity: z.number().min(0).max(1) }).strict().optional(),
+    upperCase: z.boolean().optional(),
+    /** Colour of the word that is being said. */
+    highlight: HexColor.optional(),
+    /** Middle of the text, as a share of the frame. */
+    position: z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) }).strict().optional(),
+    animation: z.string().min(1).max(40).optional(),
+  })
+  .strict();
+export type TextStyle = z.infer<typeof TextStyle>;
+
+/** Text of its own on the video, at timeline times. */
+export const TextTitle = z
+  .object({
+    id: z.uuid(),
+    startSeconds: z.number().nonnegative().max(86_400),
+    durationSeconds: z.number().min(0.1).max(3600),
+    text: z.string().trim().min(1).max(300),
+    style: TextStyle.optional(),
+  })
+  .strict();
+export type TextTitle = z.infer<typeof TextTitle>;
+export const TextTitles = z
+  .array(TextTitle)
+  .max(200)
+  .refine((titles) => new Set(titles.map((title) => title.id)).size === titles.length, 'Every text needs its own id');
+
 export const CaptionCue = z
   .object({
     startSeconds: z.number().nonnegative(),
@@ -57,6 +94,7 @@ export const ClipCaptions = z
   .object({
     preset: CaptionPreset,
     cues: z.array(CaptionCue).min(1).max(500),
+    style: TextStyle.optional(),
   })
   .strict();
 export type ClipCaptions = z.infer<typeof ClipCaptions>;
@@ -66,6 +104,8 @@ export const ClipAudioEffects = z
     /** When set, renderer lowers this clip while any B-roll video is on-screen. */
     duckUnderBrollDb: z.number().min(-40).max(-1).optional(),
     gainDb: z.number().min(-40).max(12).optional(),
+    fadeInSeconds: z.number().positive().max(30).optional(),
+    fadeOutSeconds: z.number().positive().max(30).optional(),
   })
   .strict();
 export type ClipAudioEffects = z.infer<typeof ClipAudioEffects>;
@@ -79,12 +119,59 @@ export const ClipColorEffects = z
   .strict();
 export type ClipColorEffects = z.infer<typeof ClipColorEffects>;
 
+/**
+ * Names of filters, transitions, movements and picture effects are open text: a project made in a newer version still
+ * opens, and a name this version does not know draws nothing. The names it knows are in `visual-effects.ts`.
+ */
+const EffectName = z.string().min(1).max(40);
+
+export const ClipLook = z
+  .object({
+    id: EffectName.optional(),
+    strength: z.number().min(0).max(1).optional(),
+    /** Cold to warm, and green to magenta. */
+    temperature: z.number().min(-1).max(1).optional(),
+    tint: z.number().min(-1).max(1).optional(),
+  })
+  .strict();
+export type ClipLook = z.infer<typeof ClipLook>;
+
+/** From the clip that ends where this one starts, or from black when there is none. */
+export const ClipTransition = z.object({ id: EffectName, seconds: z.number().min(0.05).max(5) }).strict();
+export type ClipTransition = z.infer<typeof ClipTransition>;
+
+/** Draws the clip as a picture over the tracks below it, instead of filling the frame. */
+export const ClipLayout = z
+  .object({
+    x: z.number().min(-1).max(2),
+    y: z.number().min(-1).max(2),
+    /** 1 is as large as fits the frame. */
+    scale: z.number().min(0.02).max(4),
+    rotation: z.number().min(-180).max(180).optional(),
+    opacity: z.number().min(0).max(1).optional(),
+    flipX: z.boolean().optional(),
+    flipY: z.boolean().optional(),
+  })
+  .strict();
+export type ClipLayout = z.infer<typeof ClipLayout>;
+
+export const ClipVideoEffect = z.object({ id: EffectName, amount: z.number().min(0).max(1) }).strict();
+export type ClipVideoEffect = z.infer<typeof ClipVideoEffect>;
+
 export const ClipEffects = z
   .object({
     transform: ClipTransform.optional(),
     captions: ClipCaptions.optional(),
     audio: ClipAudioEffects.optional(),
     color: ClipColorEffects.optional(),
+    look: ClipLook.optional(),
+    transitionIn: ClipTransition.optional(),
+    /** Of the picture, from and to black. */
+    fadeInSeconds: z.number().positive().max(10).optional(),
+    fadeOutSeconds: z.number().positive().max(10).optional(),
+    motion: EffectName.optional(),
+    videoEffects: z.array(ClipVideoEffect).max(12).optional(),
+    layout: ClipLayout.optional(),
   })
   .strict();
 export type ClipEffects = z.infer<typeof ClipEffects>;

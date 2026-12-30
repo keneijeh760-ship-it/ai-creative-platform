@@ -34,12 +34,14 @@ import {
   trackSpans,
 } from './composition';
 import { IconButton, Tabs } from './controls';
+import { EffectFields, LayoutFields, LookFields } from './ClipEffectFields';
+import type { Visuals } from './useVisuals';
 import { LookPicker } from './LookPicker';
 import type { LiveValue } from './playback';
 import type { LiveEffects } from './ProgramMonitor';
 import type { LocalEditorCommands } from './useLocalEditor';
 
-type InspectorTab = 'video' | 'audio' | 'info';
+type InspectorTab = 'video' | 'effects' | 'audio' | 'info';
 
 export const Inspector = memo(function Inspector({
   composition,
@@ -51,6 +53,7 @@ export const Inspector = memo(function Inspector({
   linkedCount,
   mediaAsset,
   live,
+  visuals,
   commands,
   onRelink,
 }: {
@@ -63,6 +66,7 @@ export const Inspector = memo(function Inspector({
   linkedCount: number;
   mediaAsset: LocalMediaAsset | null;
   live: LiveValue<LiveEffects>;
+  visuals: Visuals;
   commands: LocalEditorCommands;
   onRelink: (assetId: string) => void;
 }) {
@@ -84,6 +88,7 @@ export const Inspector = memo(function Inspector({
           selectedCount={selectedCount}
           linkedCount={linkedCount}
           live={live}
+          visuals={visuals}
           commands={commands}
           onRelink={onRelink}
         />
@@ -116,6 +121,7 @@ function ClipInspector({
   selectedCount,
   linkedCount,
   live,
+  visuals,
   commands,
   onRelink,
 }: {
@@ -126,13 +132,19 @@ function ClipInspector({
   selectedCount: number;
   linkedCount: number;
   live: LiveValue<LiveEffects>;
+  visuals: Visuals;
   commands: LocalEditorCommands;
   onRelink: (assetId: string) => void;
 }) {
   const picture = track.kind === 'VIDEO';
   const sound = asset?.kind !== 'IMAGE';
   const tabs: { id: InspectorTab; label: string }[] = [
-    ...(picture ? [{ id: 'video' as const, label: 'Video' }] : []),
+    ...(picture
+      ? [
+          { id: 'video' as const, label: 'Video' },
+          { id: 'effects' as const, label: 'Effects' },
+        ]
+      : []),
     ...(sound ? [{ id: 'audio' as const, label: 'Audio' }] : []),
     { id: 'info', label: 'Info' },
   ];
@@ -188,13 +200,15 @@ function ClipInspector({
     void commit(next);
   };
   const release = () => void commit();
+  const previewChange = (change: (now: ClipEffects) => ClipEffects) => preview(change(base()));
 
   const transform = effects.transform ?? DEFAULT_TRANSFORM;
   const color = effects.color ?? DEFAULT_COLOR;
   const gain = effects.audio?.gainDb ?? 0;
   const duck = effects.audio?.duckUnderBrollDb;
   const zoomed = transform.scale > 1;
-  const fill = asset?.width && asset.height ? fillScale({ width: asset.width, height: asset.height }, composition) : 1;
+  const fill =
+    asset?.width && asset.height ? fillScale({ width: asset.width, height: asset.height }, composition) : 1;
   const setFraming = (scale: number) => {
     setTransform({ scale });
     release();
@@ -221,65 +235,69 @@ function ClipInspector({
         ) : null}
         {tab === 'video' ? (
           <fieldset disabled={locked} className="ed-fieldset">
-            <Section title="Transform" onReset={effects.transform ? () => resetSection('transform') : null}>
-              {fill > 1 ? (
-                <div className="ed-row">
-                  <span>Framing</span>
-                  <span className="ed-choice" role="group" aria-label="Framing">
-                    <button type="button" aria-pressed={!zoomed} onClick={() => setFraming(1)}>
-                      Fit
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={Math.abs(transform.scale - fill) < 0.006}
-                      onClick={() => setFraming(fill)}
-                    >
-                      Fill
-                    </button>
-                  </span>
-                </div>
-              ) : null}
-              <SliderField
-                label="Zoom"
-                unit="%"
-                min={100}
-                max={400}
-                step={1}
-                value={Math.round(transform.scale * 100)}
-                origin={100}
-                onPreview={(value) => setTransform({ scale: value / 100 })}
-                onCommit={release}
-              />
-              <SliderField
-                label="Position X"
-                min={-100}
-                max={100}
-                step={1}
-                value={Math.round((transform.x - 0.5) * 200)}
-                origin={0}
-                disabled={!zoomed}
-                onPreview={(value) => setTransform({ x: value / 200 + 0.5 })}
-                onCommit={release}
-              />
-              <SliderField
-                label="Position Y"
-                min={-100}
-                max={100}
-                step={1}
-                value={Math.round((transform.y - 0.5) * 200)}
-                origin={0}
-                disabled={!zoomed}
-                onPreview={(value) => setTransform({ y: value / 200 + 0.5 })}
-                onCommit={release}
-              />
-              {!zoomed ? (
-                <p className="ed-hint">
-                  {fill > 1
-                    ? 'Fit shows the whole picture on black. Fill crops it to cover the frame.'
-                    : 'Zoom in to choose which part of the picture to show.'}
-                </p>
-              ) : null}
-            </Section>
+            {effects.layout ? null : (
+              <Section title="Transform" onReset={effects.transform ? () => resetSection('transform') : null}>
+                {fill > 1 ? (
+                  <div className="ed-row">
+                    <span>Framing</span>
+                    <span className="ed-choice" role="group" aria-label="Framing">
+                      <button type="button" aria-pressed={!zoomed} onClick={() => setFraming(1)}>
+                        Fit
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={Math.abs(transform.scale - fill) < 0.006}
+                        onClick={() => setFraming(fill)}
+                      >
+                        Fill
+                      </button>
+                    </span>
+                  </div>
+                ) : null}
+                <SliderField
+                  label="Zoom"
+                  unit="%"
+                  min={100}
+                  max={400}
+                  step={1}
+                  value={Math.round(transform.scale * 100)}
+                  origin={100}
+                  onPreview={(value) => setTransform({ scale: value / 100 })}
+                  onCommit={release}
+                />
+                <SliderField
+                  label="Position X"
+                  min={-100}
+                  max={100}
+                  step={1}
+                  value={Math.round((transform.x - 0.5) * 200)}
+                  origin={0}
+                  disabled={!zoomed}
+                  onPreview={(value) => setTransform({ x: value / 200 + 0.5 })}
+                  onCommit={release}
+                />
+                <SliderField
+                  label="Position Y"
+                  min={-100}
+                  max={100}
+                  step={1}
+                  value={Math.round((transform.y - 0.5) * 200)}
+                  origin={0}
+                  disabled={!zoomed}
+                  onPreview={(value) => setTransform({ y: value / 200 + 0.5 })}
+                  onCommit={release}
+                />
+                {!zoomed ? (
+                  <p className="ed-hint">
+                    {fill > 1
+                      ? 'Fit shows the whole picture on black. Fill crops it to cover the frame.'
+                      : 'Zoom in to choose which part of the picture to show.'}
+                  </p>
+                ) : null}
+              </Section>
+            )}
+            <LayoutFields effects={effects} onPreview={previewChange} onCommit={release} />
+            <LookFields effects={effects} onPreview={previewChange} onCommit={release} />
             <Section title="Color" onReset={effects.color ? () => resetSection('color') : null}>
               <LookPicker
                 asset={asset}
@@ -325,6 +343,21 @@ function ClipInspector({
             </Section>
           </fieldset>
         ) : null}
+        {tab === 'effects' ? (
+          <fieldset disabled={locked} className="ed-fieldset">
+            <EffectFields
+              effects={effects}
+              onPreview={previewChange}
+              onCommit={release}
+              length={rationalToSeconds(clip.duration)}
+              onCopy={() => visuals.copyEffects(effects)}
+              onPaste={visuals.canPaste ? visuals.pasteEffects : null}
+              afterClip={track.clips.some(
+                (other) => other.id !== clip.id && Math.abs(clipEnd(other) - clipStart(clip)) < 0.02,
+              )}
+            />
+          </fieldset>
+        ) : null}
         {tab === 'audio' ? (
           <fieldset disabled={locked} className="ed-fieldset">
             <Section title="Level" onReset={effects.audio ? () => resetSection('audio') : null}>
@@ -339,6 +372,30 @@ function ClipInspector({
                 onPreview={(value) => setAudio({ gainDb: value })}
                 onCommit={release}
               />
+              {(
+                [
+                  ['fadeInSeconds', 'Fade in'],
+                  ['fadeOutSeconds', 'Fade out'],
+                ] as const
+              ).map(([key, label]) => (
+                <SliderField
+                  key={key}
+                  label={label}
+                  unit="s"
+                  min={0}
+                  max={Math.max(0.1, Math.min(10, Number(rationalToSeconds(clip.duration).toFixed(1))))}
+                  step={0.1}
+                  value={Number((effects.audio?.[key] ?? 0).toFixed(1))}
+                  origin={0}
+                  onPreview={(value) => {
+                    const audio = { ...base().audio };
+                    if (value > 0) audio[key] = value;
+                    else delete audio[key];
+                    preview({ ...base(), audio });
+                  }}
+                  onCommit={release}
+                />
+              ))}
               {track.kind === 'AUDIO' ? (
                 <>
                   <label className="ed-check">
@@ -477,7 +534,7 @@ function TimingSection({
   );
 }
 
-function Section({
+export function Section({
   title,
   onReset,
   children,

@@ -57,7 +57,7 @@ type DeviceMediaBinding = LocalMediaAsset & {
 
 const EDIT_CANCELLED = 'Edit request cancelled';
 /** Part of the render cache key. Raise it when the renderer changes what it produces. */
-const RENDERER_VERSION = 4;
+const RENDERER_VERSION = 5;
 const MAX_FINISHED_RENDERS = 5;
 const MAX_PROPOSALS = 20;
 const STALE_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -872,6 +872,7 @@ export class LocalMediaStore {
       width: composition.width,
       height: composition.height,
       frameRate: composition.frameRate.numerator / composition.frameRate.denominator,
+      titles: composition.titles,
       tracks: renderTracks.map((track) => ({
         kind: track.kind as 'VIDEO' | 'AUDIO',
         role: track.role,
@@ -891,6 +892,13 @@ export class LocalMediaStore {
             captions: clip.effects?.captions ?? null,
             audio: clip.effects?.audio ?? null,
             color: clip.effects?.color ?? null,
+            look: clip.effects?.look ?? null,
+            transitionIn: clip.effects?.transitionIn ?? null,
+            fadeInSeconds: clip.effects?.fadeInSeconds,
+            fadeOutSeconds: clip.effects?.fadeOutSeconds,
+            motion: clip.effects?.motion,
+            videoEffects: clip.effects?.videoEffects,
+            layout: clip.effects?.layout ?? null,
             hasAudio: source.hasAudio,
             audioChannels: source.audioChannels,
           };

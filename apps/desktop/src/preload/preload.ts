@@ -151,6 +151,10 @@ const bridge: DesktopBridge = {
     parseLocalProjectContentView(
       await invoke(IPC.localProjectSetTrackState, parseLocalProjectId(projectId), parseLocalEditInput(payload, 'SetTrackState')),
     ) as LocalProjectContentView,
+  setLocalVisuals: async (projectId, payload) =>
+    parseLocalProjectContentView(
+      await invoke(IPC.localProjectSetVisuals, parseLocalProjectId(projectId), parseLocalEditInput(payload, 'SetVisuals')),
+    ) as LocalProjectContentView,
   setLocalFrame: async (projectId, payload) =>
     parseLocalProjectContentView(
       await invoke(IPC.localProjectSetFrame, parseLocalProjectId(projectId), parseLocalEditInput(payload, 'SetFrame')),

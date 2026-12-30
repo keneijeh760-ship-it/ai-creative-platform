@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, createRef } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import type { Visuals } from './useVisuals';
 import type { LocalMediaAsset, LocalProjectContentView, PlatformAdapter } from '../platform';
 import { SessionProvider } from '../session';
 import { PlaybackClock } from './playback';
@@ -99,6 +100,7 @@ function render(selectedIds: string[]): string {
     onSnap: vi.fn(),
     onSelect: vi.fn(),
     onDropAsset: vi.fn(),
+    visuals: { titles: [], title: null } as unknown as Visuals,
   });
   const session = createElement(SessionProvider, {
     platform: { kind: 'desktop', apiBaseUrl: '' } as PlatformAdapter,

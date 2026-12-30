@@ -191,7 +191,8 @@ describe('clip effects and track state', () => {
         },
       });
     assert.equal(clipOf(parseContent(withEffects(undefined), PROJECT), clipId).effects, null);
-    assert.throws(() => parseContent(withEffects({ blur: 1 }), PROJECT), fails('CORRUPT', /corrupt/));
+    assert.throws(() => parseContent(withEffects({ color: { brightness: 9, contrast: 1, saturation: 1 } }), PROJECT), fails('CORRUPT', /corrupt/));
+    assert.throws(() => parseContent(withEffects({ blur: 1 }), PROJECT), fails('CORRUPT', /newer version/));
   });
 
   it('mutes and locks tracks with undo, and adds no undo step when nothing changes', async () => {

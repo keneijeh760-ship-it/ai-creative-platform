@@ -1,16 +1,28 @@
 import { memo, type PointerEvent, useDeferredValue, useMemo, useRef, useState } from 'react';
-import { Icon } from '../components/icons';
+import { Icon, type IconName } from '../components/icons';
 import { Button, Spinner } from '../components/primitives';
 import type { SoundEffect } from '../../../media-local/src/sound-effects';
 import type { LocalMediaAsset, LocalMediaKind } from '../platform';
 import { useSession } from '../session';
 import { fileSize, kindLabel, shortDuration } from './composition';
 import { IconButton, MenuButton, Tabs } from './controls';
+import { type EffectShelf, EffectShelves } from './EffectShelves';
 import { SoundShelf } from './SoundShelf';
+import type { Visuals } from './useVisuals';
 import { frameAt, useFilmFrames, useWaveform } from './mediaArtwork';
 import { peakBetween } from './timelineArt';
 
 export const ASSET_DRAG_TYPE = 'application/x-acp-asset';
+
+type Shelf = 'files' | 'sounds' | EffectShelf;
+const SHELVES: { id: Shelf; label: string; title: string; icon: IconName }[] = [
+  { id: 'files', label: 'Files', title: 'Media', icon: 'film' },
+  { id: 'sounds', label: 'Sounds', title: 'Sound effects', icon: 'audio' },
+  { id: 'text', label: 'Text', title: 'Text', icon: 'text' },
+  { id: 'filters', label: 'Filters', title: 'Filters', icon: 'filter' },
+  { id: 'transitions', label: 'Cuts', title: 'Transitions', icon: 'transition' },
+  { id: 'effects', label: 'Effects', title: 'Effects', icon: 'effects' },
+];
 
 type Filter = 'ALL' | LocalMediaKind;
 type Sort = 'recent' | 'name' | 'duration' | 'size';
@@ -52,6 +64,7 @@ export const MediaPool = memo(function MediaPool({
   onImport,
   onDragAsset,
   onAddSound,
+  visuals,
 }: {
   assets: LocalMediaAsset[];
   usedAssetIds: ReadonlySet<string>;
@@ -63,9 +76,11 @@ export const MediaPool = memo(function MediaPool({
   onImport: () => void;
   onDragAsset: (asset: LocalMediaAsset | null) => void;
   onAddSound: (sound: SoundEffect) => Promise<void>;
+  visuals: Visuals;
 }) {
   const { platform } = useSession();
-  const [shelf, setShelf] = useState<'files' | 'sounds'>('files');
+  const [shelf, setShelf] = useState<Shelf>('files');
+  const shelves = SHELVES.filter(({ id }) => id === 'files' || (id === 'sounds' ? platform.addLocalSound : platform.setLocalVisuals));
   const [filter, setFilter] = useState<Filter>('ALL');
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<Sort>('recent');
@@ -76,19 +91,18 @@ export const MediaPool = memo(function MediaPool({
 
   return (
     <section className="ed-panel ed-media" aria-label="Media">
+      {shelves.length > 1 ? (
+        <div className="ed-shelves" role="group" aria-label="Show">
+          {shelves.map((item) => (
+            <button key={item.id} type="button" aria-pressed={shelf === item.id} onClick={() => setShelf(item.id)}>
+              <Icon name={item.icon} size={16} />
+              {item.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <header className="ed-panel-head">
-        {platform.addLocalSound ? (
-          <div className="ed-choice" role="group" aria-label="Show">
-            <button type="button" aria-pressed={shelf === 'files'} onClick={() => setShelf('files')}>
-              Files
-            </button>
-            <button type="button" aria-pressed={shelf === 'sounds'} onClick={() => setShelf('sounds')}>
-              Sounds
-            </button>
-          </div>
-        ) : (
-          <h2>Media</h2>
-        )}
+        <h2>{SHELVES.find((item) => item.id === shelf)!.title}</h2>
         {shelf === 'files' ? (
           <Button variant="secondary" busy={importing} onClick={onImport}>
             {importing ? null : <Icon name="import" size={14} />}
@@ -96,7 +110,7 @@ export const MediaPool = memo(function MediaPool({
           </Button>
         ) : null}
       </header>
-      {shelf === 'sounds' ? <SoundShelf onAdd={onAddSound} /> : null}
+      {shelf === 'sounds' ? <SoundShelf onAdd={onAddSound} /> : shelf === 'files' ? null : <EffectShelves key={shelf} shelf={shelf} visuals={visuals} assets={assets} />}
       {assets.length > 0 && shelf === 'files' ? (
         <>
           <Tabs

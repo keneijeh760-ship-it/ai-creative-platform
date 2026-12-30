@@ -19,7 +19,7 @@ import type {
 } from './enums';
 import type { BriefContent, BriefInterpretation } from './creative';
 import type { ProjectPermission } from './permissions';
-import type { ClipEffects, EditProposalPayload, RationalTime } from './timeline';
+import type { ClipEffects, EditProposalPayload, RationalTime, TextTitle } from './timeline';
 
 export const CreateProjectRequest = z
   .object({
@@ -230,6 +230,8 @@ export interface CompositionView {
   width: number;
   height: number;
   tracks: TrackView[];
+  /** Left out while the project has none. */
+  titles?: TextTitle[];
 }
 
 export interface EditProposalView {

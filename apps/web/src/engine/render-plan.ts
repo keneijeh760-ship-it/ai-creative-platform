@@ -1,13 +1,23 @@
-import type { ClipEffects, CompositionView } from '@acp/contracts';
+import type { ClipEffects, CompositionView, TextTitle } from '@acp/contracts';
+import type { Placement } from '../../../../packages/media-local/src/visual-effects';
 import type { LocalMediaAsset } from '../../../../packages/ui/src/platform';
-import { dbToGain, framesPerSecond, planPlayback, visibleEntry } from '../../../../packages/ui/src/editor/composition';
+import { dbToGain, framesPerSecond, type Layer, planPlayback, textFamilies, visibleLayers } from '../../../../packages/ui/src/editor/composition';
 import { OUTPUT_RATE } from './audio-dsp';
 
-/** A run of output frames that show one clip, or nothing. */
+/** Frames in a row that show one clip. Several can overlap: while a clip comes in, or with a picture on top. */
 export interface PictureRun {
   startFrame: number;
   endFrame: number;
-  clip: { clipId: string; assetId: string; start: number; inPoint: number; effects: ClipEffects | null } | null;
+  clip: { clipId: string; assetId: string; start: number; length: number; inPoint: number; effects: ClipEffects | null };
+}
+
+/** One clip in one frame, from the back to the front. */
+export interface FrameLayer {
+  /** Its place in `pictures`. */
+  run: number;
+  shown: boolean;
+  moves: Placement[];
+  shade: Layer['shade'];
 }
 
 export interface SoundRun {
@@ -19,6 +29,8 @@ export interface SoundRun {
   /** Output samples during which `duckGain` also applies. */
   ducks: { from: number; to: number }[];
   duckGain: number;
+  fadeIn: number;
+  fadeOut: number;
 }
 
 export interface RenderPlan {
@@ -29,7 +41,11 @@ export interface RenderPlan {
   totalFrames: number;
   totalSamples: number;
   pictures: PictureRun[];
+  /** The layers from this frame on, until the next entry. */
+  frames: { from: number; layers: FrameLayer[] }[];
   sounds: SoundRun[];
+  titles: TextTitle[];
+  fonts: string[];
 }
 
 /**
@@ -42,24 +58,21 @@ export function planRender(composition: CompositionView, assets: LocalMediaAsset
   const totalSamples = Math.round((totalFrames / fps) * OUTPUT_RATE);
 
   const pictures: PictureRun[] = [];
+  const frames: RenderPlan['frames'] = [];
+  let shownBefore = '';
   for (let frame = 0; frame < totalFrames; frame++) {
-    const entry = visibleEntry(plan, frame / fps);
-    const last = pictures[pictures.length - 1];
-    if (last && (last.clip?.clipId ?? null) === (entry?.clip.id ?? null)) {
-      last.endFrame = frame + 1;
-      continue;
-    }
-    pictures.push({
-      startFrame: frame,
-      endFrame: frame + 1,
-      clip: entry && {
-        clipId: entry.clip.id,
-        assetId: entry.clip.assetId,
-        start: entry.start,
-        inPoint: entry.inPoint,
-        effects: entry.clip.effects,
-      },
+    const layers = visibleLayers(plan, frame / fps + 1e-7).map(({ entry, ...layer }): FrameLayer => {
+      let run = pictures.findIndex((item) => item.clip.clipId === entry.clip.id && item.endFrame === frame);
+      if (run < 0) {
+        const { clip, start, end, inPoint } = entry;
+        run = pictures.push({ startFrame: frame, endFrame: frame, clip: { clipId: clip.id, assetId: clip.assetId, start, length: end - start, inPoint, effects: clip.effects } }) - 1;
+      }
+      pictures[run]!.endFrame = frame + 1;
+      return { run, ...layer };
     });
+    const key = JSON.stringify(layers);
+    if (frame === 0 || key !== shownBefore) frames.push({ from: frame, layers });
+    shownBefore = key;
   }
 
   const sample = (seconds: number) => Math.min(totalSamples, Math.max(0, Math.round(seconds * OUTPUT_RATE)));
@@ -75,6 +88,8 @@ export function planRender(composition: CompositionView, assets: LocalMediaAsset
         inPoint: entry.inPoint,
         gain: dbToGain(audio?.gainDb ?? 0),
         ducks: ducked ? plan.brollWindows.map(({ start, end }) => ({ from: sample(start), to: sample(end) })) : [],
+        fadeIn: Math.round((audio?.fadeInSeconds ?? 0) * OUTPUT_RATE),
+        fadeOut: Math.round((audio?.fadeOutSeconds ?? 0) * OUTPUT_RATE),
         duckGain: ducked ? dbToGain(audio!.duckUnderBrollDb!) : 1,
       };
     })
@@ -88,6 +103,9 @@ export function planRender(composition: CompositionView, assets: LocalMediaAsset
     totalFrames,
     totalSamples,
     pictures,
+    frames,
     sounds,
+    titles: composition.titles ?? [],
+    fonts: textFamilies(composition),
   };
 }

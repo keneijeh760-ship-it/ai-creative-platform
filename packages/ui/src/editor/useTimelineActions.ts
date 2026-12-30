@@ -1,4 +1,4 @@
-import type { ClipView, TimelineEditAction, TrackView } from '@acp/contracts';
+import type { ClipView, RationalTime, TimelineEditAction, TrackView } from '@acp/contracts';
 import { rationalToSeconds } from '@acp/contracts';
 import { useMemo } from 'react';
 import type { LocalMediaAsset, LocalProjectContentView } from '../platform';
@@ -68,6 +68,24 @@ export function useTimelineActions({
         ? 'ready'
         : 'none';
 
+    /** Moves that take out the time in which no track has a clip. Nothing goes out of step, because every track moves alike. */
+    const gapMoves: { clipId: string; start: RationalTime }[] = [];
+    if (!items.some((item) => item.track.locked)) {
+      const heads = new Set(
+        onePerGroup(
+          items.map((item) => item.clip.id),
+          groups,
+        ),
+      );
+      let end = 0;
+      let shift = 0;
+      for (const { clip } of [...items].sort((a, b) => clipStart(a.clip) - clipStart(b.clip))) {
+        shift += Math.max(0, clipStart(clip) - end);
+        end = Math.max(end, clipEnd(clip));
+        if (shift > 0.5 / fps && heads.has(clip.id)) gapMoves.push({ clipId: clip.id, start: toTime(clipStart(clip) - shift, fps) });
+      }
+    }
+
     return {
       linkState,
       canSplitAt: (seconds: number) => splittable(seconds).length > 0,
@@ -98,6 +116,12 @@ export function useTimelineActions({
           if (result) onSelect([]);
         });
       },
+      hasGaps: gapMoves.length > 0,
+      closeGaps: () =>
+        void run(
+          gapMoves.map((move) => ({ type: 'MoveClip', ...move })),
+          () => commands.moveClip(gapMoves[0]!.clipId, gapMoves[0]!.start),
+        ),
       toggleLink: () => {
         const ids = editable.map((item) => item.clip.id);
         if (linkState === 'linked') void commands.unlink(ids.filter(inGroup));

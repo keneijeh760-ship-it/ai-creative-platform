@@ -8,6 +8,8 @@ import type {
   TrackView,
 } from '@acp/contracts';
 import { rationalToSeconds } from '@acp/contracts';
+import { captionLayout, titleLayout } from '../../../media-local/src/frame-layout';
+import { dipAt, fadeAt, lookMatrix, type Placement, placeAt, type Transition, transitionOf } from '../../../media-local/src/visual-effects';
 import type { LocalMediaAsset, LocalMediaKind } from '../platform';
 
 /** Pure timeline logic shared by the monitor, timeline, inspector and assistant. No React, no DOM. */
@@ -42,6 +44,10 @@ export interface PlanEntry {
   layer: number;
   hasPicture: boolean;
   hasSound: boolean;
+  /** How the clip comes in. */
+  arrives: { transition: Transition; seconds: number } | null;
+  /** How the next clip comes in over it. The picture goes on for that long after its end. */
+  leaves: { transition: Transition; seconds: number } | null;
 }
 
 export interface PlaybackPlan {
@@ -122,9 +128,20 @@ export function planPlayback(composition: CompositionView, assets: LocalMediaAss
         layer: onVideo ? layer : -1,
         hasPicture: onVideo,
         hasSound: online && asset.kind !== 'IMAGE' && !detached,
+        arrives: null,
+        leaves: null,
       });
     }
   });
+  for (const entry of entries) {
+    const stored = entry.hasPicture ? entry.clip.effects?.transitionIn : undefined;
+    const transition = transitionOf(stored?.id);
+    if (!transition) continue;
+    const seconds = Math.min(stored!.seconds, entry.end - entry.start);
+    entry.arrives = { transition, seconds };
+    const before = entries.find((other) => other !== entry && other.track.id === entry.track.id && Math.abs(other.end - entry.start) <= frame);
+    if (before) before.leaves = { transition, seconds };
+  }
   return { entries, duration, brollWindows };
 }
 
@@ -139,6 +156,61 @@ export function visibleEntry(plan: PlaybackPlan, seconds: number): PlanEntry | n
     if (entry.hasPicture && covers(entry, seconds) && (!best || entry.layer >= best.layer)) best = entry;
   }
   return best;
+}
+
+/** When the picture of an entry is gone, which is later than its end while the next clip comes in. */
+export function pictureEnd(entry: PlanEntry): number {
+  return entry.end + (entry.leaves?.seconds ?? 0);
+}
+
+export interface Layer {
+  entry: PlanEntry;
+  /** False in the first half of a dip, when only the colour is drawn. */
+  shown: boolean;
+  /** Applied one after the other. */
+  moves: Placement[];
+  /** A colour over this picture and everything below it. */
+  shade: { color: string; opacity: number } | null;
+}
+
+/** Everything on screen, from the back to the front. What a full picture hides is left out. */
+export function visibleLayers(plan: PlaybackPlan, seconds: number, effectsOf: (entry: PlanEntry) => ClipEffects | null = (entry) => entry.clip.effects): Layer[] {
+  const present = plan.entries
+    .filter((entry) => entry.hasPicture && seconds >= entry.start && seconds < pictureEnd(entry))
+    .sort((a, b) => a.layer - b.layer || a.start - b.start);
+  const layers: Layer[] = [];
+  for (const entry of present.reverse()) {
+    const layer: Layer = { entry, shown: true, moves: [], shade: null };
+    let full = !effectsOf(entry)?.layout;
+    const { arrives, leaves } = entry;
+    if (arrives && seconds < entry.start + arrives.seconds - 1e-6) {
+      const progress = (seconds - entry.start) / arrives.seconds;
+      full = false;
+      if (arrives.transition.dip) {
+        const dip = dipAt(progress + 1e-9);
+        layer.shown = dip.switched;
+        layer.shade = { color: arrives.transition.dip, opacity: dip.opacity };
+      } else layer.moves.push(placeAt(arrives.transition.incoming, progress));
+    }
+    if (leaves?.transition.outgoing && seconds >= entry.end) {
+      full = false;
+      layer.moves.push(placeAt(leaves.transition.outgoing, (seconds - entry.end) / leaves.seconds));
+    }
+    layers.unshift(layer);
+    if (full) break;
+  }
+  return layers;
+}
+
+/** The fonts that the text of a project is drawn with. */
+export function textFamilies(composition: CompositionView): string[] {
+  const captions = composition.tracks.flatMap((track) => track.clips).flatMap((clip) => clip.effects?.captions ?? []);
+  return [
+    ...new Set([
+      ...captions.map((item) => captionLayout(item.preset, composition, item.style).family),
+      ...(composition.titles ?? []).map((title) => titleLayout(composition, title.style).family),
+    ]),
+  ];
 }
 
 export function dbToGain(db: number): number {
@@ -161,7 +233,7 @@ export function entryGain(
     plan.brollWindows.some((window) => covers(window, seconds))
   )
     gain *= dbToGain(duck);
-  return gain;
+  return gain * fadeAt(seconds - entry.start, entry.end - entry.start, effects?.audio?.fadeInSeconds, effects?.audio?.fadeOutSeconds);
 }
 
 /** Same framing as the export's scale-then-crop: position chooses which part of the enlarged picture stays in frame. */
@@ -200,14 +272,25 @@ export function isNeutralColor(color: ClipColorEffects | null | undefined): bool
 /** Drops sections that are back at their defaults so an untouched clip stores no effects at all. */
 export function normaliseEffects(effects: ClipEffects): ClipEffects | null {
   const next: ClipEffects = {};
-  const { transform, color, audio, captions } = effects;
+  const { transform, color, audio, captions, look, videoEffects, layout } = effects;
   if (transform && transform.scale > 1) next.transform = transform;
   if (!isNeutralColor(color)) next.color = color;
   const sound: NonNullable<ClipEffects['audio']> = {};
   if (audio?.gainDb) sound.gainDb = audio.gainDb;
   if (audio?.duckUnderBrollDb != null) sound.duckUnderBrollDb = audio.duckUnderBrollDb;
+  if (audio?.fadeInSeconds) sound.fadeInSeconds = audio.fadeInSeconds;
+  if (audio?.fadeOutSeconds) sound.fadeOutSeconds = audio.fadeOutSeconds;
   if (Object.keys(sound).length > 0) next.audio = sound;
   if (captions) next.captions = captions;
+  // A filter of a newer version changes nothing here, but it must not be lost.
+  if (look && (lookMatrix(look) || (look.id && look.strength !== 0))) next.look = look;
+  if (effects.transitionIn) next.transitionIn = effects.transitionIn;
+  if (effects.fadeInSeconds) next.fadeInSeconds = effects.fadeInSeconds;
+  if (effects.fadeOutSeconds) next.fadeOutSeconds = effects.fadeOutSeconds;
+  if (effects.motion) next.motion = effects.motion;
+  const used = videoEffects?.filter((item) => item.amount > 0) ?? [];
+  if (used.length > 0) next.videoEffects = used;
+  if (layout) next.layout = layout;
   return Object.keys(next).length > 0 ? next : null;
 }
 

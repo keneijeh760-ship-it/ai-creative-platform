@@ -834,29 +834,40 @@ kbd {
 .ed-looks {
   position: absolute;
 }
-.ed-picture {
+.ed-picture,
+.ed-layer,
+.ed-cover,
+.ed-shade {
   position: absolute;
   inset: 0;
   overflow: hidden;
+}
+.ed-layer {
   background: #000;
 }
-.ed-picture > * {
+.ed-layer > * {
   width: 100%;
   height: 100%;
   object-fit: contain;
 }
-/* Size, place and line breaks are set in ProgramMonitor, from the layout the export uses. */
+.ed-cover,
+.ed-shade {
+  pointer-events: none;
+}
+.ed-shade {
+  opacity: 0;
+}
+/* Drawn by the text painter that the browser export also uses. */
 .ed-caption {
   position: absolute;
-  inset-inline: 0;
-  color: #fff;
-  font-kerning: none;
-  letter-spacing: 0;
-  text-align: center;
-  white-space: pre;
-  paint-order: stroke fill;
+  inset: 0;
+  z-index: 1000;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 .ed-stage-message {
+  z-index: 1001;
   position: absolute;
   inset: 0;
   display: flex;
@@ -2224,4 +2235,276 @@ button.as-chip:hover {
 * {
   scrollbar-color: #46464c transparent;
   scrollbar-width: thin;
+}
+
+/* Library shelves */
+.ed-shelves {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 2px;
+  padding: 6px 6px 0;
+}
+.ed-shelves button {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding: 6px 0 5px;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.ed-shelves button:hover,
+.ed-shelves button[aria-pressed='true'] {
+  background: var(--hover);
+  color: var(--text);
+}
+.ed-shelf {
+  padding: 0 12px 16px;
+}
+.ed-shelf h3 {
+  margin: 12px 0 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.ed-shelf > .btn {
+  width: 100%;
+}
+.ed-look-frame {
+  position: relative;
+  display: block;
+}
+.ed-look-frame i {
+  position: absolute;
+  inset: 0;
+}
+.ed-look-frame .is-before {
+  background: #35618c;
+}
+.ed-look-frame .is-now {
+  background: #d9a066;
+}
+.ed-look-frame[data-sample='blur'] img {
+  filter: blur(3px);
+}
+.ed-look-frame[data-sample='vignette']::after,
+.ed-look-frame[data-sample='bars']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse farthest-corner, transparent 35%, rgb(0 0 0 / 80%));
+}
+.ed-look-frame[data-sample='bars']::after {
+  background: linear-gradient(#000 14%, transparent 14%, transparent 86%, #000 86%);
+}
+.ed-look-frame[data-sample='split'] img {
+  filter: drop-shadow(-2px 0 0 rgb(255 0 0 / 60%)) drop-shadow(2px 0 0 rgb(0 120 255 / 60%));
+}
+.ed-text-list,
+.ed-title-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ed-text-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.ed-text-list button {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.ed-text-list button:hover {
+  color: var(--text);
+}
+.ed-text-sample {
+  display: grid;
+  place-items: center;
+  height: 56px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #3a3f47;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.ed-text-list button:hover .ed-text-sample {
+  background: #484e58;
+}
+.ed-text-sample > span {
+  padding: 1px 6px;
+  background: var(--box);
+  -webkit-text-stroke: 3px var(--edge);
+  paint-order: stroke fill;
+}
+.ed-title-list button {
+  overflow: hidden;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ed-title-list button:hover,
+.ed-title-list button[aria-pressed='true'] {
+  background: var(--hover);
+}
+
+/* Text settings */
+.ed-title-text {
+  width: 100%;
+  resize: vertical;
+}
+.ed-fonts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.ed-fonts button,
+.ed-chips button {
+  overflow: hidden;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: var(--s2);
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ed-fonts button:hover,
+.ed-chips button:hover {
+  background: var(--hover);
+}
+.ed-fonts button[aria-pressed='true'],
+.ed-chips button[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+.ed-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ed-chips button {
+  height: 26px;
+}
+.ed-more {
+  margin-top: 8px;
+}
+.ed-more summary {
+  margin-bottom: 8px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.ed-color {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 4px 0;
+  color: var(--text-muted);
+}
+.ed-color input {
+  width: 36px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: none;
+  cursor: pointer;
+}
+.ed-color > span {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 4px;
+}
+.ed-color span button {
+  flex: 1;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: var(--swatch);
+  cursor: pointer;
+}
+.ed-color span button[aria-pressed='true'] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Text on the timeline */
+.tl-texts {
+  background: #141416;
+}
+.tl-text-lane {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.tl-text {
+  position: absolute;
+  height: 22px;
+  padding: 0 7px;
+  overflow: hidden;
+  border: 0;
+  border-inline: 2px solid rgb(255 255 255 / 35%);
+  border-radius: 3px;
+  background: #7a5230;
+  color: #fff;
+  font-size: 11px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: grab;
+  touch-action: none;
+}
+.tl-text[aria-pressed='true'] {
+  outline: 2px solid var(--accent);
+}
+
+/* A large, blurred copy of a clip behind itself. The size is BACKDROP_SIZE in visual-effects.ts. */
+.ed-layer {
+  isolation: isolate;
+}
+.ed-layer > .ed-backdrop {
+  position: absolute;
+  z-index: -1;
+  inset: -12.5%;
+  display: none;
+  width: 125%;
+  max-width: none;
+  height: 125%;
+  max-height: none;
+}
+.ed-look-frame[data-sample='key_green'],
+.ed-look-frame[data-sample='key_blue'] {
+  background: linear-gradient(90deg, #1fb141 50%, transparent 50%), repeating-conic-gradient(#777 0 25%, #aaa 0 50%) 0 0 / 12px 12px;
+}
+.ed-look-frame[data-sample='key_blue'] {
+  background: linear-gradient(90deg, #2456d6 50%, transparent 50%), repeating-conic-gradient(#777 0 25%, #aaa 0 50%) 0 0 / 12px 12px;
+}
+.ed-look-frame[data-sample='backdrop'] {
+  background: linear-gradient(120deg, #7a5230, #35618c, #6fae95);
+}
+.ed-look-frame[data-sample='backdrop'] img {
+  width: 40%;
+  margin-inline: auto;
 }

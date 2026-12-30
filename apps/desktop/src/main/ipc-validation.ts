@@ -2,6 +2,7 @@ import {
   ClipEffects,
   RationalTime,
   TrackKind,
+  TextTitles,
   TrackRole,
   type ClipView,
   type CompositionView,
@@ -74,6 +75,7 @@ export function parseRenderComposition(value: unknown): CompositionView {
       width: record.width,
       height: record.height,
       tracks: record.tracks.map(parseTrack),
+      ...(record.titles === undefined ? {} : { titles: TextTitles.parse(record.titles) }),
     };
   } catch {
     throw new Error('Invalid composition snapshot');
