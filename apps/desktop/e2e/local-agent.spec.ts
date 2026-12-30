@@ -111,3 +111,22 @@ test('a request it cannot carry out gets a plain answer and changes nothing', as
   await expect(apply()).toHaveCount(0);
   expect(await bridge(page, 'getLocalProjectContent', projectId)).toEqual(before);
 });
+
+test('a filter, text and a sound of the app come from one request and go with one Undo', async () => {
+  const before = await bridge(page, 'getLocalProjectContent', projectId);
+  await ask('Add the Sepia filter and add the title "Buenos días" at the top at 1s and add a whoosh at 1s');
+  await expect(assistant().getByText('Buenos días', { exact: true })).toBeVisible();
+  await expect(assistant().getByText('Whoosh', { exact: true })).toBeVisible();
+  // Nothing comes into the project before the yes.
+  expect((await bridge(page, 'getLocalProjectContent', projectId)).revision).toBe(before.revision);
+  await apply().click();
+  await expect(assistant().getByText('Applied to the timeline')).toBeVisible({ timeout: 30_000 });
+  const after = await bridge(page, 'getLocalProjectContent', projectId);
+  expect(allClips(after).map((clip) => clip.label).sort()).toEqual(['Whoosh.wav', 'clip.mp4']);
+  expect(allClips(after).find((clip) => clip.label === 'clip.mp4')!.effects).toEqual({ look: { id: 'sepia' } });
+  expect(after.composition.titles).toMatchObject([{ text: 'Buenos días', startSeconds: 1, durationSeconds: 3 }]);
+  await assistant().getByRole('button', { name: 'Undo this edit' }).click();
+  await expect(assistant().getByText('Applied, then undone.')).toBeVisible();
+  const undone = await bridge(page, 'getLocalProjectContent', projectId);
+  expect(undone.composition).toEqual(before.composition);
+});

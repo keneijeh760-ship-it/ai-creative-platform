@@ -104,6 +104,8 @@ export const ClipAudioEffects = z
     /** When set, renderer lowers this clip while any B-roll video is on-screen. */
     duckUnderBrollDb: z.number().min(-40).max(-1).optional(),
     gainDb: z.number().min(-40).max(12).optional(),
+    /** Media that plays instead of the sound of the clip: a copy of it without noise, with the same times. */
+    cleanAssetId: z.uuid().optional(),
     fadeInSeconds: z.number().positive().max(30).optional(),
     fadeOutSeconds: z.number().positive().max(30).optional(),
   })
@@ -158,8 +160,39 @@ export type ClipLayout = z.infer<typeof ClipLayout>;
 export const ClipVideoEffect = z.object({ id: EffectName, amount: z.number().min(0).max(1) }).strict();
 export type ClipVideoEffect = z.infer<typeof ClipVideoEffect>;
 
+/** 0 holds one frame. Anything else is how fast the source runs, with the pitch of its sound kept. */
+export const ClipSpeed = z.union([z.literal(0), z.number().min(0.25).max(4)]);
+
+/** Place, size and opacity of a picture on top at a moment since the start of the clip. In between it is a straight line. */
+export const ClipKeyframe = z
+  .object({
+    at: z.number().nonnegative().max(86_400),
+    x: z.number().min(-1).max(2),
+    y: z.number().min(-1).max(2),
+    scale: z.number().min(0.02).max(4),
+    opacity: z.number().min(0).max(1),
+  })
+  .strict();
+export type ClipKeyframe = z.infer<typeof ClipKeyframe>;
+
+/** Shows only a shape of a picture on top. Place and size are shares of the picture. */
+export const ClipMask = z
+  .object({
+    id: EffectName,
+    x: z.number().min(0).max(1),
+    y: z.number().min(0).max(1),
+    size: z.number().min(0.05).max(2),
+    /** Softness of the edge. */
+    feather: z.number().min(0).max(1).optional(),
+    invert: z.boolean().optional(),
+  })
+  .strict();
+export type ClipMask = z.infer<typeof ClipMask>;
+
 export const ClipEffects = z
   .object({
+    /** Changing it also changes the length of the clip, so it is only set together with that. */
+    speed: ClipSpeed.optional(),
     transform: ClipTransform.optional(),
     captions: ClipCaptions.optional(),
     audio: ClipAudioEffects.optional(),
@@ -172,9 +205,23 @@ export const ClipEffects = z
     motion: EffectName.optional(),
     videoEffects: z.array(ClipVideoEffect).max(12).optional(),
     layout: ClipLayout.optional(),
+    /** These three are for a picture on top. */
+    keyframes: z
+      .array(ClipKeyframe)
+      .min(1)
+      .max(60)
+      .refine((keys) => keys.every((key, i) => i === 0 || key.at > keys[i - 1]!.at), 'Keyframes must be in order')
+      .optional(),
+    blend: EffectName.optional(),
+    mask: ClipMask.optional(),
   })
   .strict();
 export type ClipEffects = z.infer<typeof ClipEffects>;
+
+/** Seconds of the source that go by in one second of the timeline. */
+export function clipSpeed(clip: { effects: ClipEffects | null }): number {
+  return clip.effects?.speed ?? 1;
+}
 
 export const EditPrimitiveName = z.enum(['punch_in', 'captions', 'duck', 'reframe', 'color']);
 export type EditPrimitiveName = z.infer<typeof EditPrimitiveName>;
@@ -283,6 +330,50 @@ export const TimelineEditAction = z.discriminatedUnion('type', [
     .strict(),
 ]);
 export type TimelineEditAction = z.infer<typeof TimelineEditAction>;
+
+/** Part of the look of a clip. What is left out stays as it is, and null takes it away. */
+export const ClipEffectsPatch = z
+  .object({
+    look: ClipLook.nullable().optional(),
+    transitionIn: ClipTransition.nullable().optional(),
+    fadeInSeconds: z.number().positive().max(10).nullable().optional(),
+    fadeOutSeconds: z.number().positive().max(10).nullable().optional(),
+    motion: EffectName.nullable().optional(),
+    videoEffects: z.array(ClipVideoEffect).max(12).nullable().optional(),
+    layout: ClipLayout.nullable().optional(),
+  })
+  .strict()
+  .refine((patch) => Object.keys(patch).length > 0, 'Nothing to change');
+export type ClipEffectsPatch = z.infer<typeof ClipEffectsPatch>;
+
+/** The edits a project on this device takes. The cloud commands know only the first group. */
+export const LocalTimelineEditAction = z.discriminatedUnion('type', [
+  ...TimelineEditAction.options,
+  z.object({ type: z.literal('SetEffects'), clipId: z.uuid(), effects: ClipEffectsPatch }).strict(),
+  z
+    .object({
+      type: z.literal('InsertOnTop'),
+      assetId: z.uuid(),
+      start: RationalTime,
+      inPoint: RationalTime,
+      outPoint: RationalTime,
+      layout: ClipLayout,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('AddText'),
+      startSeconds: z.number().nonnegative().max(86_400),
+      durationSeconds: z.number().min(0.1).max(3600),
+      text: z.string().trim().min(1).max(300),
+      style: TextStyle.optional(),
+    })
+    .strict(),
+  z.object({ type: z.literal('RemoveText'), textId: z.uuid() }).strict(),
+  /** A sound that ships with the app. The media id is filled in when the sound has been brought into the project. */
+  z.object({ type: z.literal('AddSound'), soundId: EffectName, start: RationalTime, assetId: z.uuid().optional() }).strict(),
+]);
+export type LocalTimelineEditAction = z.infer<typeof LocalTimelineEditAction>;
 
 export const EditProposalPayload = z
   .object({

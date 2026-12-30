@@ -1,4 +1,4 @@
-import type { ClipEffects, CompositionView, TextStyle, TextTitle } from '@acp/contracts';
+import type { ClipEffects, ClipLayout, CompositionView, TextStyle, TextTitle } from '@acp/contracts';
 import {
   type CSSProperties,
   useCallback,
@@ -16,10 +16,14 @@ import {
   screenKey,
   SPILL_LIMIT,
   barHeight,
+  blendOf,
   blurRadius,
   effectAmount,
   fadeAt,
+  flashesAt,
+  layoutAt,
   lookMatrix,
+  maskPicture,
   motionAt,
   motionOf,
   type Placement,
@@ -35,6 +39,7 @@ import {
   framesPerSecond,
   isNeutralColor,
   pictureEnd,
+  sourceTime,
   type PlaybackPlan,
   type PlanEntry,
   textFamilies,
@@ -106,6 +111,33 @@ function colourSteps(effects: ClipEffects | null, width: number): string {
   return steps.join('');
 }
 
+const layoutStyle = ({ x, y, scale, rotation = 0, flipX, flipY }: ClipLayout) =>
+  `translate(${(x - 0.5) * 100}%, ${(y - 0.5) * 100}%) rotate(${rotation}deg) scale(${scale * (flipX ? -1 : 1)}, ${scale * (flipY ? -1 : 1)})`;
+
+/** The shape of a mask as a picture for CSS. The same one is needed on every frame, so the last ones are kept. */
+const maskUrls = new Map<string, string>();
+function maskStyle(mask: ClipEffects['mask'], width: number, height: number): Record<string, string> {
+  if (!mask || !width || !height) return { 'mask-image': '', 'mask-size': '', 'mask-position': '', 'mask-repeat': '' };
+  const key = JSON.stringify([mask, width, height]);
+  let url = maskUrls.get(key);
+  if (url === undefined) {
+    const shape = maskPicture(mask, { width, height });
+    url = 'none';
+    if (shape) {
+      const canvas = document.createElement('canvas');
+      Object.assign(canvas, { width: shape.width, height: shape.height });
+      const context = canvas.getContext('2d')!;
+      const pixels = context.createImageData(shape.width, shape.height);
+      shape.alpha.forEach((value, i) => (pixels.data[i * 4 + 3] = value));
+      context.putImageData(pixels, 0, 0);
+      url = `url("${canvas.toDataURL()}")`;
+    }
+    if (maskUrls.size > 40) maskUrls.delete(maskUrls.keys().next().value!);
+    maskUrls.set(key, url);
+  }
+  return { 'mask-image': url, 'mask-size': 'contain', 'mask-position': 'center', 'mask-repeat': 'no-repeat' };
+}
+
 /** The picture of this moment, small, to be shown large and blurred behind the clip. */
 function paintBackdrop(canvas: HTMLCanvasElement | null, node: HTMLElement, amount: number): void {
   const [width, height] = node instanceof HTMLVideoElement ? [node.videoWidth, node.videoHeight] : node instanceof HTMLImageElement ? [node.naturalWidth, node.naturalHeight] : [0, 0];
@@ -159,7 +191,7 @@ export function ProgramMonitor({
   const effectsOf = useCallback(
     (entry: PlanEntry) => {
       const draft = live.get();
-      return draft?.clipId === entry.clip.id ? draft.effects : entry.clip.effects;
+      return draft?.clipId === (entry.soundOf ?? entry.clip.id) ? draft.effects : entry.clip.effects;
     },
     [live],
   );
@@ -200,7 +232,9 @@ export function ProgramMonitor({
           const local = seconds - entry.start;
           const length = entry.end - entry.start;
           const dimmed = fadeAt(local, length, effects?.fadeInSeconds, effects?.fadeOutSeconds);
-          const { layout } = effects ?? {};
+          const layout = effects?.layout && layoutAt(effects.layout, effects.keyframes, local);
+          if (layout) setStyle(node, { transform: layoutStyle(layout), 'transform-origin': '' });
+          setStyle(frame, { 'mix-blend-mode': (layout && blendOf(effects?.blend)?.css) ?? '' });
           const motion = layout ? undefined : motionOf(effects?.motion);
           const hidden = layer.moves.find((move) => move.hidden)?.hidden;
           setStyle(frame, {
@@ -215,6 +249,10 @@ export function ProgramMonitor({
           });
           if (!layout) paintBackdrop(frame.querySelector<HTMLCanvasElement>('.ed-backdrop'), node, effectAmount(effects?.videoEffects, 'backdrop'));
           for (const cover of frame.querySelectorAll<HTMLElement>('.ed-cover')) setStyle(cover, { visibility: layer.shown ? 'inherit' : 'hidden' });
+          const lights = layout ? [] : flashesAt(effects?.videoEffects, local).filter(({ opacity }) => opacity > 0);
+          const light = ({ color, opacity }: { color: string; opacity: number }) => `color-mix(in srgb, ${color} ${(opacity * 100).toFixed(2)}%, transparent)`;
+          // The first in a list of pictures is on top.
+          setStyle(frame.querySelector<HTMLElement>('.ed-flash'), { 'background-image': lights.map((item) => `linear-gradient(${light(item)}, ${light(item)})`).reverse().join(', ') });
           const dark = layout ? 0 : 1 - dimmed;
           setStyle(frame.querySelector<HTMLElement>('.ed-shade'), {
             background: layer.shade?.color ?? '#000',
@@ -224,13 +262,13 @@ export function ProgramMonitor({
       }
       if (!(node instanceof HTMLMediaElement)) continue;
 
-      const target = entry.inPoint + Math.max(0, seconds - entry.start);
+      const target = sourceTime(entry, seconds);
       const length = Number.isFinite(node.duration) ? node.duration : Number.POSITIVE_INFINITY;
       const holding = target >= length - 0.02;
       setElementGain(node, silent ? 0 : level * entryGain(entry, effectsOf(entry), current, seconds));
 
-      if (active && playing && !holding) {
-        const fix = correctDrift(node.currentTime, target, rate);
+      if (active && playing && !holding && entry.speed > 0) {
+        const fix = correctDrift(node.currentTime, target, rate * entry.speed);
         if (fix.seekTo !== null && !node.seeking) node.currentTime = fix.seekTo;
         if (node.playbackRate !== fix.rate) node.playbackRate = fix.rate;
         if (node.paused) void node.play().catch(() => undefined);
@@ -312,13 +350,10 @@ export function ProgramMonitor({
       const frame = layer.parentElement!;
       const { layout } = effects ?? {};
       const style = layout ? null : transformStyle(effects?.transform);
-      const flip = (flipped: boolean | undefined) => (layout?.scale ?? 1) * (flipped ? -1 : 1);
-      setStyle(node, {
-        transform: layout
-          ? `translate(${(layout.x - 0.5) * 100}%, ${(layout.y - 0.5) * 100}%) rotate(${layout.rotation ?? 0}deg) scale(${flip(layout.flipX)}, ${flip(layout.flipY)})`
-          : (style?.transform ?? ''),
-        'transform-origin': style?.transformOrigin ?? '',
-      });
+      // A picture on top can move, so it is placed with the time.
+      if (!layout) setStyle(node, { transform: style?.transform ?? '', 'transform-origin': style?.transformOrigin ?? '' });
+      const [wide, high] = node instanceof HTMLVideoElement ? [node.videoWidth, node.videoHeight] : node instanceof HTMLImageElement ? [node.naturalWidth, node.naturalHeight] : [0, 0];
+      setStyle(node, maskStyle(layout ? effects?.mask : undefined, wide || (entry.asset?.width ?? 0), high || (entry.asset?.height ?? 0)));
       const steps = colourSteps(effects, stage.current?.clientWidth ?? 0);
       const filter = filters.current.get(entry.clip.id);
       if (filter && filter.dataset.steps !== steps) {
@@ -536,6 +571,7 @@ function ClipMedia({
       </div>
       <div className="ed-cover ed-blur" />
       <div className="ed-cover ed-edges" />
+      <div className="ed-cover ed-flash" />
       <div className="ed-shade" />
     </div>
   );

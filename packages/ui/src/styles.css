@@ -1,5 +1,6 @@
 @import './editor.css';
 @import './agent/agent.css';
+@import './voice/sound.css';
 
 :root {
   color-scheme: dark;

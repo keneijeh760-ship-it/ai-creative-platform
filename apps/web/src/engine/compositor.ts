@@ -4,10 +4,14 @@ import {
   BACKDROP_SIZE,
   backdropBlur,
   barHeight,
+  blendOf,
   blurRadius,
   effectAmount,
   fadeAt,
+  flashesAt,
+  layoutAt,
   lookMatrix,
+  maskPicture,
   motionAt,
   motionOf,
   type Placement,
@@ -155,6 +159,7 @@ export class Compositor {
   private blur: PixelPass | null = null;
   private small: OffscreenCanvasRenderingContext2D | null = null;
   private smallBlur: PixelPass | null = null;
+  private mask: { key: string; canvas: OffscreenCanvas } | null = null;
 
   constructor(
     readonly width: number,
@@ -188,7 +193,7 @@ export class Compositor {
       from.fillStyle = '#000';
       from.fillRect(0, 0, width, height);
     }
-    this.place(from, picture!, effects);
+    this.place(from, picture!, effects, seconds);
     /** Puts the result of a calculation back on the canvas of this layer. */
     const back = (canvas: OffscreenCanvas) => {
       from.clearRect(0, 0, width, height);
@@ -241,6 +246,12 @@ export class Compositor {
           );
       }
       this.edges(from, effects);
+      for (const { color, opacity } of flashesAt(effects?.videoEffects, seconds)) {
+        from.globalAlpha = opacity;
+        from.fillStyle = color;
+        from.fillRect(0, 0, width, height);
+        from.globalAlpha = 1;
+      }
       if (dimmed < 1) {
         from.fillStyle = `rgb(0 0 0 / ${1 - dimmed})`;
         from.fillRect(0, 0, width, height);
@@ -250,6 +261,7 @@ export class Compositor {
 
     const { context } = this;
     context.save();
+    if (layout) context.globalCompositeOperation = blendOf(effects?.blend)?.canvas ?? 'source-over';
     context.globalAlpha = moves.reduce((all, move) => all * move.opacity, dimmed);
     for (const move of [...moves].reverse()) this.transform(context, move);
     const hidden = moves.find((move) => move.hidden)?.hidden;
@@ -262,12 +274,12 @@ export class Compositor {
     context.restore();
   }
 
-  private place(context: OffscreenCanvasRenderingContext2D, picture: Picture, effects: ClipEffects | null): void {
+  private place(context: OffscreenCanvasRenderingContext2D, picture: Picture, effects: ClipEffects | null, seconds: number): void {
     const { width, height } = this;
     const fit = Math.min(width / picture.width, height / picture.height);
     const w = picture.width * fit;
     const h = picture.height * fit;
-    const layout = effects?.layout;
+    const layout = effects?.layout && layoutAt(effects.layout, effects.keyframes, seconds);
     if (layout) {
       context.save();
       context.globalAlpha = layout.opacity ?? 1;
@@ -275,6 +287,13 @@ export class Compositor {
       context.rotate(((layout.rotation ?? 0) * Math.PI) / 180);
       context.scale(layout.scale * (layout.flipX ? -1 : 1), layout.scale * (layout.flipY ? -1 : 1));
       picture.draw(context, -w / 2, -h / 2, w, h);
+      const mask = this.maskOf(effects.mask, picture);
+      if (mask) {
+        // Only this picture is on the canvas, so everything outside the shape goes.
+        context.globalAlpha = 1;
+        context.globalCompositeOperation = 'destination-in';
+        context.drawImage(mask, -w / 2, -h / 2, w, h);
+      }
       context.restore();
       return;
     }
@@ -288,6 +307,21 @@ export class Compositor {
       w * zoom.scale,
       h * zoom.scale,
     );
+  }
+
+  private maskOf(mask: ClipEffects['mask'], { width, height }: Picture): OffscreenCanvas | null {
+    if (!mask) return null;
+    const key = JSON.stringify([mask, width, height]);
+    if (this.mask?.key !== key) {
+      const shape = maskPicture(mask, { width, height });
+      if (!shape) return null;
+      const context = surface(shape.width, shape.height, true);
+      const pixels = context.createImageData(shape.width, shape.height);
+      shape.alpha.forEach((value, i) => (pixels.data[i * 4 + 3] = value));
+      context.putImageData(pixels, 0, 0);
+      this.mask = { key, canvas: context.canvas };
+    }
+    return this.mask!.canvas;
   }
 
   /** The picture itself, larger than the frame and blurred. */

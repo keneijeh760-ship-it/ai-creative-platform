@@ -100,6 +100,7 @@ function render(selectedIds: string[]): string {
     onSnap: vi.fn(),
     onSelect: vi.fn(),
     onDropAsset: vi.fn(),
+    onNotice: vi.fn(),
     visuals: { titles: [], title: null } as unknown as Visuals,
   });
   const session = createElement(SessionProvider, {

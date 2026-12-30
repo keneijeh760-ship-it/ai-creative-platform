@@ -6,6 +6,8 @@ import type { PlaybackClock } from './playback';
 import type { LocalEditorCommands } from './useLocalEditor';
 
 type Item = { clip: ClipView; track: TrackView };
+/** How long a held frame starts out. Its edges can be dragged. */
+const HOLD_SECONDS = 1.5;
 export type Scope = 'chosen' | 'all';
 
 /** The clip that touches the start of this one on its own track. A transition goes between the two. */
@@ -107,9 +109,19 @@ export function useVisuals({
     [change, chosen],
   );
 
+  const setSpeed = useCallback((clipId: string, speed: number) => commands.setVisuals(() => ({ timing: { clipId, speed } })), [commands]);
+  const holdFrame = useCallback(
+    (clip: ClipView) => {
+      const at = clock.getTime();
+      if (at < clipStart(clip) - 1e-6 || at > clipEnd(clip) + 1e-6) return onNotice('Move the playhead to the frame you want to hold.');
+      return commands.setVisuals(() => ({ timing: { clipId: clip.id, freezeAtSeconds: Math.max(clipStart(clip), at), seconds: HOLD_SECONDS } }));
+    },
+    [clock, commands, onNotice],
+  );
+
   const copyEffects = useCallback((effects: ClipEffects) => {
     // Words and loudness belong to the one clip.
-    const { captions: _captions, audio: _audio, transitionIn: _transition, ...look } = effects;
+    const { captions: _captions, audio: _audio, transitionIn: _transition, speed: _speed, ...look } = effects;
     setCopied(look);
     onNotice('Copied. Select other clips, then Paste.');
   }, [onNotice]);
@@ -159,7 +171,7 @@ export function useVisuals({
   );
 
   return useMemo(
-    () => ({ shown: selected[0]?.clip ?? null, setFilter, setTransition, setMotion, toggleEffect, copyEffects, pasteEffects, canPaste: copied !== null, titles, title, selectTitle, addTitle, updateTitle, removeTitle, copyTitle }),
-    [addTitle, copied, copyEffects, pasteEffects, copyTitle, removeTitle, selectTitle, selected, setFilter, setMotion, setTransition, title, titles, toggleEffect, updateTitle],
+    () => ({ clock, shown: selected[0]?.clip ?? null, setFilter, setTransition, setMotion, toggleEffect, setSpeed, holdFrame, copyEffects, pasteEffects, canPaste: copied !== null, titles, title, selectTitle, addTitle, updateTitle, removeTitle, copyTitle }),
+    [addTitle, clock, copied, holdFrame, setSpeed, copyEffects, pasteEffects, copyTitle, removeTitle, selectTitle, selected, setFilter, setMotion, setTransition, title, titles, toggleEffect, updateTitle],
   );
 }

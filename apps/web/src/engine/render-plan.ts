@@ -8,7 +8,7 @@ import { OUTPUT_RATE } from './audio-dsp';
 export interface PictureRun {
   startFrame: number;
   endFrame: number;
-  clip: { clipId: string; assetId: string; start: number; length: number; inPoint: number; effects: ClipEffects | null };
+  clip: { clipId: string; assetId: string; start: number; length: number; inPoint: number; speed: number; effects: ClipEffects | null };
 }
 
 /** One clip in one frame, from the back to the front. */
@@ -25,6 +25,7 @@ export interface SoundRun {
   startSample: number;
   endSample: number;
   inPoint: number;
+  speed: number;
   gain: number;
   /** Output samples during which `duckGain` also applies. */
   ducks: { from: number; to: number }[];
@@ -64,8 +65,8 @@ export function planRender(composition: CompositionView, assets: LocalMediaAsset
     const layers = visibleLayers(plan, frame / fps + 1e-7).map(({ entry, ...layer }): FrameLayer => {
       let run = pictures.findIndex((item) => item.clip.clipId === entry.clip.id && item.endFrame === frame);
       if (run < 0) {
-        const { clip, start, end, inPoint } = entry;
-        run = pictures.push({ startFrame: frame, endFrame: frame, clip: { clipId: clip.id, assetId: clip.assetId, start, length: end - start, inPoint, effects: clip.effects } }) - 1;
+        const { clip, start, end, inPoint, speed } = entry;
+        run = pictures.push({ startFrame: frame, endFrame: frame, clip: { clipId: clip.id, assetId: clip.assetId, start, length: end - start, inPoint, speed, effects: clip.effects } }) - 1;
       }
       pictures[run]!.endFrame = frame + 1;
       return { run, ...layer };
@@ -86,6 +87,7 @@ export function planRender(composition: CompositionView, assets: LocalMediaAsset
         startSample: sample(entry.start),
         endSample: sample(entry.end),
         inPoint: entry.inPoint,
+        speed: entry.speed,
         gain: dbToGain(audio?.gainDb ?? 0),
         ducks: ducked ? plan.brollWindows.map(({ start, end }) => ({ from: sample(start), to: sample(end) })) : [],
         fadeIn: Math.round((audio?.fadeInSeconds ?? 0) * OUTPUT_RATE),

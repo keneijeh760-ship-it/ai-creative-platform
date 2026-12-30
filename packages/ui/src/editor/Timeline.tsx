@@ -1,5 +1,5 @@
 import type { ClipView, TimelineEditAction } from '@acp/contracts';
-import { DEFAULT_STILL_DURATION, rationalToSeconds } from '@acp/contracts';
+import { clipSpeed, DEFAULT_STILL_DURATION, rationalToSeconds } from '@acp/contracts';
 import {
   type CSSProperties,
   type DragEvent,
@@ -38,7 +38,7 @@ import {
   neighbourLimits,
   onePerGroup,
   rulerSteps,
-  sourceLimit,
+  longestFrom,
   timecode,
   toFrame,
   toTime,
@@ -48,6 +48,7 @@ import { IconButton, LiveText, MenuButton } from './controls';
 import { ASSET_DRAG_TYPE } from './MediaPool';
 import { type PlaybackClock, useAtPlayhead } from './playback';
 import { TimelineClip } from './TimelineClip';
+import { type BeatMarks, BeatTicks, useBeatMarks } from './beatMarks';
 import { TextLane } from './TextLane';
 import { TrackHeader } from './TrackHeader';
 import type { Visuals } from './useVisuals';
@@ -97,6 +98,7 @@ export function Timeline({
   onSnap,
   onSelect,
   onDropAsset,
+  onNotice,
   visuals,
 }: {
   content: LocalProjectContentView;
@@ -113,6 +115,7 @@ export function Timeline({
   onSnap: (on: boolean) => void;
   onSelect: (ids: string[]) => void;
   onDropAsset: (asset: LocalMediaAsset, trackId: string, start: number) => void;
+  onNotice: (text: string) => void;
   visuals: Visuals;
 }) {
   const { composition } = content;
@@ -123,6 +126,8 @@ export function Timeline({
     [tracks],
   );
   const assetById = useMemo(() => new Map(assets.map((asset) => [asset.id, asset])), [assets]);
+  const allClips = useMemo(() => [...clips.values()].map((item) => item.clip), [clips]);
+  const beats = useBeatMarks({ projectId: content.projectId, clips: allClips, assets, selectedIds, onNotice });
   const groups = useMemo(() => content.linkGroups ?? [], [content.linkGroups]);
   const groupOf = useMemo(
     () => new Map(groups.flatMap((group) => group.clipIds.map((id) => [id, group.clipIds] as const))),
@@ -366,11 +371,8 @@ export function Timeline({
       }),
     );
     if ([...ids].some((id) => clips.get(id)!.track.locked)) return;
-    const targets = collectSnapTargets(
-      composition,
-      clock.getTime(),
-      new Set([...ids, ...membersOf(clip.id)]),
-    );
+    const ignored = new Set([...ids, ...membersOf(clip.id)]);
+    const targets = [...collectSnapTargets(composition, clock.getTime(), ignored), ...beats.snapTargets(ignored)];
     let previous: SnapTarget | null = null;
     let current: Draft | null = null;
 
@@ -427,14 +429,15 @@ export function Timeline({
           const from = clipStart(item.clip);
           const to = clipEnd(item.clip);
           const inPoint = rationalToSeconds(item.clip.inPoint);
+          const speed = clipSpeed(item.clip);
           const asset = assetById.get(item.clip.assetId);
           const room = neighbourLimits(trackSpans(item.track, ids), from, to);
           if (mode === 'trim-in') {
-            min = Math.max(min, room.min - from, asset?.kind === 'IMAGE' ? -from : -inPoint);
+            min = Math.max(min, room.min - from, asset?.kind === 'IMAGE' || speed === 0 ? -from : -inPoint / speed);
             max = Math.min(max, to - from - MIN_CLIP_SECONDS);
           } else {
             min = Math.max(min, from + MIN_CLIP_SECONDS - to);
-            max = Math.min(max, room.max - to, sourceLimit(asset) - inPoint - (to - from));
+            max = Math.min(max, room.max - to, longestFrom(asset, inPoint, speed) - (to - from));
           }
         }
         shift = Math.min(max, Math.max(min, at.time - edge));
@@ -500,7 +503,7 @@ export function Timeline({
       clipId: clip.id,
       start: toTime(start + shift, fps),
       duration: toTime(end - start - shift, fps),
-      ...(still ? {} : { inPoint: toTime(rationalToSeconds(clip.inPoint) + shift, fps) }),
+      ...(still ? {} : { inPoint: toTime(rationalToSeconds(clip.inPoint) + shift * clipSpeed(clip), fps) }),
     });
   };
 
@@ -572,7 +575,7 @@ export function Timeline({
     const track = tracks.find((item) => item.id === trackId);
     if (!track) return null;
     const length = asset.kind === 'IMAGE' ? STILL_SECONDS : (asset.durationSeconds ?? STILL_SECONDS);
-    const targets = collectSnapTargets(composition, clock.getTime());
+    const targets = [...collectSnapTargets(composition, clock.getTime()), ...beats.snapTargets(new Set())];
     const at = snapTimelineSeconds({
       seconds: secondsAt(e.clientX),
       pxPerSec,
@@ -646,6 +649,7 @@ export function Timeline({
         pxPerSec={pxPerSec}
         selectedIds={selectedIds}
         actions={actions}
+        beats={beats}
         onTool={onTool}
         onSnap={onSnap}
         onZoom={zoomTo}
@@ -744,7 +748,7 @@ export function Timeline({
                             width={width}
                             start={start}
                             inPoint={
-                              rationalToSeconds(clip.inPoint) + (mode === 'trim-in' && !still ? shift : 0)
+                              rationalToSeconds(clip.inPoint) + (mode === 'trim-in' && !still ? shift * clipSpeed(clip) : 0)
                             }
                             fps={fps}
                             pxPerSec={pxPerSec}
@@ -754,6 +758,11 @@ export function Timeline({
                           />
                         );
                       })}
+                    {track.clips
+                      .filter((clip) => !draft?.ids.has(clip.id))
+                      .map((clip) => (
+                        <BeatTicks key={`beats-${clip.id}`} times={beats.timesOf(clip)} start={clipStart(clip)} pxPerSec={pxPerSec} from={windowFrom} to={windowTo} />
+                      ))}
                     {ghost?.trackId === track.id ? (
                       <div
                         className="tl-ghost"
@@ -846,6 +855,7 @@ function TimelineToolbar({
   pxPerSec,
   selectedIds,
   actions,
+  beats,
   onTool,
   onSnap,
   onZoom,
@@ -859,6 +869,7 @@ function TimelineToolbar({
   pxPerSec: number;
   selectedIds: string[];
   actions: TimelineActions;
+  beats: BeatMarks;
   onTool: (tool: TimelineTool) => void;
   onSnap: (on: boolean) => void;
   onZoom: (pxPerSec: number) => void;
@@ -922,6 +933,14 @@ function TimelineToolbar({
           tip="Take out empty time between clips"
           disabled={!actions.hasGaps}
           onClick={actions.closeGaps}
+        />
+        <IconButton
+          icon="audio"
+          label="Beats"
+          tip={beats.state === null ? 'Select a clip with music to mark its beats' : beats.state === 'busy' ? 'Finding the beats' : beats.state === 'on' ? 'Hide the beats' : 'Mark the beats, so that clips snap to them'}
+          pressed={beats.state === 'on' || beats.state === 'busy'}
+          disabled={beats.state === null}
+          onClick={beats.toggle}
         />
         <IconButton
           icon="magnet"

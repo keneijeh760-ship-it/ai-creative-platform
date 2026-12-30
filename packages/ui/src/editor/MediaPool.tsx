@@ -9,6 +9,7 @@ import { IconButton, MenuButton, Tabs } from './controls';
 import { type EffectShelf, EffectShelves } from './EffectShelves';
 import { SoundShelf } from './SoundShelf';
 import type { Visuals } from './useVisuals';
+import type { Voiceover } from '../voice/useVoiceover';
 import { frameAt, useFilmFrames, useWaveform } from './mediaArtwork';
 import { peakBetween } from './timelineArt';
 
@@ -65,6 +66,7 @@ export const MediaPool = memo(function MediaPool({
   onDragAsset,
   onAddSound,
   visuals,
+  voiceover,
 }: {
   assets: LocalMediaAsset[];
   usedAssetIds: ReadonlySet<string>;
@@ -77,6 +79,8 @@ export const MediaPool = memo(function MediaPool({
   onDragAsset: (asset: LocalMediaAsset | null) => void;
   onAddSound: (sound: SoundEffect) => Promise<void>;
   visuals: Visuals;
+  /** Null where a voice cannot be recorded. */
+  voiceover: Voiceover | null;
 }) {
   const { platform } = useSession();
   const [shelf, setShelf] = useState<Shelf>('files');
@@ -110,7 +114,7 @@ export const MediaPool = memo(function MediaPool({
           </Button>
         ) : null}
       </header>
-      {shelf === 'sounds' ? <SoundShelf onAdd={onAddSound} /> : shelf === 'files' ? null : <EffectShelves key={shelf} shelf={shelf} visuals={visuals} assets={assets} />}
+      {shelf === 'sounds' ? <SoundShelf onAdd={onAddSound} voiceover={voiceover} /> : shelf === 'files' ? null : <EffectShelves key={shelf} shelf={shelf} visuals={visuals} assets={assets} />}
       {assets.length > 0 && shelf === 'files' ? (
         <>
           <Tabs

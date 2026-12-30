@@ -1,4 +1,5 @@
-import { TimelineEditAction, type ClipEffects, type RationalTime } from '@acp/contracts';
+import { LocalTimelineEditAction, type ClipEffects, clipSpeed, type RationalTime, TextTitles } from '@acp/contracts';
+import { soundEffect, soundFileName } from '@acp/media-local';
 import {
   applyAddClip,
   applyMoveClip,
@@ -8,33 +9,45 @@ import {
   type LocalProjectContent,
 } from './local-project-content';
 import { LocalProjectError } from './local-projects';
-import { ZERO, addRational, compareRational, subtractRational } from './local-rational';
+import { ZERO, addRational, compareRational, subtractRational, toSourceTime } from './local-rational';
 import {
+  applyAddTrack,
   applyLinkedMove,
   applyLinkedRemove,
   applyLinkedSplit,
   applyLinkedTrim,
   applySetClipEffects,
   assertSourceBounds,
+  compactEffects,
   findClip,
   groupForClip,
   replaceClipInContent,
+  sourceEndOf,
   requireTrack,
   withLinks,
+  withTitles,
 } from './local-timeline-ops';
 
 const MAX_ACTIONS = 40;
 /** Quietest gain the contract allows. Used on a picture clip once its sound plays from a detached audio clip. */
 const DETACHED_PICTURE_GAIN_DB = -40;
 
-type Action<T extends TimelineEditAction['type']> = Extract<TimelineEditAction, { type: T }>;
+type Action<T extends LocalTimelineEditAction['type']> = Extract<LocalTimelineEditAction, { type: T }>;
 
 export interface LocalEditBatchPayload {
   baseRevision: number;
-  actions: TimelineEditAction[];
+  actions: LocalTimelineEditAction[];
 }
 
+/** For the store: every sound must be in the project by now. */
 export function parseEditBatchPayload(value: unknown): LocalEditBatchPayload {
+  const batch = parseBatchForSounds(value);
+  if (batch.actions.some((action) => action.type === 'AddSound' && !action.assetId))
+    throw new LocalProjectError('The timeline changed after this edit was prepared. Nothing was applied, so make the request again.', 'INVALID_INPUT');
+  return batch;
+}
+
+export function parseBatchForSounds(value: unknown): LocalEditBatchPayload {
   if (!value || typeof value !== 'object')
     throw new LocalProjectError('Invalid ApplyEditBatch payload', 'INVALID_INPUT');
   const record = value as Record<string, unknown>;
@@ -46,7 +59,7 @@ export function parseEditBatchPayload(value: unknown): LocalEditBatchPayload {
   if (record.actions.length > MAX_ACTIONS)
     throw new LocalProjectError(`Apply at most ${MAX_ACTIONS} edits at a time.`, 'INVALID_INPUT');
   const actions = record.actions.map((action, index) => {
-    const parsed = TimelineEditAction.safeParse(action);
+    const parsed = LocalTimelineEditAction.safeParse(action);
     if (!parsed.success)
       throw new LocalProjectError(
         `Step ${index + 1} is not a supported edit. Nothing was changed.`,
@@ -57,7 +70,7 @@ export function parseEditBatchPayload(value: unknown): LocalEditBatchPayload {
   return { baseRevision: record.baseRevision as number, actions };
 }
 
-const ACTION_LABELS: Record<TimelineEditAction['type'], string> = {
+const ACTION_LABELS: Record<LocalTimelineEditAction['type'], string> = {
   AddClip: 'add clip',
   TrimClip: 'trim clip',
   MoveClip: 'move clip',
@@ -69,12 +82,17 @@ const ACTION_LABELS: Record<TimelineEditAction['type'], string> = {
   SetJCut: 'J-cut',
   SetLCut: 'L-cut',
   ApplyPrimitive: 'apply effect',
+  SetEffects: 'change look',
+  InsertOnTop: 'put on top',
+  AddText: 'add text',
+  RemoveText: 'remove text',
+  AddSound: 'add sound',
 };
 
 /** Runs actions in order against in-memory content. Any failure throws, so the caller never commits part of a batch. */
 export function applyEditActions(
   current: LocalProjectContent,
-  actions: TimelineEditAction[],
+  actions: LocalTimelineEditAction[],
   createId: () => string,
 ): LocalProjectContent {
   return actions.reduce((content, action, index) => {
@@ -93,7 +111,7 @@ export function applyEditActions(
 
 function applyEditAction(
   content: LocalProjectContent,
-  action: TimelineEditAction,
+  action: LocalTimelineEditAction,
   createId: () => string,
 ): LocalProjectContent {
   switch (action.type) {
@@ -120,7 +138,69 @@ function applyEditAction(
       return applyAudioOverlap(content, action.clipId, { lead: ZERO, lag: action.lag }, createId);
     case 'ApplyPrimitive':
       return applyPrimitive(content, action);
+    case 'SetEffects':
+      return applyEffectsPatch(content, action);
+    case 'InsertOnTop': {
+      const { assetId, start, inPoint, outPoint, layout } = action;
+      const added = applyAddClip(content, { assetId, trackKind: 'VIDEO', trackRole: 'BROLL', start, inPoint, outPoint }, createId);
+      return applySetClipEffects(added.content, { clipId: added.clipId, effects: { layout } }).content;
+    }
+    case 'AddText': {
+      const { type: _type, ...title } = action;
+      const titles = TextTitles.safeParse([...(content.composition.titles ?? []), { id: createId(), ...title }]);
+      if (!titles.success) throw new LocalProjectError('That is too much text for one video.', 'INVALID_INPUT');
+      return withTitles(content, titles.data);
+    }
+    case 'RemoveText': {
+      const titles = content.composition.titles ?? [];
+      if (!titles.some((title) => title.id === action.textId)) throw new LocalProjectError('That text was not found.', 'NOT_FOUND');
+      return withTitles(content, titles.filter((title) => title.id !== action.textId));
+    }
+    case 'AddSound':
+      return applyAddSound(content, action, createId);
   }
+}
+
+function applyEffectsPatch(content: LocalProjectContent, { clipId, effects }: Action<'SetEffects'>): LocalProjectContent {
+  const found = findClip(content, clipId);
+  if (!found) throw new LocalProjectError('That clip was not found.', 'NOT_FOUND');
+  if (found.track.kind !== 'VIDEO') throw new LocalProjectError('This effect needs a video clip.', 'INVALID_INPUT');
+  if (effects.layout !== undefined && found.clip.effects?.keyframes)
+    throw new LocalProjectError('That picture moves with keyframes. Change its place in the Inspector.', 'INVALID_INPUT');
+  const next: Record<string, unknown> = { ...found.clip.effects };
+  for (const [name, value] of Object.entries(effects)) {
+    if (value === null) delete next[name];
+    else if (value !== undefined) next[name] = value;
+  }
+  return applySetClipEffects(content, { clipId, effects: compactEffects(next as ClipEffects) }).content;
+}
+
+/** Puts a sound of the app on a sound effects or music track that is free at that time, or on a new one. */
+function applyAddSound(content: LocalProjectContent, action: Action<'AddSound'>, createId: () => string): LocalProjectContent {
+  const sound = soundEffect(action.soundId);
+  if (!sound) throw new LocalProjectError('That sound is not in this version.', 'INVALID_INPUT');
+  let next = content;
+  let assetId = action.assetId;
+  if (!assetId) {
+    // Only when an edit is tried out: the store refuses a batch whose sounds are not in the project.
+    assetId = createId();
+    const trial = { id: assetId, kind: 'AUDIO' as const, fileName: soundFileName(sound), mimeType: 'audio/wav', sha256: assetId, durationSeconds: sound.seconds, width: null, height: null };
+    next = { ...content, assets: [...content.assets, trial] };
+  }
+  const length = next.assets.find((asset) => asset.id === assetId)?.durationSeconds ?? sound.seconds;
+  const at = action.start.numerator / action.start.denominator;
+  const free = (list: LocalProjectContent) =>
+    list.composition.tracks
+      .filter((track) => track.kind === 'AUDIO' && track.role !== 'PRIMARY_AUDIO' && !track.locked)
+      .sort((a, b) => Number(b.role === 'SFX') - Number(a.role === 'SFX') || a.sortIndex - b.sortIndex)
+      .find((track) =>
+        track.clips.every((clip) => {
+          const start = clip.start.numerator / clip.start.denominator;
+          return start >= at + length - 0.002 || start + clip.duration.numerator / clip.duration.denominator <= at + 0.002;
+        }),
+      );
+  if (!free(next)) next = applyAddTrack(next, { kind: 'AUDIO', role: 'SFX', name: 'Sound effects' }, createId).content;
+  return applyAddClip(next, { assetId, trackKind: 'AUDIO', trackId: free(next)!.id, start: action.start }, createId).content;
 }
 
 function applyMove(content: LocalProjectContent, clipId: string, start: RationalTime): LocalProjectContent {
@@ -255,20 +335,21 @@ function applyAudioOverlap(
   const start = subtractRational(video.start, overlap.lead);
   if (start.numerator < 0)
     throw new LocalProjectError('The audio cannot start before the timeline.', 'INVALID_INPUT');
-  const inPoint = addRational(audio.clip.inPoint, subtractRational(start, audio.clip.start));
+  const speed = clipSpeed(audio.clip);
+  const inPoint = addRational(audio.clip.inPoint, toSourceTime(subtractRational(start, audio.clip.start), speed));
   const duration = addRational(addRational(video.duration, overlap.lead), overlap.lag);
   const shortage =
     overlap.lead.numerator > 0
       ? 'There is not enough audio before this clip for that J-cut.'
       : 'There is not enough audio after this clip for that L-cut.';
   if (inPoint.numerator < 0) throw new LocalProjectError(shortage, 'INVALID_INPUT');
-  assertSourceBounds(pair.content, audio.clip.assetId, inPoint, duration, null, shortage);
+  assertSourceBounds(pair.content, audio.clip.assetId, inPoint, toSourceTime(duration, speed), null, shortage);
   return replaceClipInContent(pair.content, {
     ...audio.clip,
     start,
     duration,
     inPoint,
-    outPoint: addRational(inPoint, duration),
+    outPoint: sourceEndOf(inPoint, duration, speed),
   });
 }
 
@@ -304,6 +385,8 @@ function ensureAudioPair(
   if (!audioTrack) throw new LocalProjectError('That track was not found.', 'NOT_FOUND');
   if (audioTrack.locked) throw new LocalProjectError('That track is locked', 'INVALID_INPUT');
 
+  if (clipSpeed(found.clip) === 0) throw new LocalProjectError('That clip has no sound to offset.', 'INVALID_INPUT');
+
   // The picture clip plays its own embedded sound, so detaching moves its level to the new clip and turns the picture down.
   const { clip } = found;
   const audioId = createId();
@@ -312,7 +395,10 @@ function ensureAudioPair(
     id: audioId,
     trackId: audioTrack.id,
     sortIndex: audioTrack.clips.reduce((max, item) => Math.max(max, item.sortIndex), -1) + 1,
-    effects: clip.effects?.audio ? { audio: clip.effects.audio } : null,
+    effects: compactEffects({
+      ...(clip.effects?.audio ? { audio: clip.effects.audio } : {}),
+      ...(clip.effects?.speed !== undefined ? { speed: clip.effects.speed } : {}),
+    }),
   };
   const picture = { ...clip, effects: { ...clip.effects, audio: { gainDb: DETACHED_PICTURE_GAIN_DB } } };
   const tracks = replaceClipInContent(content, picture).composition.tracks.map((track) =>

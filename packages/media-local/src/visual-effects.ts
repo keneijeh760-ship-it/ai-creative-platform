@@ -28,11 +28,19 @@ function recipe({ saturation = 1, contrast = 1, gain = [1, 1, 1], lift = 0 }: Re
 export interface Filter {
   id: string;
   label: string;
-  group: 'Clean' | 'Warm' | 'Cool' | 'Film' | 'Mood' | 'Black and white';
+  group: 'Clean' | 'Warm' | 'Cool' | 'Film' | 'Mood' | 'Black and white' | 'Camcorder' | 'Two-tone';
   matrix: ColorMatrix;
 }
 
 const filter = (id: string, label: string, group: Filter['group'], made: Recipe): Filter => ({ id, label, group, matrix: recipe(made) });
+
+/** Dark parts in one colour and bright parts in another. */
+const twoTone = (id: string, label: string, dark: Rgb, bright: Rgb): Filter => ({
+  id,
+  label,
+  group: 'Two-tone',
+  matrix: [0, 1, 2].flatMap((row) => [...LUMA.map((weight) => weight * (bright[row]! - dark[row]!)), dark[row]!]),
+});
 
 /** Our own numbers, not copies of the filters of another app. */
 export const FILTERS: readonly Filter[] = [
@@ -62,6 +70,13 @@ export const FILTERS: readonly Filter[] = [
   filter('charcoal', 'Charcoal', 'Black and white', { saturation: 0, contrast: 1.45, lift: -0.04 }),
   filter('sepia', 'Sepia', 'Black and white', { saturation: 0, contrast: 0.95, gain: [1.12, 0.96, 0.74], lift: [0.03, 0.02, 0] }),
   filter('blueprint', 'Blue tone', 'Black and white', { saturation: 0, contrast: 1.08, gain: [0.8, 0.95, 1.18] }),
+  filter('digicam', 'Digicam blue', 'Camcorder', { saturation: 0.8, contrast: 0.9, gain: [0.93, 1, 1.1], lift: [0.03, 0.04, 0.07] }),
+  filter('camcorder', 'Camcorder green', 'Camcorder', { saturation: 0.75, contrast: 0.95, gain: [0.95, 1.06, 0.95], lift: [0.03, 0.05, 0.03] }),
+  filter('party', 'Party flash', 'Camcorder', { saturation: 1.1, contrast: 1.25, gain: [1.04, 1, 1.04], lift: 0.05 }),
+  twoTone('duo_peach', 'Purple and peach', [0.2, 0.05, 0.35], [1, 0.8, 0.55]),
+  twoTone('duo_mint', 'Navy and mint', [0.04, 0.1, 0.3], [0.72, 1, 0.88]),
+  twoTone('duo_pink', 'Plum and pink', [0.3, 0.02, 0.25], [1, 0.75, 0.86]),
+  { id: 'negative', label: 'Negative', group: 'Two-tone', matrix: [-1, 0, 0, 1, 0, -1, 0, 1, 0, 0, -1, 1] },
 ];
 
 const IDENTITY: ColorMatrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
@@ -129,6 +144,9 @@ export const TRANSITIONS: readonly Transition[] = [
   { id: 'dissolve', label: 'Dissolve', group: 'Basic', incoming: { opacity: FADE } },
   { id: 'dip_black', label: 'Through black', group: 'Basic', incoming: {}, dip: '#000000' },
   { id: 'dip_white', label: 'White flash', group: 'Basic', incoming: {}, dip: '#ffffff' },
+  { id: 'dip_orange', label: 'Through orange', group: 'Basic', incoming: {}, dip: '#f5943c' },
+  { id: 'dip_pink', label: 'Through pink', group: 'Basic', incoming: {}, dip: '#ff5fa2' },
+  { id: 'dip_blue', label: 'Through blue', group: 'Basic', incoming: {}, dip: '#2f6bff' },
   { id: 'slide_left', label: 'Slide left', group: 'Slide', incoming: { x: [1, 0] } },
   { id: 'slide_right', label: 'Slide right', group: 'Slide', incoming: { x: [-1, 0] } },
   { id: 'slide_up', label: 'Slide up', group: 'Slide', incoming: { y: [1, 0] } },
@@ -136,6 +154,7 @@ export const TRANSITIONS: readonly Transition[] = [
   { id: 'push_left', label: 'Push left', group: 'Slide', incoming: { x: [1, 0] }, outgoing: { x: [0, -1] } },
   { id: 'push_right', label: 'Push right', group: 'Slide', incoming: { x: [-1, 0] }, outgoing: { x: [0, 1] } },
   { id: 'push_up', label: 'Push up', group: 'Slide', incoming: { y: [1, 0] }, outgoing: { y: [0, -1] } },
+  { id: 'push_down', label: 'Push down', group: 'Slide', incoming: { y: [-1, 0] }, outgoing: { y: [0, 1] } },
   { id: 'wipe_right', label: 'Wipe right', group: 'Wipe', incoming: { wipe: 'left' } },
   { id: 'wipe_left', label: 'Wipe left', group: 'Wipe', incoming: { wipe: 'right' } },
   { id: 'wipe_down', label: 'Wipe down', group: 'Wipe', incoming: { wipe: 'top' } },
@@ -158,6 +177,17 @@ export interface Motion {
   move: Pick<Move, 'x' | 'y' | 'scale'>;
   /** Added to it: how far, and how many times a second. */
   wave?: { x?: Range; y?: Range; scale?: Range };
+  /** Jumps this much larger at the start and settles again, once or every so many seconds. */
+  punch?: { scale: number; every?: number };
+}
+
+/** A sharp start and a soft return: it rises to 1 in this many seconds and is gone after the second number. */
+export const PULSE = { rise: 0.05, fall: 0.35 };
+
+export function pulseAt(seconds: number, every?: number): number {
+  // Without the small addition, rounding would show the last moment of a round at the start of the next.
+  const at = every ? (seconds + 1e-6) % every : seconds;
+  return at < PULSE.rise ? Math.max(0, at / PULSE.rise) : Math.max(0, 1 - (at - PULSE.rise) / PULSE.fall) ** 2;
 }
 
 export const MOTIONS: readonly Motion[] = [
@@ -169,6 +199,8 @@ export const MOTIONS: readonly Motion[] = [
   { id: 'pan_down', label: 'Pan down', move: { scale: [1.16, 1.16], y: [-0.07, 0.07] } },
   { id: 'shake', label: 'Shake', move: { scale: [1.08, 1.08] }, wave: { x: [0.012, 7.3], y: [0.016, 9.1] } },
   { id: 'pulse', label: 'Pulse', move: { scale: [1.05, 1.05] }, wave: { scale: [0.05, 1.5] } },
+  { id: 'zoom_punch', label: 'Zoom punch', move: {}, punch: { scale: 0.25 } },
+  { id: 'zoom_beat', label: 'Repeating punch', move: {}, punch: { scale: 0.15, every: 1 } },
 ];
 
 export function motionOf(id: string | undefined): Motion | undefined {
@@ -217,8 +249,35 @@ export function motionAt(motion: Motion, seconds: number, length: number): { x: 
   return {
     x: between(motion.move.x, p, 0) + wave(motion.wave?.x),
     y: between(motion.move.y, p, 0) + wave(motion.wave?.y),
-    scale: between(motion.move.scale, p, 1) + wave(motion.wave?.scale),
+    scale: between(motion.move.scale, p, 1) + wave(motion.wave?.scale) + (motion.punch ? motion.punch.scale * pulseAt(seconds, motion.punch.every) : 0),
   };
+}
+
+/** Place, size and opacity of a picture on top at a moment since the start of its clip. */
+export interface Keyframe {
+  at: number;
+  x: number;
+  y: number;
+  scale: number;
+  opacity: number;
+}
+
+/** A straight line between two keys, and still before the first and after the last. `keys` are in order of time. */
+export function keyframeAt(keys: readonly Keyframe[], seconds: number): Keyframe {
+  const next = keys.findIndex((key) => key.at > seconds);
+  if (next === 0) return keys[0]!;
+  if (next < 0) return keys.at(-1)!;
+  const [a, b] = [keys[next - 1]!, keys[next]!];
+  const p = (seconds - a.at) / (b.at - a.at);
+  const mix = (key: 'x' | 'y' | 'scale' | 'opacity') => a[key] + (b[key] - a[key]) * p;
+  return { at: seconds, x: mix('x'), y: mix('y'), scale: mix('scale'), opacity: mix('opacity') };
+}
+
+/** Where a picture on top is at a moment. Turning and mirroring stay the same for the whole clip. */
+export function layoutAt<T extends { x: number; y: number; scale: number; opacity?: number }>(layout: T, keys: readonly Keyframe[] | null | undefined, seconds: number): T {
+  if (!keys || keys.length === 0) return layout;
+  const { x, y, scale, opacity } = keyframeAt(keys, seconds);
+  return { ...layout, x, y, scale, opacity };
 }
 
 export const VIDEO_EFFECTS = [
@@ -227,6 +286,9 @@ export const VIDEO_EFFECTS = [
   { id: 'split', label: 'Color split', amount: 0.4 },
   { id: 'bars', label: 'Cinema bars', amount: 0.5 },
   { id: 'backdrop', label: 'Blurred background', amount: 0.6 },
+  { id: 'flash', label: 'Flash', amount: 0.8 },
+  { id: 'flash_beat', label: 'Repeating flash', amount: 0.6 },
+  { id: 'flash_black', label: 'Black flash', amount: 0.9 },
   { id: 'key_green', label: 'Green screen', amount: 0.5 },
   { id: 'key_blue', label: 'Blue screen', amount: 0.5 },
 ] as const;
@@ -234,6 +296,21 @@ export type VideoEffectId = (typeof VIDEO_EFFECTS)[number]['id'];
 
 export function effectAmount(effects: readonly { id: string; amount: number }[] | undefined, id: VideoEffectId): number {
   return effects?.find((item) => item.id === id)?.amount ?? 0;
+}
+
+/** One flash a second at most. Faster ones can make people ill. */
+const FLASHES = [
+  { id: 'flash', color: '#ffffff' },
+  { id: 'flash_beat', color: '#ffffff', every: 1 },
+  { id: 'flash_black', color: '#000000' },
+] as const;
+
+/** The colours that lie over the clip at a moment, and how strong each is. */
+export function flashesAt(effects: readonly { id: string; amount: number }[] | undefined, seconds: number): { color: string; opacity: number }[] {
+  return FLASHES.flatMap((flash) => {
+    const amount = effectAmount(effects, flash.id);
+    return amount > 0 ? [{ color: flash.color, opacity: amount * pulseAt(seconds, 'every' in flash ? flash.every : undefined) }] : [];
+  });
 }
 
 /** Effects that work on a picture on top. The others are for clips that fill the frame. */
@@ -311,4 +388,102 @@ export function fadeAt(seconds: number, length: number, fadeIn = 0, fadeOut = 0)
   const start = fadeIn > 0 ? Math.min(1, Math.max(0, seconds / fadeIn)) : 1;
   const end = fadeOut > 0 ? Math.min(1, Math.max(0, (length - seconds) / fadeOut)) : 1;
   return start * end;
+}
+
+/**
+ * How a picture on top mixes with what is below. `neutral` is the colour that changes nothing, so a see-through picture is
+ * first laid on that colour. For these five that gives exactly what a browser calculates, also when half see-through.
+ */
+export interface Blend {
+  id: string;
+  label: string;
+  /** Name in CSS, in a canvas and in FFmpeg. */
+  css: 'multiply' | 'screen' | 'overlay' | 'hard-light' | 'plus-lighter';
+  canvas: 'multiply' | 'screen' | 'overlay' | 'hard-light' | 'lighter';
+  ffmpeg: string;
+  neutral: string;
+}
+
+export const BLENDS: readonly Blend[] = [
+  { id: 'multiply', label: 'Multiply (darker)', css: 'multiply', canvas: 'multiply', ffmpeg: 'multiply', neutral: '#ffffff' },
+  { id: 'screen', label: 'Screen (lighter)', css: 'screen', canvas: 'screen', ffmpeg: 'screen', neutral: '#000000' },
+  { id: 'add', label: 'Add (brightest)', css: 'plus-lighter', canvas: 'lighter', ffmpeg: 'addition', neutral: '#000000' },
+  { id: 'overlay', label: 'Overlay', css: 'overlay', canvas: 'overlay', ffmpeg: 'overlay', neutral: '#808080' },
+  { id: 'hard_light', label: 'Hard light', css: 'hard-light', canvas: 'hard-light', ffmpeg: 'hardlight', neutral: '#808080' },
+];
+
+export function blendOf(id: string | null | undefined): Blend | undefined {
+  return BLENDS.find((item) => item.id === id);
+}
+
+export interface Mask {
+  id: string;
+  /** Middle and size as shares of the picture. The size is a share of its shorter side. */
+  x: number;
+  y: number;
+  size: number;
+  feather?: number;
+  invert?: boolean;
+}
+
+/** Distance to the edge, below 0 inside, where the shape reaches 1 from its middle. `wide` and `high` are the picture. */
+type Shape = (x: number, y: number, wide: number, high: number) => number;
+
+const box = (x: number, y: number, wide: number, high: number, round: number) => {
+  const [dx, dy] = [Math.abs(x) - wide + round, Math.abs(y) - high + round];
+  return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0) - round;
+};
+
+function heart(x: number, y: number): number {
+  const [u, v] = [Math.abs(x) * 0.6, 0.56 - y * 0.6];
+  if (u + v > 1) return (Math.hypot(u - 0.25, v - 0.75) - Math.SQRT2 / 4) / 0.6;
+  const middle = 0.5 * Math.max(u + v, 0);
+  return (Math.sqrt(Math.min(u * u + (v - 1) ** 2, (u - middle) ** 2 + (v - middle) ** 2)) * Math.sign(u - v)) / 0.6;
+}
+
+function star(x: number, y: number): number {
+  const angle = Math.PI / 5;
+  // One half of one point is enough: the others are the same, turned and mirrored.
+  const turn = Math.abs(((Math.atan2(x, -y) + 11 * angle) % (2 * angle)) - angle);
+  const far = Math.hypot(x, y);
+  const [u, v] = [far * Math.cos(turn), far * Math.sin(turn)];
+  const [bu, bv] = [0.45 * Math.cos(angle), 0.45 * Math.sin(angle)];
+  const [eu, ev] = [bu - 1, bv];
+  const t = Math.min(1, Math.max(0, ((u - 1) * eu + v * ev) / (eu * eu + ev * ev)));
+  return Math.hypot(u - 1 - eu * t, v - ev * t) * Math.sign(-((u - 1) * ev - v * eu) || 1) * -1;
+}
+
+export const MASKS: readonly { id: string; label: string; shape: Shape }[] = [
+  { id: 'circle', label: 'Circle', shape: (x, y) => Math.hypot(x, y) - 1 },
+  { id: 'rectangle', label: 'Rectangle', shape: (x, y, wide, high) => box(x, y, wide, high, 0) },
+  { id: 'rounded', label: 'Rounded corners', shape: (x, y, wide, high) => box(x, y, wide, high, 0.3) },
+  { id: 'heart', label: 'Heart', shape: heart },
+  { id: 'star', label: 'Star', shape: star },
+  { id: 'half', label: 'Upper half', shape: (_x, y) => y },
+];
+
+/** The longer side of the picture of a mask. It is made larger smoothly. */
+const MASK_DETAIL = 720;
+
+/** How much of a picture of this shape shows at every point, from 0 to 255. Null for a mask this version does not know. */
+export function maskPicture(mask: Mask | null | undefined, picture: { width: number; height: number }, turned: { flipX?: boolean; flipY?: boolean } = {}): { width: number; height: number; alpha: Uint8Array } | null {
+  const shape = MASKS.find((item) => item.id === mask?.id)?.shape;
+  if (!mask || !shape || !(picture.width > 0 && picture.height > 0)) return null;
+  const longest = Math.max(picture.width, picture.height);
+  const width = Math.max(2, Math.round((picture.width / longest) * MASK_DETAIL));
+  const height = Math.max(2, Math.round((picture.height / longest) * MASK_DETAIL));
+  const shorter = Math.min(width, height);
+  const reach = (mask.size * shorter) / 2;
+  const soft = Math.max(1.5 / reach, mask.feather ?? 0);
+  const alpha = new Uint8Array(width * height);
+  for (let row = 0; row < height; row++) {
+    const v = turned.flipY ? height - row - 0.5 : row + 0.5;
+    for (let column = 0; column < width; column++) {
+      const u = turned.flipX ? width - column - 0.5 : column + 0.5;
+      const distance = shape((u - mask.x * width) / reach, (v - mask.y * height) / reach, width / shorter, height / shorter);
+      const shown = Math.min(1, Math.max(0, 0.5 - distance / soft));
+      alpha[row * width + column] = Math.round(255 * (mask.invert ? 1 - shown : shown));
+    }
+  }
+  return { width, height, alpha };
 }

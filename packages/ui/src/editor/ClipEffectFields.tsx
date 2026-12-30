@@ -1,7 +1,9 @@
 import type { ClipEffects, ClipLayout } from '@acp/contracts';
-import { FILTERS, isKey, MOTIONS, TRANSITIONS, VIDEO_EFFECTS, worksOnTop } from '../../../media-local/src/visual-effects';
+import { BLENDS, FILTERS, isKey, layoutAt, MASKS, MOTIONS, TRANSITIONS, VIDEO_EFFECTS, worksOnTop } from '../../../media-local/src/visual-effects';
 import { Button } from '../components/primitives';
 import { Section, SliderField } from './Inspector';
+import { keyNear, MOST_KEYS, withKey, withoutKey, withoutKeys } from './keyframes';
+import { type PlaybackClock, useAtPlayhead } from './playback';
 
 interface Fields {
   effects: ClipEffects;
@@ -61,10 +63,27 @@ export function LookFields({ effects, onPreview, onCommit }: Fields) {
 
 const DEFAULT_LAYOUT: ClipLayout = { x: 0.75, y: 0.25, scale: 0.4 };
 
-export function LayoutFields({ effects, onPreview, onCommit }: Fields) {
-  const { layout } = effects;
-  const set = (part: Partial<ClipLayout>) => onPreview((now) => ({ ...now, layout: { ...(now.layout ?? DEFAULT_LAYOUT), ...part } }));
+export function LayoutFields({ effects, onPreview, onCommit, clock, start, length }: Fields & { clock: PlaybackClock; /** Of the clip on the timeline. */ start: number; length: number }) {
+  const keyed = Boolean(effects.layout && effects.keyframes?.length);
+  /** Seconds since the start of the clip, or null when the playhead is somewhere else. */
+  const moment = useAtPlayhead(clock, (seconds) => (seconds < start - 1e-6 || seconds >= start + length - 1e-6 ? null : keyed ? Math.max(0, Math.round((seconds - start) * 1e4) / 1e4) : 0));
+  const now = () => Math.max(0, clock.getTime() - start);
+  const layout = effects.layout && layoutAt(effects.layout, effects.keyframes, moment ?? 0);
+  const set = (part: Partial<ClipLayout>) => onPreview((before) => ({ ...before, layout: { ...(before.layout ?? DEFAULT_LAYOUT), ...part } }));
+  /** With keyframes, a change belongs to the moment under the playhead. */
+  const place = (part: Partial<Pick<ClipLayout, 'x' | 'y' | 'scale' | 'opacity'>>) => (keyed ? onPreview((before) => withKey(before, now(), part)) : set(part));
+  const shape = (part: Partial<NonNullable<ClipEffects['mask']>>) => onPreview((all) => (all.mask ? { ...all, mask: { ...all.mask, ...part } } : all));
+  const away = keyed && moment === null;
+  const choose = (change: (before: ClipEffects) => ClipEffects) => {
+    onPreview(change);
+    onCommit();
+  };
+  const keys = effects.keyframes ?? [];
+  const here = keyed && moment !== null ? keyNear(keys, moment) : undefined;
+  const before = keys.filter((key) => key !== here && key.at < (moment ?? 0)).at(-1);
+  const after = keys.find((key) => key !== here && key.at > (moment ?? 0));
   return (
+    <>
     <Section title="Picture on top">
       <label className="ed-check">
         <input
@@ -80,11 +99,11 @@ export function LayoutFields({ effects, onPreview, onCommit }: Fields) {
       </label>
       {layout ? (
         <>
-          <SliderField label="Size" unit="%" min={5} max={200} step={1} value={percent(layout.scale)} origin={100} onPreview={(value) => set({ scale: value / 100 })} onCommit={onCommit} />
-          <SliderField label="Across" unit="%" min={0} max={100} step={1} value={percent(layout.x)} origin={50} onPreview={(value) => set({ x: value / 100 })} onCommit={onCommit} />
-          <SliderField label="Down" unit="%" min={0} max={100} step={1} value={percent(layout.y)} origin={50} onPreview={(value) => set({ y: value / 100 })} onCommit={onCommit} />
+          <SliderField label="Size" unit="%" min={5} max={400} step={1} value={percent(layout.scale)} origin={100} disabled={away} onPreview={(value) => place({ scale: value / 100 })} onCommit={onCommit} />
+          <SliderField label="Across" unit="%" min={-100} max={200} step={1} value={percent(layout.x)} origin={50} disabled={away} onPreview={(value) => place({ x: value / 100 })} onCommit={onCommit} />
+          <SliderField label="Down" unit="%" min={-100} max={200} step={1} value={percent(layout.y)} origin={50} disabled={away} onPreview={(value) => place({ y: value / 100 })} onCommit={onCommit} />
           <SliderField label="Turn" unit="°" min={-180} max={180} step={1} value={Math.round(layout.rotation ?? 0)} origin={0} onPreview={(rotation) => set({ rotation })} onCommit={onCommit} />
-          <SliderField label="Opacity" unit="%" min={0} max={100} step={1} value={percent(layout.opacity ?? 1)} origin={0} onPreview={(value) => set({ opacity: value / 100 })} onCommit={onCommit} />
+          <SliderField label="Opacity" unit="%" min={0} max={100} step={1} value={percent(layout.opacity ?? 1)} origin={0} disabled={away} onPreview={(value) => place({ opacity: value / 100 })} onCommit={onCommit} />
           {([['flipX', 'Mirror left to right'], ['flipY', 'Upside down']] as const).map(([key, label]) => (
             <label key={key} className="ed-check">
               <input
@@ -103,6 +122,92 @@ export function LayoutFields({ effects, onPreview, onCommit }: Fields) {
         <p className="ed-hint">Use this for a small picture, a logo or a second video on an upper track.</p>
       )}
     </Section>
+    {layout ? (
+      <Section title="Shape and mixing">
+        <div className="ed-row">
+          <span>Shape</span>
+          <select
+            className="ed-select"
+            aria-label="Shape"
+            value={MASKS.some((item) => item.id === effects.mask?.id) ? effects.mask!.id : ''}
+            onChange={(e) =>
+              choose(({ mask, ...all }) => (e.target.value ? { ...all, mask: { x: 0.5, y: 0.5, size: 0.9, ...mask, id: e.target.value } } : all))
+            }
+          >
+            <option value="">Whole picture</option>
+            {MASKS.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        {effects.mask ? (
+          <>
+            {effects.mask.id === 'half' ? null : (
+              <SliderField label="Shape size" unit="%" min={5} max={200} step={1} value={percent(effects.mask.size)} origin={90} onPreview={(value) => shape({ size: value / 100 })} onCommit={onCommit} />
+            )}
+            <SliderField label="Shape across" unit="%" min={0} max={100} step={1} value={percent(effects.mask.x)} origin={50} onPreview={(value) => shape({ x: value / 100 })} onCommit={onCommit} />
+            <SliderField label="Shape down" unit="%" min={0} max={100} step={1} value={percent(effects.mask.y)} origin={50} onPreview={(value) => shape({ y: value / 100 })} onCommit={onCommit} />
+            <SliderField label="Soft edge" unit="%" min={0} max={100} step={1} value={percent(effects.mask.feather ?? 0)} origin={0} onPreview={(value) => shape({ feather: value / 100 })} onCommit={onCommit} />
+            <label className="ed-check">
+              <input
+                type="checkbox"
+                checked={effects.mask.invert ?? false}
+                onChange={(e) => {
+                  shape({ invert: e.target.checked });
+                  onCommit();
+                }}
+              />
+              Show what is outside the shape
+            </label>
+          </>
+        ) : null}
+        <div className="ed-row">
+          <span>Mixing</span>
+          <select
+            className="ed-select"
+            aria-label="Mixing"
+            value={BLENDS.some((item) => item.id === effects.blend) ? effects.blend : ''}
+            onChange={(e) => choose(({ blend: _blend, ...all }) => (e.target.value ? { ...all, blend: e.target.value } : all))}
+          >
+            <option value="">Normal</option>
+            {BLENDS.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      </Section>
+    ) : null}
+    <Section title="Keyframes" onReset={keyed ? () => choose((all) => withoutKeys(all, Math.min(now(), length))) : null}>
+      <div className="cp-actions">
+        <Button variant="secondary" disabled={moment === null || (!here && keys.length >= MOST_KEYS)} onClick={() => choose((all) => (here ? withoutKey(all, now()) : withKey(all, now())))}>
+          {here ? 'Remove keyframe' : 'Add keyframe'}
+        </Button>
+        {keyed ? (
+          <>
+            <Button variant="secondary" disabled={!before} onClick={() => before && clock.seek(start + before.at)}>
+              Previous
+            </Button>
+            <Button variant="secondary" disabled={!after} onClick={() => after && clock.seek(start + after.at)}>
+              Next
+            </Button>
+          </>
+        ) : null}
+      </div>
+      <p className="ed-hint">
+        {moment === null
+          ? 'Move the playhead onto this clip.'
+          : keyed
+            ? 'Move the playhead, then change the size, place or opacity above. The picture moves between the keyframes.'
+            : effects.layout
+              ? 'Add one here, move the playhead, then change the size, place or opacity.'
+              : 'Makes the size, place and opacity change over time. The clip becomes a picture on top, without movement, blur or dark edges.'}
+      </p>
+    </Section>
+    </>
   );
 }
 

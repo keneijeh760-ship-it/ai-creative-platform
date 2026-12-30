@@ -17,7 +17,7 @@ import { captionLayout, titleLayout } from '../../../../packages/media-local/src
 import { fadeAt } from '../../../../packages/media-local/src/visual-effects';
 import { loadCaptionFonts } from '../../../../packages/ui/src/captionFonts';
 import { paintText } from '../../../../packages/ui/src/editor/textPainter';
-import { Limiter, OUTPUT_RATE, Resampler, toStereo } from './audio-dsp';
+import { Limiter, OUTPUT_RATE, Resampler, TimeStretch, toStereo } from './audio-dsp';
 import { Compositor, type DrawnLayer, type Picture } from './compositor';
 import { openMedia, pictureTrack } from './media-file';
 import type { RenderOutput, Task } from './protocol';
@@ -43,6 +43,7 @@ class SoundReader {
   private right = new Float32Array(0);
   private base: number;
   private done = false;
+  private readonly stretch: TimeStretch | null;
 
   constructor(
     private readonly run: SoundRun,
@@ -50,7 +51,8 @@ class SoundReader {
     private readonly rate: number,
   ) {
     this.resampler = new Resampler(rate);
-    const length = (run.endSample - run.startSample) / OUTPUT_RATE;
+    const length = ((run.endSample - run.startSample) / OUTPUT_RATE) * run.speed + (run.speed === 1 ? 0 : 0.2);
+    this.stretch = run.speed === 1 ? null : new TimeStretch(run.speed, (from, count) => this.raw(from, count));
     const margin = (this.resampler.margin + 2) / rate;
     this.base = Math.floor(run.inPoint * rate) - this.resampler.margin - 1;
     this.samples = sink.samples(Math.max(0, run.inPoint - margin), run.inPoint + length + margin);
@@ -58,19 +60,38 @@ class SoundReader {
 
   /** Adds this clip's part of the block that starts at output sample `from`. */
   async mix(left: Float32Array, right: Float32Array, from: number): Promise<void> {
-    const { run, rate, resampler } = this;
+    const { run } = this;
     const start = Math.max(from, run.startSample);
     const end = Math.min(from + left.length, run.endSample);
     if (end <= start) return;
-    const position = run.inPoint * rate + ((start - run.startSample) * rate) / OUTPUT_RATE;
-    const last = Math.ceil(position + ((end - start) * rate) / OUTPUT_RATE) + resampler.margin + 1;
-    await this.fill(last);
     const gain = (i: number) =>
       (run.ducks.some((duck) => start + i >= duck.from && start + i < duck.to) ? run.gain * run.duckGain : run.gain) *
       (run.fadeIn || run.fadeOut ? fadeAt(start + i - run.startSample, run.endSample - run.startSample, run.fadeIn, run.fadeOut) : 1);
-    resampler.mix(this.left, this.base, position, left, start - from, end - start, gain);
-    resampler.mix(this.right, this.base, position, right, start - from, end - start, gain);
-    const spent = Math.min(this.left.length, Math.max(0, Math.floor(position + ((end - start) * rate) / OUTPUT_RATE) - resampler.margin - 1 - this.base));
+    if (this.stretch) {
+      const [l, r] = await this.stretch.next(end - start);
+      for (let i = 0; i < end - start; i++) {
+        left[start - from + i]! += l[i]! * gain(i);
+        right[start - from + i]! += r[i]! * gain(i);
+      }
+    } else await this.take(start - run.startSample, end - start, left, right, start - from, gain);
+  }
+
+  /** Source samples at the output rate, counted from the start of the clip. */
+  private async raw(from: number, count: number): Promise<[Float32Array, Float32Array]> {
+    const left = new Float32Array(count);
+    const right = new Float32Array(count);
+    await this.take(from, count, left, right, 0, () => 1);
+    return [left, right];
+  }
+
+  private async take(from: number, count: number, left: Float32Array, right: Float32Array, offset: number, gain: (index: number) => number): Promise<void> {
+    const { run, rate, resampler } = this;
+    const position = run.inPoint * rate + (from * rate) / OUTPUT_RATE;
+    const end = position + (count * rate) / OUTPUT_RATE;
+    await this.fill(Math.ceil(end) + resampler.margin + 1);
+    resampler.mix(this.left, this.base, position, left, offset, count, gain);
+    resampler.mix(this.right, this.base, position, right, offset, count, gain);
+    const spent = Math.min(this.left.length, Math.max(0, Math.floor(end) - resampler.margin - 1 - this.base));
     this.left = this.left.slice(spent);
     this.right = this.right.slice(spent);
     this.base += spent;
@@ -114,7 +135,7 @@ class SoundReader {
 async function* clipPictures(run: PictureRun, plan: RenderPlan, sink: VideoSampleSink, firstTimestamp: number): AsyncGenerator<Picture | null> {
   const { clip } = run;
   const times = Array.from({ length: run.endFrame - run.startFrame }, (_, i) =>
-    Math.max(firstTimestamp, clip.inPoint + (run.startFrame + i) / plan.fps - clip.start) + FRAME_TOLERANCE,
+    Math.max(firstTimestamp, clip.inPoint + ((run.startFrame + i) / plan.fps - clip.start) * clip.speed) + FRAME_TOLERANCE,
   );
   for await (const sample of sink.samplesAtTimestamps(times)) {
     if (!sample) {

@@ -1,6 +1,6 @@
-import type { ClipEffects, CompositionView, MediaIndex, TextTitle, TimelineEditAction } from '@acp/contracts';
+import type { ClipEffects, CompositionView, MediaIndex, TextTitle, LocalTimelineEditAction } from '@acp/contracts';
 import type { FrameShapeId } from '@acp/media-local';
-import type { AgentApi, AppInfoApi, CaptionApi, CaptionSpeechApi, LicenceApi, SpeechSetupApi } from '@acp/ui';
+import type { AgentApi, AppInfoApi, CaptionApi, CaptionSpeechApi, ClipTiming, LicenceApi, SpeechSetupApi } from '@acp/ui';
 
 /** Shape of `window.acp`, the only API the renderer gets from the preload script. */
 
@@ -55,7 +55,7 @@ export interface LocalEditProposalView {
   instruction: string;
   rationaleSummary: string;
   toolTrace: { tool: string; detail: string }[];
-  actions: TimelineEditAction[];
+  actions: LocalTimelineEditAction[];
   createdAt: string;
   previewUrl: string | null;
 }
@@ -179,6 +179,7 @@ export interface DesktopBridge {
   getLocalProjectContent(projectId: string): Promise<LocalProjectContentView>;
   importLocalProjectMedia(projectId: string): Promise<LocalMediaAsset[]>;
   addLocalSound(projectId: string, soundId: string): Promise<LocalMediaAsset>;
+  addLocalRecording(projectId: string, recording: { name: string; data: Uint8Array }): Promise<LocalMediaAsset>;
   addLocalClip(projectId: string, payload: unknown): Promise<LocalAddClipResultView>;
   moveLocalClip(projectId: string, payload: unknown): Promise<LocalProjectContentView>;
   trimLocalClip(projectId: string, payload: unknown): Promise<LocalProjectContentView>;
@@ -210,14 +211,16 @@ export interface DesktopBridge {
   cancelLocalEditAgent(projectId: string): Promise<void>;
   /** Null when the source has no audio stream. */
   getLocalWaveform(projectId: string, assetId: string): Promise<LocalWaveformView | null>;
+  cleanLocalSound(projectId: string, assetId: string): Promise<LocalMediaAsset>;
+  findLocalBeats(projectId: string, assetId: string): Promise<{ times: number[]; perMinute: number } | null>;
   setLocalClipEffects(projectId: string, payload: { clipId: string; effects: ClipEffects | null }): Promise<LocalProjectContentView>;
   setLocalTrackState(projectId: string, payload: { trackId: string; muted?: boolean; locked?: boolean }): Promise<LocalProjectContentView>;
   /** The text on the video, or the effects of several clips, as one undo step. */
-  setLocalVisuals(projectId: string, payload: { baseRevision: number; titles?: TextTitle[]; clips?: { clipId: string; effects: ClipEffects | null }[] }): Promise<LocalProjectContentView>;
+  setLocalVisuals(projectId: string, payload: { baseRevision: number; titles?: TextTitle[]; clips?: { clipId: string; effects: ClipEffects | null }[]; timing?: ClipTiming }): Promise<LocalProjectContentView>;
   /** Shape of the video, how every clip fills it, or both, as one undo step. */
   setLocalFrame(projectId: string, payload: { baseRevision: number; shape?: FrameShapeId; framing?: 'fit' | 'fill' }): Promise<LocalProjectContentView>;
   /** All-or-nothing: one journal entry, one undo. Rejects when `baseRevision` is stale or an action is unsupported. */
-  applyLocalEditBatch(projectId: string, payload: { baseRevision: number; actions: TimelineEditAction[] }): Promise<LocalProjectContentView>;
+  applyLocalEditBatch(projectId: string, payload: { baseRevision: number; actions: LocalTimelineEditAction[] }): Promise<LocalProjectContentView>;
 }
 
 export type LocalRelinkResultView =
@@ -250,6 +253,7 @@ export const IPC = {
   localProjectContentGet: 'acp:local-projects:content-get',
   localProjectMediaImport: 'acp:local-projects:media-import',
   localProjectSoundAdd: 'acp:local-projects:sound-add',
+  localProjectRecordingAdd: 'acp:local-projects:recording-add',
   localProjectAddClip: 'acp:local-projects:add-clip',
   localProjectMoveClip: 'acp:local-projects:move-clip',
   localProjectTrimClip: 'acp:local-projects:trim-clip',
@@ -276,4 +280,6 @@ export const IPC = {
   localDirectorStatus: 'acp:local-edit:director-status',
   localEditCancel: 'acp:local-edit:cancel',
   localMediaWaveform: 'acp:local-media:waveform',
+  localMediaClean: 'acp:local-media:clean',
+  localMediaBeats: 'acp:local-media:beats',
 } as const;

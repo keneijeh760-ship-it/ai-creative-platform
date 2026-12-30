@@ -6,6 +6,7 @@ import {
   DEFAULT_STILL_DURATION,
   rationalSeconds,
   TextTitles,
+  clipSpeed,
   type ClipView,
   type CommandPayload,
   type CompositionView,
@@ -46,7 +47,8 @@ import {
   restoreInverse,
   withCaptions,
   restoreTimeline,
-  shiftCaptions,
+  shiftTimed,
+  sourceEndOf,
   splitEffects,
   withTitles,
   syncLinkedClipIds,
@@ -54,7 +56,7 @@ import {
 import { applyEditActions, parseEditBatchPayload } from './local-edit-batch';
 import { applySetVisuals, parseSetVisualsPayload } from './local-visuals';
 import { applySetFrame, parseFrameShape, parseSetFramePayload, withFrameSize } from './local-frame-shape';
-import { ZERO, addRational, compareRational, subtractRational } from './local-rational';
+import { ZERO, addRational, compareRational, subtractRational, toSourceTime, toTimelineTime } from './local-rational';
 
 export const LOCAL_CONTENT_SCHEMA_VERSION = 1;
 export const LOCAL_JOURNAL_SCHEMA_VERSION = 1;
@@ -451,7 +453,12 @@ export class LocalProjectContentStore {
         throw new LocalProjectError('The timeline changed after this edit was prepared. Nothing was applied, so make the request again.', 'INVALID_INPUT');
       }
       const next = applyEditActions(current, payload.actions, this.createId);
-      return { content: { ...next, revision: current.revision + 1 }, inverse: restoreInverse(current) };
+      const inverse = restoreInverse(current);
+      const text = payload.actions.some((action) => action.type === 'AddText' || action.type === 'RemoveText');
+      return {
+        content: { ...next, revision: current.revision + 1 },
+        inverse: text ? { ...inverse, payload: { ...(inverse.payload as object), titles: current.composition.titles ?? [] } } : inverse,
+      };
     });
   }
 
@@ -517,7 +524,7 @@ export class LocalProjectContentStore {
       await this.recover(projectId);
       const current = await this.readOrBootstrap(projectId);
       if (payload.baseRevision !== current.revision) throw new LocalProjectError('The timeline changed at the same time. Try that again.', 'INVALID_INPUT');
-      const { content, inverse } = applySetVisuals(current, payload);
+      const { content, inverse } = applySetVisuals(current, payload, this.createId);
       if (JSON.stringify(content.composition) === JSON.stringify(current.composition)) return current;
       await this.commit(
         projectId,
@@ -1682,22 +1689,24 @@ export function applyTrimClip(
   const inPoint = payload.inPoint ?? found.clip.inPoint;
   let duration = payload.duration ?? found.clip.duration;
   let outPoint = payload.outPoint === undefined ? found.clip.outPoint : payload.outPoint;
-  if (payload.inPoint && payload.duration === undefined && payload.outPoint === undefined) {
+  const speed = clipSpeed(found.clip);
+  if (speed === 0 && payload.outPoint != null) throw new LocalProjectError('A still frame has no source range. Change its length instead.', 'INVALID_INPUT');
+  if (speed !== 0 && payload.inPoint && payload.duration === undefined && payload.outPoint === undefined) {
     // Moving only the in point trims the head, so the source out point stays where it was.
-    outPoint = addRational(found.clip.inPoint, found.clip.duration);
-    duration = subtractRational(outPoint, inPoint);
+    outPoint = sourceEndOf(found.clip.inPoint, found.clip.duration, speed)!;
+    duration = toTimelineTime(subtractRational(outPoint, inPoint), speed);
   }
-  if (payload.outPoint != null && payload.duration === undefined) duration = subtractRational(payload.outPoint, inPoint);
-  if (payload.duration && payload.outPoint === undefined) outPoint = addRational(inPoint, duration);
-  if (payload.outPoint != null && payload.duration && compareRational(payload.duration, subtractRational(payload.outPoint, inPoint)) !== 0) {
+  if (payload.outPoint != null && payload.duration === undefined) duration = toTimelineTime(subtractRational(payload.outPoint, inPoint), speed);
+  if (payload.duration && payload.outPoint === undefined) outPoint = sourceEndOf(inPoint, duration, speed);
+  if (payload.outPoint != null && payload.duration && compareRational(toSourceTime(payload.duration, speed), subtractRational(payload.outPoint, inPoint)) !== 0) {
     throw new LocalProjectError('Trim duration must match the source in and out points.', 'INVALID_INPUT');
   }
   if (compareRational(start, ZERO) < 0) throw new LocalProjectError('Invalid timeline position', 'INVALID_INPUT');
   if (compareRational(duration, ZERO) <= 0) throw new LocalProjectError('Clip duration must be greater than zero', 'INVALID_INPUT');
   if (compareRational(inPoint, ZERO) < 0) throw new LocalProjectError('Invalid clip in point', 'INVALID_INPUT');
   if (outPoint && compareRational(outPoint, inPoint) <= 0) throw new LocalProjectError('Clip duration must be greater than zero', 'INVALID_INPUT');
-  assertSourceBounds(current, found.clip.assetId, inPoint, duration, outPoint);
-  const effects = shiftCaptions(found.clip.effects, subtractRational(inPoint, found.clip.inPoint));
+  assertSourceBounds(current, found.clip.assetId, inPoint, toSourceTime(duration, speed), outPoint);
+  const effects = shiftTimed(found.clip, inPoint);
   const trimmed: ClipView = { ...found.clip, start, duration, inPoint, outPoint, effects };
   // Captions cut off with the start of a clip cannot be worked out again from its times, so undo needs the whole clip.
   if (effects !== found.clip.effects) return { content: replaceClip(current, trimmed), inverse: restoreInverse(current) };
@@ -1734,13 +1743,14 @@ export function applySplitClip(
   if (compareRational(leftDuration, ZERO) <= 0 || compareRational(rightDuration, ZERO) <= 0) {
     throw new LocalProjectError('Split point must be inside the clip', 'INVALID_INPUT');
   }
-  const rightInPoint = addRational(found.clip.inPoint, leftDuration);
+  const speed = clipSpeed(found.clip);
+  const rightInPoint = addRational(found.clip.inPoint, toSourceTime(leftDuration, speed));
   const rightClipId = assertUuid(rightClipIdInput ?? createId(), 'Invalid clip id');
   if (current.composition.tracks.some((track) => track.clips.some((clip) => clip.id === rightClipId))) {
     throw new LocalProjectError('A clip with this id already exists.', 'DUPLICATE');
   }
   const effects = splitEffects(found.clip.effects, leftDuration);
-  const left: ClipView = { ...found.clip, duration: leftDuration, outPoint: rightInPoint, effects: effects.left };
+  const left: ClipView = { ...found.clip, duration: leftDuration, outPoint: speed === 0 ? null : rightInPoint, effects: effects.left };
   const right: ClipView = {
     ...found.clip,
     id: rightClipId,

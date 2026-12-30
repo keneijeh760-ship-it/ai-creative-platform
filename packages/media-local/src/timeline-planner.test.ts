@@ -183,7 +183,8 @@ describe('rule-based timeline planner', () => {
     const list = /const SUGGESTIONS = \[([^\]]*)\]/.exec(panel)?.[1] ?? '';
     const offered = [...list.matchAll(/'([^']+)'/g)].map((match) => match[1]!);
     expect(offered.length).toBeGreaterThan(0);
-    const on = timeline([clip('c1', 'a', 0, 10), clip('c2', 'b', 12, 6)]);
+    // A gap to close, and two clips that touch.
+    const on = timeline([clip('c1', 'a', 0, 10), clip('c2', 'b', 12, 6), clip('c3', 'b', 18, 2)]);
     for (const request of [
       ...offered,
       'Remove the silent parts',

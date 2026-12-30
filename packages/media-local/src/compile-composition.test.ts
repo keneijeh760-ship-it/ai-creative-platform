@@ -258,6 +258,28 @@ describe('compileComposition with real FFmpeg', { timeout: 60_000 }, () => {
     }
   });
 
+  it('plays the copy without noise instead of the sound of a clip, at any speed and only once', async () => {
+    await lavfi('hiss.mp4', [
+      ...['-f', 'lavfi', '-i', 'color=c=red:s=160x90:r=30:d=4', '-f', 'lavfi', '-i', 'sine=f=300:d=4:r=48000'],
+      ...(await softwareH264Args()),
+      ...['-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest'],
+    ]);
+    await lavfi('cleaned.wav', ['-f', 'lavfi', '-i', 'sine=f=2000:d=4:r=48000']);
+    const audio = { cleanAssetId: 'cleaned' };
+    const { outFile } = await render('clean-sound', [
+      { kind: 'VIDEO', clips: [clip('hiss', 0, 2, { audio }), clip('hiss', 2, 1, { audio, speed: 2 }), clip('hiss', 3, 1)] },
+    ]);
+    const level = async (from: number, band: string) => {
+      const { stderr } = await runBinary('ffmpeg', ['-ss', String(from), '-t', '0.6', '-i', outFile, '-af', `${band},volumedetect`, '-f', 'null', '-']);
+      return Number(/mean_volume: (-?[\d.]+)/.exec(stderr)![1]);
+    };
+    const own = 'lowpass=f=600,lowpass=f=600';
+    const copy = 'highpass=f=1500,highpass=f=1500';
+    for (const at of [0.5, 2.2]) expect((await level(at, copy)) - (await level(at, own))).toBeGreaterThan(20);
+    expect((await level(3.2, own)) - (await level(3.2, copy))).toBeGreaterThan(20);
+    expect(await frameCount(outFile)).toBe(120);
+  });
+
   it('renders long timelines in sections with the same length, picture and sound', async () => {
     const clips = Array.from({ length: 40 }, (_, i) =>
       clip(i % 2 ? 'blue' : 'red', i * 0.2, 0.2, { inPointSeconds: (i % 5) * 0.2 }),

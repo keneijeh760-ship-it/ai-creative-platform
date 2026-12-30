@@ -1,4 +1,4 @@
-import type { ClipView } from '@acp/contracts';
+import { clipSpeed, type ClipView } from '@acp/contracts';
 import { memo, useEffect, useRef } from 'react';
 import { Icon } from '../components/icons';
 import type { LocalMediaAsset } from '../platform';
@@ -50,6 +50,7 @@ export const TimelineClip = memo(function TimelineClip({
   // Only the part of the clip near the viewport is painted, so long clips cost the same as short ones.
   const from = Math.max(0, windowFrom - left);
   const to = Math.min(width, windowTo - left);
+  const speed = clipSpeed(clip);
   return (
     <button
       type="button"
@@ -69,13 +70,14 @@ export const TimelineClip = memo(function TimelineClip({
               width={to - from}
               pxPerSec={pxPerSec}
               inPoint={inPoint}
+              speed={speed}
             />
           )}
-          {kind === 'audio' || showSound ? (
+          {speed > 0 && (kind === 'audio' || showSound) ? (
             <Sound
               asset={asset!}
-              from={inPoint + from / pxPerSec}
-              to={inPoint + to / pxPerSec}
+              from={inPoint + (from / pxPerSec) * speed}
+              to={inPoint + (to / pxPerSec) * speed}
               gain={dbToGain(clip.effects?.audio?.gainDb ?? 0)}
             />
           ) : null}
@@ -89,8 +91,15 @@ export const TimelineClip = memo(function TimelineClip({
           </>
         ) : null}
         <span>{name}</span>
+        {speed === 1 ? null : <span className="tl-speed">{speed === 0 ? 'Still' : `${speed}x`}</span>}
         {clip.effects ? <span className="tl-adjusted" title="Adjusted in the inspector" /> : null}
       </span>
+      {clip.effects?.layout
+        ? clip.effects.keyframes?.map((key) => {
+            const at = key.at * pxPerSec;
+            return at <= width && at >= from - 8 && at <= to + 8 ? <span key={key.at} className="tl-key" style={{ left: at }} /> : null;
+          })
+        : null}
       {offline ? <span className="tl-offline">Offline</span> : null}
       <span className="tl-handle is-in" aria-hidden="true" />
       <span className="tl-handle is-out" aria-hidden="true" />
@@ -104,12 +113,14 @@ function Pictures({
   width,
   pxPerSec,
   inPoint,
+  speed,
 }: {
   asset: LocalMediaAsset;
   offsetPx: number;
   width: number;
   pxPerSec: number;
   inPoint: number;
+  speed: number;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const { frames } = useFilmFrames(asset);
@@ -124,7 +135,7 @@ function Pictures({
       handle = 0;
       drawFilmstrip(
         node,
-        { frames: still ? [{ time: 0, url: still }] : frames, aspect, offsetPx, pxPerSec, inPoint },
+        { frames: still ? [{ time: 0, url: still }] : frames, aspect, offsetPx, pxPerSec, inPoint, speed },
         later,
       );
     };
@@ -140,7 +151,7 @@ function Pictures({
       observer.disconnect();
       cancelAnimationFrame(handle);
     };
-  }, [aspect, frames, inPoint, offsetPx, pxPerSec, still, width]);
+  }, [aspect, frames, inPoint, offsetPx, pxPerSec, speed, still, width]);
   return <canvas ref={canvas} className="tl-pictures" aria-hidden="true" />;
 }
 

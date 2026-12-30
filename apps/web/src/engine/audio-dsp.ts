@@ -66,6 +66,114 @@ export class Resampler {
   }
 }
 
+type Stereo = [Float32Array, Float32Array];
+/** Half the length of a piece, and how far a piece may be moved to fit the one before it. */
+const HOP = 1024;
+const SEEK = 512;
+
+/**
+ * Plays sound faster or slower and keeps its pitch (WSOLA): short pieces are taken from the source at the new speed, each
+ * one moved a little to where its wave continues the piece before it, and faded into each other.
+ */
+export class TimeStretch {
+  private left = new Float32Array(0);
+  private right = new Float32Array(0);
+  /** The source sample that the first value above holds. */
+  private base = -HOP - SEEK;
+  private piece = 0;
+  private from = -HOP;
+  private ready: Stereo = [new Float32Array(0), new Float32Array(0)];
+
+  constructor(
+    private readonly speed: number,
+    /** Source samples in order, at the output rate. Called with each start where the call before it ended. */
+    private readonly read: (from: number, count: number) => Promise<Stereo>,
+  ) {}
+
+  async next(count: number): Promise<Stereo> {
+    const parts: Stereo[] = [this.ready];
+    let have = this.ready[0].length;
+    while (have < count) {
+      parts.push(await this.advance());
+      have += HOP;
+    }
+    const joined = [0, 1].map((side) => {
+      const all = new Float32Array(have);
+      let at = 0;
+      for (const part of parts) {
+        all.set(part[side]!, at);
+        at += part[side]!.length;
+      }
+      return all;
+    }) as Stereo;
+    this.ready = [joined[0].slice(count), joined[1].slice(count)];
+    return [joined[0].subarray(0, count), joined[1].subarray(0, count)];
+  }
+
+  /** The end of one piece, fading into the start of the next. */
+  private async advance(): Promise<Stereo> {
+    const goal = Math.round((this.piece + 1) * HOP * this.speed) - HOP;
+    const natural = this.from + HOP;
+    await this.fill(Math.max(goal + SEEK, natural) + 2 * HOP + 4);
+    const next = this.best(natural, goal);
+    const out: Stereo = [new Float32Array(HOP), new Float32Array(HOP)];
+    for (const [source, target] of [[this.left, out[0]], [this.right, out[1]]] as const)
+      for (let i = 0; i < HOP; i++) {
+        const fade = 0.5 - 0.5 * Math.cos((Math.PI * (i + 0.5)) / HOP);
+        target[i] = source[natural - this.base + i]! * (1 - fade) + source[next - this.base + i]! * fade;
+      }
+    this.piece += 1;
+    this.from = next;
+    const spent = Math.min(next + HOP, Math.round((this.piece + 1) * HOP * this.speed) - HOP - SEEK) - this.base;
+    if (spent > 0) {
+      this.left = this.left.slice(spent);
+      this.right = this.right.slice(spent);
+      this.base += spent;
+    }
+    return out;
+  }
+
+  private async fill(until: number): Promise<void> {
+    const end = this.base + this.left.length;
+    if (until <= end) return;
+    const [left, right] = await this.read(end, until - end);
+    const grow = (old: Float32Array, add: Float32Array) => {
+      const grown = new Float32Array(old.length + add.length);
+      grown.set(old);
+      grown.set(add, old.length);
+      return grown;
+    };
+    this.left = grow(this.left, left);
+    this.right = grow(this.right, right);
+  }
+
+  /** The start near `goal` whose wave looks most like the one at `natural`. */
+  private best(natural: number, goal: number): number {
+    const { left, right, base } = this;
+    const like = (at: number, step: number) => {
+      let product = 0;
+      let energy = 1e-9;
+      for (let i = 0; i < HOP; i += step) {
+        const value = left[at - base + i]! + right[at - base + i]!;
+        product += value * (left[natural - base + i]! + right[natural - base + i]!);
+        energy += value * value;
+      }
+      return product / Math.sqrt(energy);
+    };
+    const search = (from: number, to: number, stride: number, step: number, start: number) => {
+      let found = start;
+      let score = like(start, step) + 1e-9;
+      for (let at = from; at <= to; at += stride) {
+        const value = like(at, step);
+        if (value > score) [found, score] = [at, value];
+      }
+      return found;
+    };
+    const near = search(goal - SEEK, goal + SEEK, 8, 8, goal);
+    return search(Math.max(goal - SEEK, near - 8), Math.min(goal + SEEK, near + 8), 1, 2, near);
+  }
+}
+
 /** Stereo from any layout. Mono plays at full level on both sides, as it does in the preview. */
 export function toStereo(channels: Float32Array[]): [Float32Array, Float32Array] {
   const [left, right, centre, , leftBack, rightBack] = channels;

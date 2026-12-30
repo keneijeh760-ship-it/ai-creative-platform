@@ -19,7 +19,7 @@ import { Button } from '../components/primitives';
 import type { LocalMediaAsset } from '../platform';
 import { frameAt, useFilmFrames } from './mediaArtwork';
 import { TITLE_PRESETS } from './textPresets';
-import { useAllFonts } from './TextStyleFields';
+import { useFontsInView } from './TextStyleFields';
 import type { Visuals } from './useVisuals';
 import { rationalToSeconds } from '@acp/contracts';
 
@@ -31,16 +31,16 @@ export const EffectShelves = memo(function EffectShelves({ shelf, visuals, asset
 });
 
 function TextShelf({ visuals }: { visuals: Visuals }) {
-  useAllFonts();
+  const samples = useFontsInView<HTMLUListElement>();
   return (
     <div className="ed-media-scroll ed-shelf">
       <p className="ed-hint">Select a style to put text at the playhead. Change its words, font and color on the right.</p>
-      <ul className="ed-text-list">
+      <ul ref={samples} className="ed-text-list">
         {TITLE_PRESETS.map(({ id, label, text, style }) => {
           const font = textFont(style.font);
           return (
             <li key={id}>
-              <button type="button" aria-label={`Add ${label}`} onClick={() => void visuals.addTitle(text, style)}>
+              <button type="button" data-family={font.family} aria-label={`Add ${label}`} onClick={() => void visuals.addTitle(text, style)}>
                 <span
                   className="ed-text-sample"
                   style={
@@ -78,7 +78,7 @@ function TextShelf({ visuals }: { visuals: Visuals }) {
           </ul>
         </section>
       ) : null}
-      <p className="ed-hint">All {TEXT_FONTS.length} fonts have the naira sign and the letters of Yoruba, Igbo and Hausa.</p>
+      <p className="ed-hint">There are {TEXT_FONTS.length} fonts to choose from. A letter that a font lacks comes from one that looks like it.</p>
     </div>
   );
 }

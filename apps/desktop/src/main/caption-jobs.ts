@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type ClipView, rationalToSeconds, type TrackView } from '@acp/contracts';
+import { clipSpeed, type ClipView, rationalToSeconds, type TrackView } from '@acp/contracts';
 import { speechStatus, toClipCaptions, TranscriberMissingError, type TranscriptWord } from '@acp/media-local';
 import type { CaptionJobInput, CaptionJobView } from '@acp/ui';
 import { userFacingError } from './ipc-validation';
@@ -92,7 +92,11 @@ export class CaptionJobs {
       const clips = spokenClips(current, input.clipIds).flatMap(({ clip, track }) => {
         const spoken = words.get(clip.assetId);
         if (track.locked || !spoken) return [];
-        const cues = toClipCaptions(spoken, { inPointSeconds: rationalToSeconds(clip.inPoint), durationSeconds: rationalToSeconds(clip.duration) });
+        const speed = clipSpeed(clip);
+        if (speed === 0) return [];
+        const cues = toClipCaptions(spoken, { inPointSeconds: rationalToSeconds(clip.inPoint), durationSeconds: rationalToSeconds(clip.duration) * speed }).map(
+          (cue) => ({ ...cue, startSeconds: cue.startSeconds / speed, endSeconds: cue.endSeconds / speed }),
+        );
         return cues.length > 0 ? [{ clipId: clip.id, captions: { preset: input.preset, cues } }] : [];
       });
       signal.throwIfAborted();

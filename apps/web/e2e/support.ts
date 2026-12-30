@@ -142,6 +142,15 @@ export async function addCaptions(
   page: Page,
   cues = [{ startSeconds: 0, endSeconds: 2, text: 'Caption in the export' }],
 ): Promise<void> {
+  await changeSaved(page, { cues });
+}
+
+/** Many texts are quicker to put in the saved project than to make by hand. */
+export async function changeSaved(
+  page: Page,
+  /** `clips` are in the order they were added. `track` moves one to another picture track, counted from the first. */
+  change: { cues?: unknown[]; titles?: unknown[]; clips?: { track?: number; startSeconds: number; effects?: unknown }[] },
+): Promise<void> {
   await page.evaluate(async (stored) => {
     const database = await new Promise<IDBDatabase>((done, fail) => {
       const request = indexedDB.open('clipaide');
@@ -159,12 +168,23 @@ export async function addCaptions(
             const file = (read.target as IDBRequest<{ data: string; mtimeMs: number }>).result;
             const content = JSON.parse(file.data);
             const clip = content.composition.tracks[0].clips[0];
-            clip.effects = { ...clip.effects, captions: { preset: 'hormozi_pop', cues: stored } };
+            if (stored.cues) clip.effects = { ...clip.effects, captions: { preset: 'hormozi_pop', cues: stored.cues } };
+            if (stored.titles) content.composition.titles = stored.titles;
+            if (stored.clips) {
+              const pictures = content.composition.tracks.filter((track: { kind: string }) => track.kind === 'VIDEO').sort((a: { role: string; sortIndex: number }, b: { role: string; sortIndex: number }) => (a.role === 'BROLL' ? 1 : 0) - (b.role === 'BROLL' ? 1 : 0) || a.sortIndex - b.sortIndex);
+              const added = pictures.flatMap((track: { clips: unknown[] }) => track.clips.splice(0));
+              stored.clips.forEach((wanted, i) => {
+                const moved = added[i];
+                moved.start = { ...moved.start, numerator: Math.round(wanted.startSeconds * moved.start.denominator) };
+                moved.effects = wanted.effects ?? null;
+                pictures[wanted.track ?? 0].clips.push(moved);
+              });
+            }
             files.put({ ...file, data: JSON.stringify(content) }, key);
           };
         }
       };
     });
     database.close();
-  }, cues);
+  }, change);
 }

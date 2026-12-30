@@ -1,14 +1,29 @@
 import type { EditRangeContext } from './edit-range';
 import {
+  effectsIn,
+  filtersIn,
+  labelOf,
+  layoutIn,
+  motionsIn,
+  soundsIn,
+  someLabels,
+  takeQuotes,
+  textLookIn,
+  transitionsIn,
+} from './effect-requests';
+import { SOUND_EFFECTS, soundFileName, type SoundEffect } from './sound-effects';
+import {
   EditRequestError,
   MAX_TIMELINE_ACTIONS,
   assetLength,
   clipEnd,
   findTimelineClip,
+  timelineEnd,
   trackEnd,
   trackForRole,
 } from './timeline-actions';
-import type { ProjectMediaMap, TimelineAction, TimelineClip, TimelineSummary, TimelineTrack } from './types';
+import { DEFAULT_TRANSITION_SECONDS, FILTERS, isKey, MOTIONS, TRANSITIONS, VIDEO_EFFECTS } from './visual-effects';
+import type { EffectsPatch, ProjectMediaMap, TimelineAction, TimelineClip, TimelineSummary, TimelineTrack } from './types';
 
 /**
  * Rule-based planner. It recognises a fixed set of requests and refuses everything else: a wrong edit is worse than none.
@@ -25,12 +40,12 @@ export interface TimelinePlan {
 }
 
 export const PLANNER_HELP =
-  'Try "remove the silences", "split at the playhead", "keep from 1s to 3s", "trim it to 5 seconds", or ask to move, reorder, delete or zoom in on a clip.';
+  'Try "remove the silences", "split at the playhead", "keep from 1s to 3s", "trim it to 5 seconds", or ask for a filter, a transition, text or a sound.';
 
 const NEUTRAL: Color = { brightness: 0, contrast: 1, saturation: 1 };
 const VERB =
   '(?:please )?(?:also )?(?:keep|remove|delete|erase|cut|split|slice|trim|shorten|extend|lengthen|move|shift|add|insert|put|place|append|brighten|darken|increase|' +
-  'decrease|boost|reduce|lower|raise|desaturate|make|zoom|punch|set|reorder|order|sort|arrange|reverse|duck|mute|tighten|close|drop|turn|get rid)';
+  'decrease|boost|reduce|lower|raise|desaturate|make|apply|use|play|write|blur|fade|pan|shake|overlay|zoom|punch|set|reorder|order|sort|arrange|reverse|duck|mute|tighten|close|drop|turn|get rid)';
 const TIME =
   '(?:\\d+:\\d{1,2}(?:\\.\\d+)?|\\d+(?:\\.\\d+)?\\s*(?:milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|m|frames?)?)(?![\\w%:.]*[\\w%])';
 const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
@@ -50,6 +65,10 @@ function plural(count: number, word: string): string {
 class Planner {
   private readonly colors = new Map<string, Color>();
   private readonly mentioned: MapAsset[] = [];
+  /** Words for the screen, as they were typed. */
+  private quotes: string[] = [];
+  /** Effects of a clip after the earlier parts of the request. */
+  private readonly videoEffects = new Map<string, { id: string; amount: number }[]>();
   private readonly text: string;
 
   constructor(
@@ -76,10 +95,20 @@ class Planner {
       .filter(Boolean);
     let structural: TimelinePlan | null = null;
     const effects = new Map<string, TimelineAction>();
+    const timed: TimelineAction[] = [];
     const summaries: string[] = [];
     for (const clause of clauses) {
       const plan = this.planClause(clause);
-      if (plan.actions.every((action) => action.type === 'ApplyPrimitive')) {
+      if (plan.actions.every((action) => action.type === 'SetEffects' && !action.effects.transitionIn && !action.effects.layout)) {
+        for (const action of plan.actions) {
+          if (action.type !== 'SetEffects') continue;
+          const key = `look:${action.clipId}`;
+          const before = effects.get(key);
+          effects.set(key, before?.type === 'SetEffects' ? { ...action, effects: { ...before.effects, ...action.effects } } : action);
+        }
+      } else if (plan.actions.every((action) => ['SetEffects', 'InsertOnTop', 'AddText', 'RemoveText', 'AddSound'].includes(action.type))) {
+        timed.push(...plan.actions);
+      } else if (plan.actions.every((action) => action.type === 'ApplyPrimitive')) {
         // A later clause for the same effect already includes the earlier one, so the last one wins.
         for (const action of plan.actions)
           if (action.type === 'ApplyPrimitive') effects.set(`${action.name}:${action.clipId}`, action);
@@ -90,7 +119,10 @@ class Planner {
       } else structural = plan;
       summaries.push(plan.summary);
     }
-    const actions = [...effects.values(), ...(structural?.actions ?? [])];
+    if (structural && timed.length > 0) {
+      throw new EditRequestError('That changes the timing and adds something at a time. Clips move after the first change, so ask for them one at a time.');
+    }
+    const actions = [...effects.values(), ...timed, ...(structural?.actions ?? [])];
     if (actions.length === 0)
       throw new EditRequestError(`I did not understand that request. ${PLANNER_HELP}`);
     if (actions.length > MAX_TIMELINE_ACTIONS) {
@@ -102,7 +134,11 @@ class Planner {
   }
 
   private normalise(instruction: string): string {
-    let text = ` ${instruction
+    const isFile = (words: string) =>
+      this.assets.some(({ fileName }) => [fileName, fileName.replace(/\.[a-z0-9]+$/i, '')].some((name) => name.toLowerCase() === words.toLowerCase()));
+    const taken = takeQuotes(instruction, isFile);
+    this.quotes = taken.quotes;
+    let text = ` ${taken.text
       .toLowerCase()
       .replace(/[\u2018\u2019]/g, "'")
       .replace(/[\u2013\u2014]/g, '-')} `;
@@ -142,6 +178,8 @@ class Planner {
 
   private planClause(text: string): TimelinePlan {
     const has = (pattern: string) => new RegExp(pattern).test(text);
+    const effect = this.effectClause(text);
+    if (effect) return effect;
     if (/\b(?:silences?|silent|dead air|pauses?|quiet (?:parts?|bits?|sections?))\b/.test(text))
       return this.removeSilences(text);
     if (/^(?:please )?(?:tighten|clean) (?:it|this|up|the (?:clip|edit|talking|speech))\b/.test(text))
@@ -199,7 +237,284 @@ class Planner {
     throw new EditRequestError(`I did not understand "${this.display(text)}". ${PLANNER_HELP}`);
   }
 
+  /** Text, looks, transitions, movements, pictures on top and sounds. Null when the request is about something else. */
+  private effectClause(text: string): TimelinePlan | null {
+    const adds = /^(?:please )?(?:also )?(?:add|insert|put|place|play|use|apply|make|give|set|write|show)\b/.test(text);
+    const removes = /\b(?:remove|delete|erase|clear|take (?:off|away)|get rid of|no more)\b/.test(text);
+    if (/\b(?:captions?|subtitles?)\b/.test(text)) return null;
+    if (/#\d+#/.test(text) || /\b(?:text|title|headline|heading|lower third|name tag)s?\b/.test(text)) {
+      if (adds || removes || /#\d+#/.test(text)) return this.textOnVideo(text, removes);
+      throw new EditRequestError('Select the text and change it in the Inspector. I can add text and remove it.');
+    }
+    if (/\btransitions?\b|\b(?:cross ?fade|cross dissolve)\b|\bfade between\b/.test(text)) return this.transition(text, removes);
+    if (/\bfad(?:e|es|ing)\b/.test(text) && /\bfade (?:through|to white)\b/.test(text) === false) return this.fade(text, removes);
+    if (/\bfilters?\b/.test(text)) return this.filter(text, removes);
+    if (/\b(?:picture[ -]in[ -]picture|pip|overlay|on top|corner)\b/.test(text)) return this.onTop(text, removes);
+    const ownSounds = this.mentionedIn(text).filter((asset) => SOUND_EFFECTS.some((sound) => soundFileName(sound) === asset.fileName));
+    const files = this.mentionedIn(text).length > ownSounds.length;
+    // "Make it pop" is not about the sound called Pop, and "add the Zoom punch" not about the one called Punch.
+    const plays = /^(?:please )?(?:also )?(?:add|insert|put|place|play|use)\b/.test(text);
+    if (plays && !files && (ownSounds.length > 0 || (soundsIn(text).length > 0 && (/\bsounds?\b/.test(text) || motionsIn(text).length === 0)) || /\bsound effects?\b/.test(text))) return this.sound(text, ownSounds);
+    const slowZoom = /\b(?:slow|slowly|gradual\w*|animated?|ken burns)\b/.test(text) && /\bzoom\w*\b|\bken burns\b/.test(text);
+    if (slowZoom || /\b(?:motion|movement)\b/.test(text) || (motionsIn(text).length > 0 && /\b(?:add|apply|make|pan|shake|pulse|remove|give)\b/.test(text))) {
+      return this.motion(text, removes);
+    }
+    if (/\beffects?\b/.test(text) || effectsIn(text).length > 0) return this.pictureEffect(text, removes);
+    if (!files && /\b(?:add|apply|use|insert|give)\b/.test(text)) {
+      if (transitionsIn(text).some((id) => id !== 'zoom_out' && id !== 'grow')) return this.transition(text, false);
+      if (filtersIn(text).length > 0) return this.filter(text, false);
+    }
+    return null;
+  }
+
   // Requests
+
+  private filter(text: string, removes: boolean): TimelinePlan {
+    const id = filtersIn(text)[0];
+    const targets = this.effectTargets(text);
+    if (removes) {
+      const looked = targets.filter(({ clip }) => clip.effects?.look?.id);
+      if (looked.length === 0) throw new EditRequestError('There is no filter on that clip.');
+      return { summary: `Takes the filter off ${this.these(looked)}.`, actions: this.setEffects(looked, () => ({ look: null })) };
+    }
+    if (!id) throw new EditRequestError(`Say which filter, for example "add the Sepia filter". Some of them: ${someLabels(FILTERS)}.`);
+    const percent = /(\d+(?:\.\d+)?) ?(?:%|percent)/.exec(text)?.[1];
+    const strength = percent ? Math.min(1, Number(percent) / 100) : /\b(?:slightly|subtle|subtly|light|a (?:little|bit|touch))\b/.test(text) ? 0.5 : undefined;
+    return {
+      summary: `Puts the ${labelOf(FILTERS, id)} filter on ${this.these(targets)}${strength === undefined ? '' : ` at ${Math.round(strength * 100)}%`}.`,
+      actions: this.setEffects(targets, (clip) => {
+        const { temperature, tint } = clip.effects?.look ?? {};
+        return { look: { id, ...(strength === undefined ? {} : { strength }), ...(temperature === undefined ? {} : { temperature }), ...(tint === undefined ? {} : { tint }) } };
+      }),
+    };
+  }
+
+  private transition(text: string, removes: boolean): TimelinePlan {
+    const every = /\b(?:all|every|each|everything|everywhere|transitions|cuts|clips)\b/.test(text);
+    const cuts = this.timeline.tracks
+      .filter((track) => track.kind === 'VIDEO' && !track.locked)
+      .flatMap((track) => track.clips.map((clip) => ({ track, clip })))
+      .filter(({ track, clip }) => this.clipBefore(track, clip));
+    const all = every && !/\b(?:this|selected) clip\b/.test(text);
+    if (removes) {
+      const chosen = all ? null : (this.namedClip(text) ?? this.selected());
+      const having = this.placed().filter(({ track, clip }) => !track.locked && clip.effects?.transitionIn && (!chosen || clip.id === chosen.clip.id));
+      if (having.length === 0) throw new EditRequestError('There is no transition there.');
+      return { summary: `Removes ${plural(having.length, 'transition')}.`, actions: this.setEffects(having, () => ({ transitionIn: null })) };
+    }
+    if (cuts.length === 0) throw new EditRequestError('A transition goes between two clips that touch. Split a clip or add another one first.');
+    const id = transitionsIn(text)[0] ?? (/\btransitions?\b|\bfade between\b/.test(text) ? 'dissolve' : null);
+    if (!id) throw new EditRequestError(`Say which transition, for example "add a dissolve". Some of them: ${someLabels(TRANSITIONS)}.`);
+    let targets = cuts;
+    if (!all) {
+      const chosen = this.namedClip(text) ?? this.selected();
+      let at: Placed | undefined;
+      if (chosen) {
+        const after = /\bafter\b/.test(text);
+        at = cuts.find(({ track, clip }) => (after ? this.clipBefore(track, clip)?.id === chosen.clip.id : clip.id === chosen.clip.id));
+        if (!at) throw new EditRequestError(`"${this.nameOf(chosen.clip)}" has no clip that touches it ${after ? 'after' : 'before'} it.`);
+      } else {
+        const near = this.timeAt(text) ?? this.playhead();
+        at = [...cuts].sort((a, b) => Math.abs(a.clip.startSeconds - near) - Math.abs(b.clip.startSeconds - near))[0];
+      }
+      targets = [at!];
+    }
+    const amount = new RegExp(TIME).exec(text.replace(new RegExp(`\\bat (?:about )?${TIME}`), ' ').replace(/@\d+@/g, ' '))?.[0];
+    const wanted = Math.min(5, Math.max(0.05, amount ? this.parseTime(amount) : DEFAULT_TRANSITION_SECONDS));
+    return {
+      summary: `Adds ${labelOf(TRANSITIONS, id)} ${targets.length === 1 ? `at ${seconds(targets[0]!.clip.startSeconds)}, going into "${this.nameOf(targets[0]!.clip)}"` : `at ${plural(targets.length, 'cut')}`}.`,
+      actions: this.setEffects(targets, (clip) => {
+        const before = cuts.find((item) => item.clip.id === clip.id)!;
+        const room = Math.min(clip.durationSeconds, this.clipBefore(before.track, clip)!.durationSeconds);
+        return { transitionIn: { id, seconds: Math.max(0.05, Math.min(wanted, room)) } };
+      }),
+    };
+  }
+
+  private fade(text: string, removes: boolean): TimelinePlan {
+    if (/\b(?:audio|music|sound|voice|volume)\b/.test(text))
+      throw new EditRequestError('Select the sound and set its fades in the Inspector. I can fade pictures from and to black.');
+    const out = /\bfad(?:e|es|ing)\b.*\b(?:out|to black)\b/.test(text);
+    const into = /\bfad(?:e|es|ing)\b.*\b(?:in|from black)\b/.test(text);
+    const picked = this.namedClip(text) ?? this.selected();
+    const main = [...this.needMainTrack().clips].sort((a, b) => a.startSeconds - b.startSeconds);
+    if (main.length === 0) throw new EditRequestError('There are no clips on the timeline yet. Add one first.');
+    const target = (first: boolean): Placed => picked ?? { track: this.unlocked(this.needMainTrack()), clip: first ? main[0]! : main.at(-1)! };
+    if (!out && !into && !removes) throw new EditRequestError('Say "fade in" or "fade out".');
+    const amount = new RegExp(TIME).exec(text.replace(/@\d+@/g, ' '))?.[0];
+    const patches = new Map<string, { target: Placed; effects: EffectsPatch }>();
+    const put = (at: Placed, effects: EffectsPatch) => {
+      if (at.track.kind !== 'VIDEO') throw new EditRequestError('That needs a video or image clip. The selected clip is audio.');
+      this.unlocked(at.track);
+      patches.set(at.clip.id, { target: at, effects: { ...patches.get(at.clip.id)?.effects, ...effects } });
+    };
+    const length = (clip: TimelineClip) => Math.max(0.05, Math.min(10, clip.durationSeconds / 2, amount ? this.parseTime(amount) : 1));
+    if (into || (removes && !out)) put(target(true), { fadeInSeconds: removes ? null : length(target(true).clip) });
+    if (out || (removes && !into)) put(target(false), { fadeOutSeconds: removes ? null : length(target(false).clip) });
+    const how = [into ? 'in from black' : '', out ? 'out to black' : ''].filter(Boolean).join(' and ');
+    return {
+      summary: removes ? 'Removes the fade.' : `Fades the picture ${how}.`,
+      actions: [...patches.values()].map(({ target: { clip }, effects }) => ({ type: 'SetEffects', clipId: clip.id, effects })),
+    };
+  }
+
+  private motion(text: string, removes: boolean): TimelinePlan {
+    if (/\b(?:face|person|subject|speaker|him|her|them|eyes?)\b/.test(text))
+      throw new EditRequestError('I cannot find people in the picture. I can zoom slowly into the middle of it.');
+    const targets = this.effectTargets(text);
+    if (removes) {
+      const moving = targets.filter(({ clip }) => clip.effects?.motion);
+      if (moving.length === 0) throw new EditRequestError('There is no movement on that clip.');
+      return { summary: `Takes the movement off ${this.these(moving)}.`, actions: this.setEffects(moving, () => ({ motion: null })) };
+    }
+    const id = motionsIn(text)[0] ?? (/\bzoom\w*\b|\bken burns\b/.test(text) ? (/\bout\b/.test(text) ? 'zoom_out' : 'zoom_in') : undefined);
+    if (!id) throw new EditRequestError(`Say which movement. I know ${someLabels(MOTIONS, MOTIONS.length)}.`);
+    return { summary: `Gives ${this.these(targets)} the movement "${labelOf(MOTIONS, id)}".`, actions: this.setEffects(targets, () => ({ motion: id })) };
+  }
+
+  private pictureEffect(text: string, removes: boolean): TimelinePlan {
+    const ids = effectsIn(text);
+    // "Remove the green screen" means: take the green out of the picture.
+    const key = ids.find(isKey);
+    if (key) {
+      const [target] = this.effectTargets(text);
+      const below = this.timeline.tracks.some((track) => track.id !== target!.track.id && track.kind === 'VIDEO' && track.sortIndex < target!.track.sortIndex && this.overlapping(track, target!.clip.startSeconds, clipEnd(target!.clip)));
+      if (!below) throw new EditRequestError('Put the clip on a track above the new background first. Then I can take the color out.');
+      return {
+        summary: `Takes the ${key === 'key_green' ? 'green' : 'blue'} out of "${this.nameOf(target!.clip)}", so what is below it shows.`,
+        actions: this.setEffects([target!], (clip) => ({
+          layout: clip.effects?.layout ?? { x: 0.5, y: 0.5, scale: 1 },
+          videoEffects: [...(clip.effects?.videoEffects ?? []).filter((item) => !isKey(item.id)), { id: key, amount: 0.5 }],
+        })),
+      };
+    }
+    const targets = this.effectTargets(text);
+    const now = (clip: TimelineClip) => this.videoEffects.get(clip.id) ?? clip.effects?.videoEffects ?? [];
+    if (removes || /^(?:please )?no\b/.test(text)) {
+      const having = targets.filter(({ clip }) => now(clip).some((item) => ids.length === 0 || ids.includes(item.id)));
+      if (having.length === 0) throw new EditRequestError('There is no effect like that on the clip.');
+      return {
+        summary: `Takes ${ids.length > 0 ? ids.map((id) => labelOf(VIDEO_EFFECTS, id)).join(', ') : 'the effects'} off ${this.these(having)}.`,
+        actions: this.setEffects(having, (clip) => {
+          const rest = ids.length === 0 ? [] : now(clip).filter((item) => !ids.includes(item.id));
+          this.videoEffects.set(clip.id, rest);
+          return { videoEffects: rest.length > 0 ? rest : null };
+        }),
+      };
+    }
+    if (ids.length === 0) throw new EditRequestError(`Say which effect. I know ${someLabels(VIDEO_EFFECTS, VIDEO_EFFECTS.length)}.`);
+    if (targets.some(({ clip }) => clip.effects?.layout) && ids.some((id) => id !== 'split'))
+      throw new EditRequestError('That effect fills the whole frame, so it does not work on a picture on top.');
+    return {
+      summary: `Adds ${ids.map((id) => labelOf(VIDEO_EFFECTS, id)).join(', ')} to ${this.these(targets)}.`,
+      actions: this.setEffects(targets, (clip) => {
+        const next = [...now(clip).filter((item) => !ids.includes(item.id)), ...ids.map((id) => ({ id, amount: VIDEO_EFFECTS.find((item) => item.id === id)!.amount }))];
+        this.videoEffects.set(clip.id, next);
+        return { videoEffects: next };
+      }),
+    };
+  }
+
+  private onTop(text: string, removes: boolean): TimelinePlan {
+    const asset = this.mentionedIn(text)[0];
+    const placed = asset && this.placed().some(({ clip }) => clip.assetId === asset.id);
+    if (!asset || placed) {
+      const target = this.target(text);
+      this.unlocked(target.track);
+      const { clip, track } = target;
+      if (track.kind !== 'VIDEO') throw new EditRequestError('That needs a video or image clip. The selected clip is audio.');
+      if (removes) {
+        if (!clip.effects?.layout) throw new EditRequestError(`"${this.nameOf(clip)}" already fills the frame.`);
+        return { summary: `Makes "${this.nameOf(clip)}" fill the frame again.`, actions: this.setEffects([target], () => ({ layout: null })) };
+      }
+      const main = this.mainTrack();
+      if (track.id === main?.id)
+        throw new EditRequestError('That clip is on the main track, so there is nothing below it. Name a file to put on top, or move the clip to a track above.');
+      return { summary: `Shows "${this.nameOf(clip)}" as a smaller picture on top.`, actions: this.setEffects([target], () => ({ layout: layoutIn(text) })) };
+    }
+    if (removes) throw new EditRequestError(`"${asset.fileName}" is not on the timeline.`);
+    if (asset.kind === 'AUDIO') throw new EditRequestError(`"${asset.fileName}" has no picture.`);
+    const track = trackForRole(this.timeline, 'BROLL');
+    if (!track) throw new EditRequestError('This project has no B-roll track. Add a video track first.');
+    this.unlocked(track);
+    const end = trackEnd(this.needMainTrack());
+    if (end === 0) throw new EditRequestError('Add a main clip first, so the picture has something to go on top of.');
+    const span = this.spanFor(text, end, asset.kind === 'IMAGE' ? 3 : (assetLength(asset) ?? 3));
+    const duration = Math.min(span.duration, assetLength(asset) ?? Infinity);
+    const covered = this.overlapping(track, span.start, span.start + duration);
+    if (covered) throw new EditRequestError(`"${this.nameOf(covered)}" is already on ${track.name} at that time. Move the playhead to a free spot.`);
+    return {
+      summary: `Puts "${asset.fileName}" on top of the video from ${seconds(span.start)} to ${seconds(span.start + duration)}.`,
+      actions: [{ type: 'InsertOnTop', assetId: asset.id, startSeconds: span.start, inSeconds: 0, outSeconds: duration, layout: layoutIn(text.replace(/@\d+@/g, ' ')) }],
+    };
+  }
+
+  private textOnVideo(text: string, removes: boolean): TimelinePlan {
+    const texts = this.timeline.texts ?? [];
+    const said = /#(\d+)#/.exec(text)?.[1];
+    const words = said === undefined ? null : this.quotes[Number(said)]!;
+    if (removes) {
+      const at = this.range?.playheadSeconds ?? -1;
+      const all = /\b(?:all|every|everything)\b/.test(text);
+      const shown = texts.filter((item) => at >= item.startSeconds && at < item.startSeconds + item.durationSeconds);
+      const gone = words !== null ? texts.filter((item) => item.text.toLowerCase() === words.toLowerCase()) : all || texts.length === 1 ? texts : shown;
+      if (gone.length === 0) throw new EditRequestError(texts.length === 0 ? 'There is no text on the video.' : 'Move the playhead over the text to remove, or put its words in quotes.');
+      return { summary: `Removes ${gone.length === 1 ? `the text "${gone[0]!.text}"` : `${gone.length} texts`}.`, actions: gone.map((item) => ({ type: 'RemoveText', textId: item.id })) };
+    }
+    if (words === null) throw new EditRequestError('Put the words in quotes, for example: add the title "My day" at the top.');
+    if ((text.match(/#\d+#/g) ?? []).length > 1) throw new EditRequestError('Add one text at a time.');
+    if (words.length > 300) throw new EditRequestError('That text is too long. Use up to 300 letters.');
+    const end = timelineEnd(this.timeline);
+    if (end === 0) throw new EditRequestError('Put a video or picture on the timeline first.');
+    const { start, duration } = this.spanFor(text, end, 3);
+    return {
+      summary: `Adds the text "${words}" from ${seconds(start)} to ${seconds(start + duration)}.`,
+      actions: [{ type: 'AddText', startSeconds: start, durationSeconds: duration, text: words, style: textLookIn(text) }],
+    };
+  }
+
+  private sound(text: string, own: MapAsset[]): TimelinePlan {
+    const sounds: SoundEffect[] = [...new Set([...own.map((asset) => SOUND_EFFECTS.find((sound) => soundFileName(sound) === asset.fileName)!), ...soundsIn(text)])];
+    if (sounds.length === 0) throw new EditRequestError(`Say which sound, for example "add a whoosh". Some of them: ${someLabels(SOUND_EFFECTS)}.`);
+    const end = timelineEnd(this.timeline);
+    let times: number[];
+    if (/\b(?:every|each|all|between)\b.*\b(?:cuts?|clips?|transitions?)\b/.test(text)) {
+      const track = this.needMainTrack();
+      times = track.clips.filter((clip) => this.clipBefore(track, clip)).map((clip) => clip.startSeconds).sort((a, b) => a - b);
+      if (times.length === 0) throw new EditRequestError('There are no cuts on the timeline yet.');
+    } else {
+      times = [this.timeAt(text) ?? (/\b(?:start|beginning)\b/.test(text) ? 0 : /\bend\b/.test(text) ? -1 : this.playhead())];
+    }
+    const actions = sounds.flatMap((sound) =>
+      times.map((at): TimelineAction => ({ type: 'AddSound', soundId: sound.id, startSeconds: at >= 0 ? at : Math.max(0, end - sound.seconds) })),
+    );
+    const where = times.length > 1 ? `at ${plural(times.length, 'cut')}` : times[0]! < 0 ? 'at the end' : `at ${seconds(times[0]!)}`;
+    return { summary: `Adds ${sounds.map((sound) => sound.label).join(' and ')} ${where}.`, actions };
+  }
+
+  /** From where to where something new shows: a range, a time with a length, or from the playhead. */
+  private spanFor(text: string, end: number, usual: number): { start: number; duration: number } {
+    if (/\b(?:whole|entire|full) (?:video|time|timeline)\b|\bthroughout\b/.test(text)) return { start: 0, duration: end };
+    const range = this.findRange(text);
+    const length = new RegExp(`\\b(?:for|lasting) (${TIME})`).exec(text)?.[1];
+    const wanted = range ? range.end - range.start : length ? this.parseTime(length) : usual;
+    const place = /\b(?:at|in|near) the (?:very )?(start|beginning|end)\b/.exec(text)?.[1];
+    const start = range?.start ?? this.timeAt(text) ?? (place === 'end' ? Math.max(0, end - wanted) : place ? 0 : Math.min(this.playhead(), Math.max(0, end - wanted)));
+    if (start >= end - 0.1) throw new EditRequestError(`The video ends at ${seconds(end)}, before that time.`);
+    return { start, duration: Math.max(0.1, Math.min(wanted, end - start)) };
+  }
+
+  private setEffects(targets: Placed[], change: (clip: TimelineClip) => EffectsPatch): TimelineAction[] {
+    return targets.map(({ clip }) => ({ type: 'SetEffects', clipId: clip.id, effects: change(clip) }));
+  }
+
+  private these(targets: Placed[]): string {
+    return targets.length === 1 ? `"${this.nameOf(targets[0]!.clip)}"` : plural(targets.length, 'clip');
+  }
+
+  private clipBefore(track: TimelineTrack, clip: TimelineClip): TimelineClip | undefined {
+    return track.clips.find((item) => item.id !== clip.id && Math.abs(clipEnd(item) - clip.startSeconds) < 0.02);
+  }
 
   private removeSilences(text: string): TimelinePlan {
     if (/\b(?:add|insert|keep)\b/.test(text))
@@ -223,7 +538,8 @@ class Planner {
       throw new EditRequestError('There are no clips on the timeline yet. Add one first.');
     const track = this.unlocked(targets[0]!.track);
     const cuts = targets.flatMap(({ clip }) => {
-      const sourceEnd = clip.inPointSeconds + clip.durationSeconds;
+      const speed = clip.speed ?? 1;
+      const sourceEnd = clip.inPointSeconds + clip.durationSeconds * speed;
       return this.silencesOf(clip).flatMap((silence) => {
         // Keep a short breath next to speech; cut right up to the clip's own edges.
         const from =
@@ -231,8 +547,8 @@ class Planner {
             ? clip.inPointSeconds
             : silence.startSeconds + 0.1;
         const to = silence.endSeconds >= sourceEnd - 0.01 ? sourceEnd : silence.endSeconds - 0.1;
-        const start = Math.max(limit?.start ?? 0, clip.startSeconds + (from - clip.inPointSeconds));
-        const end = Math.min(limit?.end ?? Infinity, clip.startSeconds + (to - clip.inPointSeconds));
+        const start = Math.max(limit?.start ?? 0, clip.startSeconds + (from - clip.inPointSeconds) / speed);
+        const end = Math.min(limit?.end ?? Infinity, clip.startSeconds + (to - clip.inPointSeconds) / speed);
         const coversClip = end - start >= clip.durationSeconds - 0.05;
         return end - start >= 0.2 && !coversClip ? [{ start, end }] : [];
       });
@@ -387,9 +703,10 @@ class Planner {
         throw new EditRequestError(
           'I can only extend the end of a clip. Drag its left edge to extend the start.',
         );
+      const speed = clip.speed ?? 1;
       const length = still ? null : assetLength(this.assetOf(clip));
       const spare =
-        length === null ? Infinity : Math.max(0, length - clip.inPointSeconds - clip.durationSeconds);
+        length === null || speed === 0 ? Infinity : Math.max(0, (length - clip.inPointSeconds) / speed - clip.durationSeconds);
       if (-removed > spare + 0.001)
         throw new EditRequestError(`The source of ${name} has only ${seconds(spare)} left after the clip.`);
       const next = followers.sort((a, b) => a.startSeconds - b.startSeconds)[0];
@@ -409,7 +726,7 @@ class Planner {
       summary: `${change} ${name}, making it ${seconds(durationSeconds)} long.${gap}`,
       actions: [
         head && !still
-          ? { type: 'TrimClip', clipId: clip.id, inSeconds: clip.inPointSeconds + removed, durationSeconds }
+          ? { type: 'TrimClip', clipId: clip.id, inSeconds: clip.inPointSeconds + removed * (clip.speed ?? 1), durationSeconds }
           : { type: 'TrimClip', clipId: clip.id, durationSeconds },
       ],
     };
@@ -805,9 +1122,6 @@ class Planner {
         'I cannot find people in the picture. I can zoom to the centre, left, right, top or bottom.',
       );
     }
-    if (/\b(?:slow|slowly|gradual\w*|animated?|ken burns)\b/.test(text)) {
-      throw new EditRequestError('A zoom applies to the whole clip; animated zooms are not available.');
-    }
     const out = /\bzoom(?:ed)? out\b|\b(?:reset|remove|no)\b/.test(text);
     const times = /(\d+(?:\.\d+)?) ?(?:x|times)\b/.exec(text)?.[1];
     const percent = /(\bto )?(\d+(?:\.\d+)?) ?(?:%|percent)/.exec(text);
@@ -863,7 +1177,7 @@ class Planner {
 
   private silencesOf(clip: TimelineClip): { startSeconds: number; endSeconds: number }[] {
     const from = clip.inPointSeconds;
-    const to = from + clip.durationSeconds;
+    const to = from + clip.durationSeconds * (clip.speed ?? 1);
     return (this.assetOf(clip)?.index?.silenceRanges ?? [])
       .map((range) => ({
         startSeconds: Math.max(from, range.startSeconds),
@@ -1054,6 +1368,7 @@ class Planner {
   private display(text: string): string {
     return text
       .replace(/@(\d+)@/g, (_all, index: string) => this.mentioned[Number(index)]!.fileName)
+      .replace(/#(\d+)#/g, (_all, index: string) => `"${this.quotes[Number(index)]}"`)
       .replace(/\bbroll\b/g, 'B-roll')
       .slice(0, 120);
   }

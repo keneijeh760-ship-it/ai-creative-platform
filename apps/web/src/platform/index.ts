@@ -1,4 +1,5 @@
 import type { ClipEffects } from '@acp/contracts';
+import { bringSounds } from '../../../desktop/src/main/local-batch-sounds';
 import { LocalProjectContentStore } from '../../../desktop/src/main/local-project-content';
 import { LocalProjectStore } from '../../../desktop/src/main/local-projects';
 import { soundEffect } from '../../../../packages/media-local/src/sound-effects';
@@ -40,6 +41,17 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
   const open = (projectId: string) => locked(projectId, () => contents.open(projectId));
   const record = (projectId: string, asset: Parameters<typeof contentAsset>[0]) =>
     locked(projectId, () => contents.recordImportedAssets(projectId, [contentAsset(asset)]));
+
+  const addSound = async (projectId: string, soundId: string) => {
+    const sound = soundEffect(soundId);
+    if (!sound) throw new Error('That sound is not in this version.');
+    const file = await loadSound(sound).catch(() => {
+      throw new Error('That sound could not be loaded. Check the connection and try again.');
+    });
+    const asset = await media.adoptSound(projectId, file);
+    await locked(projectId, () => contents.recordImportedAssets(projectId, [contentAsset(asset)]));
+    return asset;
+  };
 
   return {
     kind: 'web',
@@ -85,7 +97,10 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
     setLocalTrackState: edit('setTrackState'),
     setLocalFrame: edit('setFrame'),
     setLocalVisuals: edit('setVisuals'),
-    applyLocalEditBatch: edit('applyBatch'),
+    applyLocalEditBatch: async (projectId, payload) => {
+      const batch = await bringSounds(payload, { open: () => open(projectId), addSound: (soundId) => addSound(projectId, soundId) });
+      return locked(projectId, () => contents.applyBatch(projectId, batch));
+    },
     // No `speech`: this version has no speech recognition, so captions can be corrected here but not made.
     captions: {
       set: edit('setCaptions'),
@@ -108,13 +123,9 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
       if (problem) onProblem(problem);
       return added;
     },
-    async addLocalSound(projectId, soundId) {
-      const sound = soundEffect(soundId);
-      if (!sound) throw new Error('That sound is not in this version.');
-      const file = await loadSound(sound).catch(() => {
-        throw new Error('That sound could not be loaded. Check the connection and try again.');
-      });
-      const asset = await media.adoptSound(projectId, file);
+    addLocalSound: addSound,
+    async addLocalRecording(projectId, { name, data }) {
+      const asset = await media.adoptRecording(projectId, new File([data], `${name}.wav`, { type: 'audio/wav' }));
       await locked(projectId, () => contents.recordImportedAssets(projectId, [contentAsset(asset)]));
       return asset;
     },
@@ -133,6 +144,12 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
     indexLocalMedia: (_projectId, assetId) => media.index(assetId),
     getLocalMediaIndex: (assetId) => media.existingIndex(assetId),
     getLocalWaveform: (_projectId, assetId) => media.waveform(assetId),
+    async cleanLocalSound(projectId, assetId) {
+      const asset = await media.cleanSound(projectId, assetId);
+      await locked(projectId, () => contents.recordImportedAssets(projectId, [contentAsset(asset)]));
+      return asset;
+    },
+    findLocalBeats: (_projectId, assetId) => media.beats(assetId),
 
     async renderLocalComposition(projectId, _revision, composition) {
       const { name } = await projects.get(projectId);

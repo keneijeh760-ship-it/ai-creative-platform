@@ -18,6 +18,9 @@ import { LicenceService } from './licence/licence-service';
 import { LocalMediaStore } from './local-media';
 import { type LocalContentAsset, LocalProjectContentStore } from './local-project-content';
 import { LocalProjectStore } from './local-projects';
+import { keepRecording, parseRecording } from './local-recordings';
+import { bringSounds } from './local-batch-sounds';
+import { parseBatchForSounds } from './local-edit-batch';
 import { keepSound } from './local-sounds';
 import { decodeUrlPath, localMediaError, parseFrameRequest, resolveInside, serveMediaFile } from './media-protocol';
 import { hardenSessions, hasOrigin } from './session-permissions';
@@ -61,6 +64,16 @@ let speech: SpeechSetup | null = null;
 const contentAsset = ({ id, kind, fileName, mimeType, sha256, durationSeconds, width, height }: LocalContentAsset): LocalContentAsset => ({
   id, kind, fileName, mimeType, sha256, durationSeconds, width, height,
 });
+
+async function addSound(projectId: string, soundId: unknown) {
+  if (!localMedia || !localContent) throw new Error('Local project content store not ready');
+  const sound = soundEffect(soundId);
+  if (!sound) throw new Error('That sound is not in this version.');
+  const file = await keepSound(sound, join(__dirname, '../sounds'), join(app.getPath('userData'), 'sounds'));
+  const [asset] = await localMedia.importPaths(projectId, [file]);
+  await localContent.recordImportedAssets(projectId, [contentAsset(asset!)]);
+  return asset!;
+}
 
 const isRendererUrl = (url: string): boolean => hasOrigin(url, rendererOrigin);
 
@@ -273,10 +286,21 @@ function registerIpc(): void {
     assertTrustedSender(event);
     if (!localMedia || !localContent) throw new Error('Local project content store not ready');
     const id = parseLocalProjectId(projectId);
-    const sound = soundEffect(soundId);
-    if (!sound) throw new Error('That sound is not in this version.');
     try {
-      const file = await keepSound(sound, join(__dirname, '../sounds'), join(app.getPath('userData'), 'sounds'));
+      return await addSound(id, soundId);
+    } catch (error) {
+      throw userFacingError(error);
+    }
+  });
+
+  handle(IPC.localProjectRecordingAdd, async (event, projectId: unknown, recording: unknown) => {
+    assertTrustedSender(event);
+    if (!localMedia || !localContent) throw new Error('Local project content store not ready');
+    const id = parseLocalProjectId(projectId);
+    try {
+      // The project has to be there first, so that no recording is left without one.
+      await localContent.open(id);
+      const file = await keepRecording(parseRecording(recording), join(app.getPath('userData'), 'recordings', id));
       const [asset] = await localMedia.importPaths(id, [file]);
       await localContent.recordImportedAssets(id, [contentAsset(asset!)]);
       return asset;
@@ -522,7 +546,10 @@ function registerIpc(): void {
     assertTrustedSender(event);
     if (!localContent) throw new Error('Local project content store not ready');
     try {
-      return parseLocalProjectContentView(await localContent.applyBatch(parseLocalProjectId(projectId), parseLocalEditInput(payload, 'ApplyEditBatch')));
+      const id = parseLocalProjectId(projectId);
+      const store = localContent;
+      const batch = await bringSounds(parseBatchForSounds(parseLocalEditInput(payload, 'ApplyEditBatch')), { open: () => store.open(id), addSound: (soundId) => addSound(id, soundId) });
+      return parseLocalProjectContentView(await store.applyBatch(id, batch));
     } catch (error) {
       throw userFacingError(error);
     }
@@ -541,6 +568,27 @@ function registerIpc(): void {
     assertTrustedSender(event);
     if (!localMedia) throw new Error('Local media store not ready');
     return localMedia.getWaveform(assertProjectId(projectId), assertAssetId(assetId));
+  });
+  handle(IPC.localMediaClean, async (event, projectId: unknown, assetId: unknown) => {
+    assertTrustedSender(event);
+    if (!localMedia || !localContent) throw new Error('Local media store not ready');
+    const id = assertProjectId(projectId);
+    try {
+      const asset = await localMedia.cleanSound(id, assertAssetId(assetId), join(app.getPath('userData'), 'recordings', id));
+      await localContent.recordImportedAssets(id, [contentAsset(asset)]);
+      return asset;
+    } catch (error) {
+      throw userFacingError(error);
+    }
+  });
+  handle(IPC.localMediaBeats, async (event, projectId: unknown, assetId: unknown) => {
+    assertTrustedSender(event);
+    if (!localMedia) throw new Error('Local media store not ready');
+    try {
+      return await localMedia.findBeats(assertProjectId(projectId), assertAssetId(assetId));
+    } catch (error) {
+      throw userFacingError(error);
+    }
   });
 }
 
@@ -640,7 +688,7 @@ async function start(): Promise<void> {
   localMedia.setProjectContext({ content: (id) => localContent!.open(id), name: async (id) => (await localProjects!.get(id)).name });
   const licence = new LicenceService({ file: new LicenceFile(join(userData, 'licence.bin'), safeStorage), serverUrl: config.aiServerUrl, openExternal: (url) => shell.openExternal(url) });
   await licence.load();
-  const agentSetup = await createAgentService({ userData, media: localMedia, content: localContent, window: () => mainWindow, licence, aiServerUrl: config.aiServerUrl });
+  const agentSetup = await createAgentService({ userData, media: localMedia, content: localContent, addSound, window: () => mainWindow, licence, aiServerUrl: config.aiServerUrl });
   agents = agentSetup;
   localMedia.setDirectorOptions(
     { model: agentSetup.directorModel, prepareFrame },

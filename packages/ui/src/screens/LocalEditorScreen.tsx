@@ -38,6 +38,8 @@ import { useTimelineActions } from '../editor/useTimelineActions';
 import { type FrameChange, Viewer, type ViewerMode } from '../editor/Viewer';
 import { describeError } from '../errors';
 import { useSession } from '../session';
+import { useVoiceover } from '../voice/useVoiceover';
+import { VoiceoverBar } from '../voice/VoiceoverBar';
 
 const STILL_FALLBACK_SECONDS = 3;
 const NO_ASSETS: LocalMediaAsset[] = [];
@@ -214,6 +216,31 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
     },
     [clock, commands, composition, fps, place],
   );
+  /** On the voiceover track where it was said, or on a new one when another recording is there already. */
+  const saveVoiceover = useCallback(
+    async (recording: Uint8Array<ArrayBuffer>, at: number, seconds: number) => {
+      const taken = assets.map((asset) => /^Voiceover (\d+)/.exec(asset.fileName)?.[1]).map(Number);
+      const asset = await commands.addRecording(`Voiceover ${Math.max(0, ...taken.filter(Number.isFinite)) + 1}`, recording);
+      const free = (tracks: readonly TrackView[]) =>
+        tracks.find(
+          (track) =>
+            track.kind === 'AUDIO' &&
+            track.name === 'Voiceover' &&
+            !track.locked &&
+            Math.abs(nearestFreeStart(trackSpans(track, new Set()), at, asset.durationSeconds ?? seconds) - at) < 0.5 / fps,
+        );
+      const track = free(composition?.tracks ?? []) ?? free((await commands.addVoiceTrack())?.composition.tracks ?? []);
+      if (track) await place(asset, null, { trackId: track.id, start: at });
+      setNotice(track ? 'Voiceover added to the timeline.' : 'Voiceover saved with your media.');
+    },
+    [assets, commands, composition, fps, place],
+  );
+  const voiceover = useVoiceover({ clock, inBrowser: platform.kind === 'web', save: saveVoiceover });
+  const { start: startVoiceover } = voiceover;
+  const recordVoiceover = useCallback(() => {
+    setMode('program');
+    startVoiceover();
+  }, [startVoiceover]);
   const dropAsset = useCallback(
     (asset: LocalMediaAsset, trackId: string, start: number) => void place(asset, null, { trackId, start }),
     [place],
@@ -369,6 +396,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
                 onDragAsset={onDrag}
                 onAddSound={addSound}
                 visuals={visuals}
+                voiceover={platform.addLocalRecording ? { ...voiceover, start: recordVoiceover } : null}
               />
               <Resizer
                 label="Resize media panel"
@@ -463,6 +491,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
           onSnap={setSnap}
           onSelect={select}
           onDropAsset={dropAsset}
+          onNotice={setNotice}
           visuals={visuals}
         />
       </main>
@@ -525,6 +554,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
           </button>
         </div>
       ) : null}
+      <VoiceoverBar voiceover={voiceover} />
       {dialog === 'export' ? (
         <ExportDialog
           composition={composition}

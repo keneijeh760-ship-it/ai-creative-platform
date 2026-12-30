@@ -1,5 +1,9 @@
 import { sha256 } from '@noble/hashes/sha2.js';
-import { AudioSampleSink, CanvasSink } from 'mediabunny';
+import { AudioSampleSink, CanvasSink, type InputAudioTrack } from 'mediabunny';
+import { BeatFinder, type Beats, MAX_BEAT_SECONDS } from '../../../../packages/media-local/src/beats';
+import { Denoiser, MAX_CLEAN_SECONDS } from '../../../../packages/media-local/src/denoise';
+import { toPcm16, wavHeader } from '../../../../packages/media-local/src/wav';
+import { toStereo } from './audio-dsp';
 import { openMedia, pictureTrack, probeFile } from './media-file';
 import type { FrameSamples, Task, TaskResults, WorkerReply } from './protocol';
 import { render } from './render';
@@ -51,22 +55,70 @@ async function frames({ file, durationSeconds }: Extract<Task, { type: 'frames' 
   return samples;
 }
 
+/** Every block of a soundtrack in order, with the time of its first frame. */
+async function* sound(track: InputAudioTrack, until = Infinity): AsyncGenerator<[Float32Array[], number]> {
+  for await (const sample of new AudioSampleSink(track).samples(undefined, until)) {
+    const channels = Array.from({ length: sample.numberOfChannels }, (_, planeIndex) => {
+      const data = new Float32Array(sample.numberOfFrames);
+      sample.copyTo(data, { planeIndex, format: 'f32-planar' });
+      return data;
+    });
+    const { timestamp } = sample;
+    sample.close();
+    yield [channels, timestamp];
+  }
+}
+
 async function analyse({ file }: Extract<Task, { type: 'analyse' }>): Promise<AudioAnalysis | null> {
   using input = openMedia(file);
   const track = await input.getPrimaryAudioTrack();
   if (!track) return null;
   const [duration, rate] = await Promise.all([input.computeDuration(), track.getSampleRate()]);
   const analyser = new AudioAnalyser(rate);
-  for await (const sample of new AudioSampleSink(track).samples()) {
-    const channels = Array.from({ length: sample.numberOfChannels }, (_, planeIndex) => {
-      const data = new Float32Array(sample.numberOfFrames);
-      sample.copyTo(data, { planeIndex, format: 'f32-planar' });
-      return data;
-    });
-    analyser.add(channels, sample.timestamp);
-    sample.close();
-  }
+  for await (const [channels, time] of sound(track)) analyser.add(channels, time);
   return analyser.finish(duration);
+}
+
+async function beats({ file }: Extract<Task, { type: 'beats' }>): Promise<Beats | null> {
+  using input = openMedia(file);
+  const track = await input.getPrimaryAudioTrack();
+  if (!track) return null;
+  const finder = new BeatFinder(await track.getSampleRate());
+  for await (const [channels, time] of sound(track, MAX_BEAT_SECONDS)) finder.add(channels, time);
+  return finder.finish();
+}
+
+/** Same length and times as the source, at its own sample rate. */
+async function clean({ file }: Extract<Task, { type: 'clean' }>): Promise<Blob | null> {
+  using input = openMedia(file);
+  const track = await input.getPrimaryAudioTrack();
+  if (!track) return null;
+  const [duration, rate, count] = await Promise.all([input.computeDuration(), track.getSampleRate(), track.getNumberOfChannels()]);
+  if (duration > MAX_CLEAN_SECONDS) throw new Error('Noise can be removed from files of up to one hour. Split the file first.');
+  const channels = count === 1 ? 1 : 2;
+  const denoiser = new Denoiser(rate, channels);
+  const parts: Blob[] = [];
+  let frames = 0;
+  const keep = (sound: Float32Array[]) => {
+    frames += sound[0]!.length;
+    parts.push(new Blob([toPcm16(sound)]));
+  };
+  let received = 0;
+  for await (const [block, time] of sound(track)) {
+    const first = Math.round(time * rate);
+    if (first > received + 1) {
+      keep(denoiser.process(Array.from({ length: channels }, () => new Float32Array(first - received))));
+      received = first;
+    }
+    // Encoders put a little sound before the start, which no player plays.
+    const early = first < 0 ? Math.min(-first, block[0]!.length) : 0;
+    const pair = (channels === 1 ? [block[0]!] : toStereo(block)).map((channel) => channel.subarray(early));
+    keep(denoiser.process(pair));
+    received += pair[0]!.length;
+    progress(Math.min(99, Math.floor((time / duration) * 100)));
+  }
+  keep(denoiser.flush());
+  return frames === 0 ? null : new Blob([wavHeader(channels, rate, frames), ...parts]);
 }
 
 const run = (task: Task): Promise<TaskResults[Task['type']]> => {
@@ -79,6 +131,10 @@ const run = (task: Task): Promise<TaskResults[Task['type']]> => {
       return frames(task);
     case 'analyse':
       return analyse(task);
+    case 'beats':
+      return beats(task);
+    case 'clean':
+      return clean(task);
     case 'render':
       return render(task, progress);
   }

@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileComposition, type CompositionClipSnapshot, type CompositionTitle, type CompositionTrackSnapshot, planRenderSections } from './compile-composition';
 import { runBinary, runFfmpeg } from './ffmpeg';
 import { softwareH264Args } from './native-engine';
-import { cubeFile, ease, fadeAt, FILTERS, lookMatrix, MOTIONS, motionAt, placeAt, screenKey, TRANSITIONS, vignetteAt, vignetteStops } from './visual-effects';
+import { BLENDS, cubeFile, ease, fadeAt, FILTERS, flashesAt, layoutAt, lookMatrix, maskPicture, MASKS, MOTIONS, motionAt, placeAt, screenKey, TRANSITIONS, vignetteAt, vignetteStops } from './visual-effects';
 
 const WIDTH = 160;
 const HEIGHT = 90;
@@ -33,14 +33,22 @@ async function render(name: string, tracks: CompositionTrackSnapshot[], titles: 
   return outFile;
 }
 
+/** Every frame of a file. It is read once, because starting FFmpeg for each frame takes minutes on a busy computer. */
+const frames = new Map<string, Promise<Buffer>>();
+function framesOf(file: string): Promise<Buffer> {
+  const known = frames.get(file) ?? runBinary('ffmpeg', ['-v', 'error', '-i', file, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 2 ** 28 }).then(({ stdout }) => stdout);
+  frames.set(file, known);
+  return known;
+}
+
 /** Colours at places in one frame, given as shares of the frame. */
 async function pixels(file: string, frame: number, ...places: [number, number][]): Promise<number[][]> {
-  const args = ['-v', 'error', '-i', file, '-vf', `select=eq(n\\,${frame})`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'];
-  const { stdout } = await runBinary('ffmpeg', args);
-  expect(stdout.length).toBe(WIDTH * HEIGHT * 3);
+  const size = WIDTH * HEIGHT * 3;
+  const picture = (await framesOf(file)).subarray(frame * size, (frame + 1) * size);
+  expect(picture.length).toBe(size);
   return places.map(([x, y]) => {
     const at = (Math.floor(y * HEIGHT) * WIDTH + Math.floor(x * WIDTH)) * 3;
-    return [...stdout.subarray(at, at + 3)];
+    return [...picture.subarray(at, at + 3)];
   });
 }
 const near = (actual: number[], wanted: number[], by = 14) => {
@@ -51,7 +59,7 @@ const RED = [200, 40, 40];
 const BLUE = [40, 40, 200];
 const BLACK = [0, 0, 0];
 
-describe('effects in the FFmpeg export', { timeout: 60_000 }, () => {
+describe('effects in the FFmpeg export', { timeout: 180_000 }, () => {
   beforeAll(async () => {
     root = await fs.mkdtemp(join(tmpdir(), 'acp-effects-'));
     const encode = [...(await softwareH264Args()), '-pix_fmt', 'yuv420p'];
@@ -99,8 +107,8 @@ describe('effects in the FFmpeg export', { timeout: 60_000 }, () => {
         const during = await pixels(file, 19, ...places);
         places.forEach(([x, y], i) => {
           if (transition.dip) {
-            const level = transition.dip === '#ffffff' ? 255 : 0;
-            near(during[i]!, RED.map((v) => v + (level - v) * 2 * p), 30);
+            const level = [1, 3, 5].map((at) => Number.parseInt(transition.dip!.slice(at, at + 2), 16));
+            near(during[i]!, RED.map((v, c) => v + (level[c]! - v) * 2 * p), 30);
             return;
           }
           const inside = (move: ReturnType<typeof placeAt>) => {
@@ -116,6 +124,33 @@ describe('effects in the FFmpeg export', { timeout: 60_000 }, () => {
     }));
   });
 
+  it('moves on exactly the frame the preview does', async () => {
+    const file = await render('exact', [
+      { kind: 'VIDEO', clips: [clip('red', 0, 0.5), clip('blue', 0.5, 0.6, { transitionIn: { id: 'slide_left', seconds: 0.4 } })] },
+    ]);
+    const row = Array.from({ length: WIDTH }, (_, i): [number, number] => [(i + 0.5) / WIDTH, 0.5]);
+    for (const step of [2, 4, 6, 9]) {
+      const edge = (await pixels(file, 15 + step, ...row)).findIndex(([r, , b]) => b! > r!);
+      expect(Math.abs(edge - WIDTH * placeAt({ x: [1, 0] }, step / 12).x), `frame ${step}`).toBeLessThan(2);
+    }
+  });
+
+  it('flashes and punches in at the same moments as the preview', async () => {
+    const flashes = [{ id: 'flash_beat', amount: 0.8 }, { id: 'flash_black', amount: 0.5 }];
+    const file = await render('flash', [
+      { kind: 'VIDEO', clips: [clip('red', 0, 1.6, { videoEffects: flashes }), clip('narrow', 1.6, 1.4, { motion: 'zoom_beat' })] },
+    ], [], 1);
+    for (const frame of [0, 1, 3, 8, 20, 30, 31, 35, 44]) {
+      const wanted = flashesAt(flashes, frame / 30).reduce((under, { color, opacity }) => under.map((v) => v + ((color === '#ffffff' ? 255 : 0) - v) * opacity), RED);
+      near((await pixels(file, frame, [0.5, 0.5]))[0]!, wanted, 12);
+    }
+    const row = Array.from({ length: WIDTH }, (_, i): [number, number] => [(i + 0.5) / WIDTH, 0.5]);
+    for (const step of [0, 1, 2, 5, 20, 31, 33]) {
+      const wide = (await pixels(file, 48 + step, ...row)).filter(([, , b]) => b! > 100).length;
+      expect(Math.abs(wide - 40 * motionAt(MOTIONS.find(({ id }) => id === 'zoom_beat')!, step / 30, 1.4).scale), `frame ${step}`).toBeLessThan(2.1);
+    }
+  });
+
   it('draws a picture on top with its place, size and see-through parts', async () => {
     const file = await render('layers', [
       { kind: 'VIDEO', sortIndex: 0, clips: [clip('red', 0, 1)] },
@@ -129,6 +164,55 @@ describe('effects in the FFmpeg export', { timeout: 60_000 }, () => {
     const [mirrored, mixed] = await pixels(file, 25, [0.18, 0.5], [0.33, 0.5]);
     near(mirrored!, RED);
     near(mixed!, RED.map((v) => (v + 255) / 2), 20);
+  });
+
+  it('mixes a picture with what is below as a browser does', async () => {
+    const formula: Record<string, (under: number, over: number) => number> = {
+      multiply: (b, s) => b * s,
+      screen: (b, s) => b + s - b * s,
+      add: (b, s) => Math.min(1, b + s),
+      overlay: (b, s) => (b <= 0.5 ? 2 * b * s : 1 - 2 * (1 - b) * (1 - s)),
+      hard_light: (b, s) => (s <= 0.5 ? 2 * b * s : 1 - 2 * (1 - b) * (1 - s)),
+    };
+    const opacity = 0.6;
+    const layout = { x: 0.5, y: 0.5, scale: 0.5, opacity };
+    const file = await render('blend', [
+      { kind: 'VIDEO', sortIndex: 0, clips: [clip('red', 0, 1.2)] },
+      { kind: 'VIDEO', sortIndex: 1, clips: BLENDS.map(({ id }, i) => clip('blue', i * 0.2, 0.2, { layout, blend: id })) },
+    ]);
+    for (const [i, { id }] of BLENDS.entries()) {
+      const [mixed, outside] = await pixels(file, i * 6 + 3, [0.5, 0.5], [0.1, 0.5]);
+      near(outside!, RED);
+      // Adding lays the see-through picture on black first, as canvas and CSS do.
+      const wanted = RED.map((b, c) => (id === 'add' ? Math.min(255, b + BLUE[c]! * opacity) : b + (255 * formula[id]!(b / 255, BLUE[c]! / 255) - b) * opacity));
+      // So small a video loses up to 10 levels to compression, also without mixing.
+      near(mixed!, wanted, 20);
+    }
+    near((await pixels(file, 33, [0.5, 0.5]))[0]!, RED);
+  });
+
+  it('shows only what is inside the shape of a mask', async () => {
+    const layout = { x: 0.5, y: 0.5, scale: 1, flipX: true };
+    const masks = [...MASKS.map(({ id }) => ({ id, x: 0.4, y: 0.5, size: 0.8 })), { id: 'circle', x: 0.4, y: 0.5, size: 0.8, invert: true, feather: 0.6 }];
+    const file = await render('masks', [
+      { kind: 'VIDEO', sortIndex: 0, clips: [clip('red', 0, 1.6)] },
+      { kind: 'VIDEO', sortIndex: 1, clips: masks.map((mask, i) => clip('blue', i * 0.2, 0.2, { layout, mask })) },
+    ]);
+    const places = Array.from({ length: 160 }, (_, i): [number, number] => [((i % 16) + 0.5) / 16, (Math.floor(i / 16) + 0.5) / 10]);
+    for (const [i, mask] of masks.entries()) {
+      const shape = maskPicture(mask, { width: 160, height: 90 }, layout)!;
+      const shown = await pixels(file, i * 6 + 3, ...places);
+      let [inside, outside] = [0, 0];
+      places.forEach(([x, y], n) => {
+        const around = [-0.028, 0, 0.028].flatMap((dx) => [-0.045, 0, 0.045].map((dy) => shape.alpha[Math.floor((y + dy) * shape.height) * shape.width + Math.floor((x + dx) * shape.width)]! / 255));
+        // Colours of a video are stored for two by two pixels, so the edge itself is not exact.
+        if (Math.max(...around) - Math.min(...around) > 0.15) return;
+        if (around[4]! > 0.5) inside += 1;
+        else outside += 1;
+        near(shown[n]!, RED.map((v, c) => v + (BLUE[c]! - v) * around[4]!), 24);
+      });
+      expect(Math.min(inside, outside), mask.id).toBeGreaterThan(5);
+    }
   });
 
   it('fades picture and sound, darkens edges and adds bars', async () => {
@@ -185,6 +269,34 @@ describe('effects in the FFmpeg export', { timeout: 60_000 }, () => {
     near(middle!, BLUE);
   });
 
+  it('moves, resizes and fades a picture between its keyframes', async () => {
+    const keys = [
+      { at: 0.1, x: 0.2, y: 0.3, scale: 0.2, opacity: 0.2 },
+      { at: 0.6, x: 0.7, y: 0.5, scale: 0.6, opacity: 1 },
+      { at: 0.9, x: 0.4, y: 0.6, scale: 0.6, opacity: 0.5 },
+    ];
+    const layout = { x: 0.5, y: 0.5, scale: 1, opacity: 1, flipX: true };
+    for (const limit of [undefined, 1]) {
+      const file = await render(`keys-${limit ?? 'whole'}`, [
+        { kind: 'VIDEO', clips: [clip('red', 0.2, 1, { layout, keyframes: keys })] },
+        { kind: 'VIDEO', role: 'BROLL', sortIndex: 1, clips: [clip('narrow', 0, 0.1), clip('narrow', 0.8, 0.1, { layout: { x: 0, y: 0, scale: 0.02 } })] },
+      ], [], limit);
+      for (const frame of [6, 9, 12, 16, 24, 29, 35]) {
+        const at = layoutAt(layout, keys, (frame - 6) / 30);
+        const wanted = [at.x, at.y, at.scale, at.scale];
+        const row = await pixels(file, frame, ...Array.from({ length: WIDTH }, (_, i): [number, number] => [(i + 0.5) / WIDTH, at.y]));
+        const column = await pixels(file, frame, ...Array.from({ length: HEIGHT }, (_, i): [number, number] => [at.x, (i + 0.5) / HEIGHT]));
+        const level = RED[0]! * at.opacity;
+        const box = [row, column].map((line) => {
+          const inside = line.flatMap(([r], i) => (r! > level / 2 ? [i] : []));
+          return { middle: (inside[0]! + inside.at(-1)! + 1) / 2 / line.length, size: inside.length / line.length };
+        });
+        [box[0]!.middle, box[1]!.middle, box[0]!.size, box[1]!.size].forEach((value, i) => expect(Math.abs(value - wanted[i]!), `frame ${frame}, value ${i}`).toBeLessThan(0.025));
+        near((await pixels(file, frame, [at.x, at.y]))[0]!, RED.map((value) => value * at.opacity), 10);
+      }
+    }
+  });
+
   it('calculates the screen key in step with the FFmpeg filter', () => {
     for (const id of ['key_green', 'key_blue']) {
       const key = screenKey([{ id, amount: 0.5 }])!;
@@ -194,6 +306,45 @@ describe('effects in the FFmpeg export', { timeout: 60_000 }, () => {
       expect(opacity(id === 'key_green' ? [0.1, 0.2, 0.7] : [0.1, 0.7, 0.2])).toBe(1);
     }
     expect(screenKey([{ id: 'blur', amount: 1 }])).toBeNull();
+  });
+
+  it('plays a clip faster and slower, holds a frame, and keeps the pitch and length of its sound', async () => {
+    // A bar moves one tenth of the width every 6 frames, so its place tells which source frame is shown.
+    paths.ramp = join(root, 'ramp.mp4');
+    const bar = "color=c=black:s=160x90:r=30:d=4,format=gbrp,geq=r='if(lt(abs(X-floor(N/6)*8-4),4),255,0)':g=0:b=0";
+    await runFfmpeg(['-y', '-f', 'lavfi', '-i', bar, '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4:sample_rate=44100,volume=4', ...(await softwareH264Args()), '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', paths.ramp]);
+    const step = async (file: string, frame: number) => {
+      const row = await pixels(file, frame, ...Array.from({ length: 20 }, (_, i): [number, number] => [(i * 8 + 4) / 160, 0.5]));
+      return row.findIndex(([r]) => r! > 120);
+    };
+    const pitch = async (file: string, from: number, seconds: number) => {
+      const { stdout } = await runBinary('ffmpeg', ['-v', 'error', '-ss', String(from), '-t', String(seconds), '-i', file, '-map', '0:a:0', '-ac', '1', '-ar', '48000', '-f', 's16le', '-']);
+      const samples = new Int16Array(stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + stdout.byteLength - (stdout.byteLength % 2)));
+      let turns = 0;
+      for (let i = 1; i < samples.length; i++) if (samples[i - 1]! < 0 && samples[i]! >= 0) turns += 1;
+      return { hertz: turns / (samples.length / 48_000), peak: samples.reduce((max, value) => Math.max(max, Math.abs(value)), 0) };
+    };
+    const shown = (inPoint: number, speed: number, frame: number) => Math.floor(Math.floor(inPoint * 30 + frame * speed + 1e-6) / 6);
+    const parts = [
+      { start: 0, length: 1, inPoint: 0, speed: 2 },
+      { start: 1, length: 2, inPoint: 1, speed: 0.5 },
+      { start: 3, length: 0.5, inPoint: 1.5, speed: 0 },
+      { start: 3.5, length: 0.9, inPoint: 0.2, speed: 4 },
+      { start: 4.4, length: 1, inPoint: 0.4, speed: 0.25 },
+    ];
+    for (const limit of [undefined, 2]) {
+      const file = await render(`speed-${limit ?? 'whole'}`, [{ kind: 'VIDEO', clips: parts.map((part) => clip('ramp', part.start, part.length, { inPointSeconds: part.inPoint, speed: part.speed })) }], [], limit);
+      for (const { start, length, inPoint, speed } of parts) {
+        const count = Math.round(length * 30);
+        for (const frame of [0, Math.floor(count / 3), count - 1]) expect(await step(file, Math.round(start * 30) + frame), `${speed}x, frame ${frame}`).toBe(shown(inPoint, speed, frame));
+        const { hertz, peak } = await pitch(file, start + 0.1, length - 0.2);
+        if (speed === 0) expect(peak).toBeLessThan(400);
+        else {
+          expect(Math.abs(hertz - 440), `pitch at ${speed}x`).toBeLessThan(6);
+          expect(peak).toBeGreaterThan(8000);
+        }
+      }
+    }
   });
 
   it('renders every movement', async () => {

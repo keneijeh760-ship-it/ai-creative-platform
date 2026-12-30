@@ -9,7 +9,7 @@ export const SNAP_RELEASE_PX = 12;
 
 export interface SnapTarget {
   time: number;
-  kind: 'origin' | 'playhead' | 'clip-start' | 'clip-end' | 'boundary';
+  kind: 'origin' | 'playhead' | 'clip-start' | 'clip-end' | 'boundary' | 'beat';
 }
 
 export interface SnapResult {

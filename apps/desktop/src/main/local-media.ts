@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, parse, resolve } from 'node:path';
 import {
   identitiesMatch,
   identityIsConfident,
@@ -26,11 +26,14 @@ import {
   type LocalEditProposal,
   type MediaIndex,
   type ProjectMediaMap,
+  type Beats,
   detectSilence,
+  findBeats,
   fitWordsToSound,
   transcribe,
   type TranscriptWord,
   type WaveformPeaks,
+  writeCleanSound,
 } from '@acp/media-local';
 import type { CompositionView } from '@acp/contracts';
 import { userFacingError } from './ipc-validation';
@@ -226,6 +229,7 @@ export class LocalMediaStore {
   private transcriptQueue: Promise<unknown> = Promise.resolve();
   private readonly waveforms = new Map<string, Promise<WaveformPeaks | null>>();
   private readonly waveformQueue: Array<() => void> = [];
+  private readonly cleaning = new Map<string, Promise<void>>();
   private waveformJobs = 0;
   private proxyQueue: Promise<void> = Promise.resolve();
   /** Every running piece of FFmpeg or model work, so quitting can stop all of it. */
@@ -628,6 +632,48 @@ export class LocalMediaStore {
     return waveform && { assetId, ...waveform };
   }
 
+  async findBeats(projectId: string, assetId: string): Promise<Beats | null> {
+    const asset = await this.binding(projectId, assetId);
+    if (asset.kind === 'IMAGE' || asset.hasAudio === false) return null;
+    await this.refreshBinding(asset);
+    if (asset.bindingStatus !== 'available') throw new Error(`Media is offline: ${asset.fileName}`);
+    const controller = new AbortController();
+    if (this.closed) controller.abort();
+    this.work.add(controller);
+    try {
+      return await findBeats(asset.absolutePath, { signal: controller.signal });
+    } finally {
+      this.work.delete(controller);
+    }
+  }
+
+  /** A copy of the sound without its steady noise, as media of its own. Asking again gives the same copy. */
+  async cleanSound(projectId: string, assetId: string, folder: string): Promise<LocalMediaAsset> {
+    const asset = await this.binding(projectId, assetId);
+    await this.refreshBinding(asset);
+    if (asset.bindingStatus !== 'available') throw new Error(`Media is offline: ${asset.fileName}`);
+    const target = join(folder, asset.sha256.slice(0, 16), `${parse(asset.fileName).name.slice(0, 80)} (clean voice).wav`);
+    let pending = this.cleaning.get(target);
+    if (!pending) {
+      pending = (async () => {
+        const kept = await fs.stat(target).catch(() => null);
+        if (kept?.size) return;
+        await fs.mkdir(dirname(target), { recursive: true });
+        const controller = new AbortController();
+        if (this.closed) controller.abort();
+        this.work.add(controller);
+        try {
+          await writeCleanSound(asset.absolutePath, target, { signal: controller.signal });
+        } finally {
+          this.work.delete(controller);
+        }
+      })().finally(() => this.cleaning.delete(target));
+      this.cleaning.set(target, pending);
+    }
+    await pending;
+    return (await this.importPaths(projectId, [target]))[0]!;
+  }
+
   /** What is said in a file, written down on this computer and kept per file content. */
   async getTranscript(
     projectId: string,
@@ -840,7 +886,7 @@ export class LocalMediaStore {
   async startCompositionRender(projectId: string, revision: number, composition: CompositionView): Promise<LocalRenderJobView> {
     const assets = await this.bindings(projectId);
     const renderTracks = composition.tracks.filter((track) => track.kind === 'VIDEO' || track.kind === 'AUDIO');
-    const used = new Set(renderTracks.flatMap((track) => track.clips.map((clip) => clip.assetId)));
+    const used = new Set(renderTracks.flatMap((track) => track.clips.flatMap((clip) => [clip.assetId, clip.effects?.audio?.cleanAssetId ?? []].flat())));
     for (const asset of [...assets]) if (used.has(asset.id)) await this.refreshBinding(asset);
     const byId = new Map(assets.filter((asset) => used.has(asset.id)).map((asset) => [asset.id, asset]));
     const id = randomUUID();
@@ -899,6 +945,10 @@ export class LocalMediaStore {
             motion: clip.effects?.motion,
             videoEffects: clip.effects?.videoEffects,
             layout: clip.effects?.layout ?? null,
+            speed: clip.effects?.speed,
+            keyframes: clip.effects?.keyframes,
+            blend: clip.effects?.blend,
+            mask: clip.effects?.mask,
             hasAudio: source.hasAudio,
             audioChannels: source.audioChannels,
           };

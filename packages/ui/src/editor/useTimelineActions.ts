@@ -1,5 +1,5 @@
 import type { ClipView, RationalTime, TimelineEditAction, TrackView } from '@acp/contracts';
-import { rationalToSeconds } from '@acp/contracts';
+import { clipSpeed, rationalToSeconds } from '@acp/contracts';
 import { useMemo } from 'react';
 import type { LocalMediaAsset, LocalProjectContentView } from '../platform';
 import {
@@ -10,7 +10,7 @@ import {
   nearestFreeShift,
   neighbourLimits,
   onePerGroup,
-  sourceLimit,
+  longestFrom,
   toFrame,
   toTime,
   trackSpans,
@@ -170,6 +170,7 @@ export function useTimelineActions({
         const start = clipStart(clip);
         const end = clipEnd(clip);
         const inPoint = rationalToSeconds(clip.inPoint);
+        const speed = clipSpeed(clip);
         const asset = assets.find((candidate) => candidate.id === clip.assetId);
         const still = asset?.kind === 'IMAGE';
         const room = neighbourLimits(trackSpans(track, new Set([clip.id])), start, end);
@@ -177,19 +178,19 @@ export function useTimelineActions({
         if (edge === 'in') {
           const next = Math.min(
             end - MIN_CLIP_SECONDS,
-            Math.max(room.min, still ? 0 : start - inPoint, wanted),
+            Math.max(room.min, still || speed === 0 ? 0 : start - inPoint / speed, wanted),
           );
           if (Math.abs(next - start) < 1e-4) return;
           void commands.trimClip({
             clipId: clip.id,
             start: toTime(next, fps),
             duration: toTime(end - next, fps),
-            ...(still ? {} : { inPoint: toTime(inPoint + next - start, fps) }),
+            ...(still ? {} : { inPoint: toTime(inPoint + (next - start) * speed, fps) }),
           });
         } else {
           const next = Math.max(
             start + MIN_CLIP_SECONDS,
-            Math.min(room.max, start + sourceLimit(asset) - inPoint, wanted),
+            Math.min(room.max, start + longestFrom(asset, inPoint, speed), wanted),
           );
           if (Math.abs(next - end) < 1e-4) return;
           void commands.trimClip({ clipId: clip.id, duration: toTime(next - start, fps) });

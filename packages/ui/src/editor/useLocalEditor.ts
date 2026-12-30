@@ -1,12 +1,13 @@
-import type { ClipCaptions, ClipEffects, CompositionView, RationalTime, TextTitle, TimelineEditAction } from '@acp/contracts';
+import type { ClipCaptions, ClipEffects, CompositionView, RationalTime, TextTitle, LocalTimelineEditAction } from '@acp/contracts';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { FrameShapeId } from '../../../media-local/src/frame-layout';
 import type { SoundEffectId } from '../../../media-local/src/sound-effects';
 import { describeError } from '../errors';
-import type { LocalMediaAsset, LocalProjectContentView } from '../platform';
+import type { ClipTiming, LocalMediaAsset, LocalProjectContentView } from '../platform';
 import { queryKeys } from '../queryKeys';
 import { useSession } from '../session';
+import { normaliseEffects } from './composition';
 import { clearArtwork } from './mediaArtwork';
 
 export interface RelinkPrompt {
@@ -27,6 +28,7 @@ export interface AddClipInput {
 export interface VisualsChange {
   titles?: TextTitle[];
   clips?: { clipId: string; effects: ClipEffects | null }[];
+  timing?: ClipTiming;
 }
 
 export type LocalEditorCommands = ReturnType<typeof useLocalEditor>['commands'];
@@ -132,7 +134,7 @@ export function useLocalEditor(projectId: string) {
         edit(() => platform.splitLocalClip!(projectId, { clipId, at })),
       removeClip: (clipId: string) => edit(() => platform.removeLocalClip!(projectId, { clipId })),
       /** Several changes as one undo step. */
-      batch: (actions: TimelineEditAction[]) =>
+      batch: (actions: LocalTimelineEditAction[]) =>
         edit(() => platform.applyLocalEditBatch!(projectId, { baseRevision: revision(), actions })),
       setEffects: (clipId: string, effects: ClipEffects | null) =>
         edit(() => platform.setLocalClipEffects!(projectId, { clipId, effects })),
@@ -160,6 +162,32 @@ export function useLocalEditor(projectId: string) {
           await refresh();
           return asset;
         }),
+      /** Sound made in the editor. Rejects instead of showing the problem, so that the caller can offer to try again. */
+      addRecording: async (name: string, data: Uint8Array<ArrayBuffer>) => {
+        const asset = await platform.addLocalRecording!(projectId, { name, data });
+        await refresh();
+        return asset;
+      },
+      /** Plays a clip from a copy of its sound without noise, or from its own sound again. */
+      setCleanSound: async (clipId: string, assetId: string, on: boolean) => {
+        const clean = on
+          ? await attempt(async () => {
+              const made = await platform.cleanLocalSound!(projectId, assetId);
+              await refresh();
+              return made;
+            })
+          : null;
+        if (on && !clean) return null;
+        return edit(() => {
+          const now = queryClient.getQueryData<LocalProjectContentView>(queryKeys.localProjectContent(projectId))!;
+          const clip = now.composition.tracks.flatMap((track) => track.clips).find((item) => item.id === clipId);
+          if (!clip) return Promise.resolve(now);
+          const { cleanAssetId: _before, ...audio } = clip.effects?.audio ?? {};
+          const next = normaliseEffects({ ...clip.effects, audio: clean ? { ...audio, cleanAssetId: clean.id } : audio });
+          return platform.setLocalClipEffects!(projectId, { clipId, effects: next });
+        });
+      },
+      addVoiceTrack: () => edit(() => platform.addLocalTrack!(projectId, { kind: 'AUDIO', name: 'Voiceover' })),
       renameTrack: (trackId: string, name: string) =>
         edit(() => platform.renameLocalTrack!(projectId, { trackId, name })),
       reorderTracks: (trackIds: string[]) =>

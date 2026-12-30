@@ -56,8 +56,10 @@ export function noticesText(files, ffmpegVersion) {
 
   const fontFolder = resolve(desktop, '../../packages/media-local/fonts');
   const fonts = readdirSync(fontFolder)
-    .filter((name) => name.endsWith('-OFL.txt'))
-    .map((name) => `${RULE}\n${name.replace('-OFL.txt', '')}, a caption font\nLicence: SIL Open Font License 1.1\n${RULE}\n\n${readFileSync(join(fontFolder, name), 'utf8').trim()}\n`);
+    .filter((name) => /-(OFL|Apache)\.txt$/.test(name))
+    .map((name) => `${RULE}\n${name.replace(/-(OFL|Apache)\.txt$/, '')}, a caption font\nLicence: ${name.endsWith('-OFL.txt') ? 'SIL Open Font License 1.1' : 'Apache License 2.0'}\n${RULE}\n\n${readFileSync(join(fontFolder, name), 'utf8').trim()}\n`);
+
+  fonts.push(`${RULE}\nBlazeFace short range, the model that finds faces\nLicence: Apache License 2.0\n${RULE}\n\n${readFileSync(resolve(desktop, '../../packages/media-local/models/BlazeFace-Apache.txt'), 'utf8').trim()}\n`);
 
   return [
     'THIRD PARTY NOTICES FOR CLIPAIDE',

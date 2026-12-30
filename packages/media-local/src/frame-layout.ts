@@ -1,7 +1,11 @@
 /**
- * Frame shapes, clip framing and caption layout. Pure, with no imports, because the FFmpeg export, the project store,
- * the preview and the browser export must all give the same answer.
+ * Frame shapes, clip framing and caption layout. Pure, because the FFmpeg export, the project store, the preview and the
+ * browser export must all give the same answer.
  */
+import { FONT_CHARACTERS } from './font-coverage';
+import { TEXT_FONTS, type TextFont } from './text-fonts';
+
+export { TEXT_FONTS, type TextFont };
 
 export interface FrameSize {
   width: number;
@@ -43,19 +47,6 @@ export function fillScale(source: FrameSize, frame: FrameSize): number {
 
 export type CaptionStyle = 'hormozi_pop' | 'clean_lower';
 
-/** The fonts that ship with the app. `ascent` and `descent` are the numbers FFmpeg sizes text by, for 1 em. */
-export const TEXT_FONTS = [
-  { id: 'montserrat', label: 'Montserrat', family: 'Montserrat Black', file: 'Montserrat-Black.ttf', weight: 900, ascent: 2271 / 2048, descent: 928 / 2048, size: 1 },
-  { id: 'inter', label: 'Inter', family: 'Inter', file: 'Inter-Regular.ttf', weight: 400, ascent: 1984 / 2048, descent: 494 / 2048, size: 1 },
-  { id: 'anton', label: 'Anton', family: 'Anton', file: 'Anton-Regular.ttf', weight: 400, ascent: 2876 / 2048, descent: 674 / 2048, size: 1.1 },
-  { id: 'fira', label: 'Fira Condensed', family: 'Fira Sans Condensed ExtraBold', file: 'FiraSansCondensed-ExtraBold.ttf', weight: 800, ascent: 0.935, descent: 0.265, size: 1.15 },
-  { id: 'unbounded', label: 'Unbounded', family: 'Unbounded ExtraBold', file: 'Unbounded-ExtraBold.ttf', weight: 800, ascent: 1.262, descent: 0.286, size: 0.85 },
-  { id: 'playpen', label: 'Playpen', family: 'Playpen Sans Bold', file: 'PlaypenSans-Bold.ttf', weight: 700, ascent: 1.294, descent: 0.502, size: 1 },
-  { id: 'serif', label: 'Noto Serif', family: 'Noto Serif Display ExtraBold', file: 'NotoSerifDisplay-ExtraBold.ttf', weight: 800, ascent: 1.069, descent: 0.293, size: 1.1 },
-  { id: 'andika', label: 'Andika', family: 'Andika', file: 'Andika-Bold.ttf', weight: 700, ascent: 2500 / 2048, descent: 800 / 2048, size: 1 },
-] as const;
-export type TextFont = (typeof TEXT_FONTS)[number];
-
 /** The parts of a stored text style. Everything left out comes from the preset. */
 export interface TextLook {
   font?: string;
@@ -72,17 +63,66 @@ export interface TextLook {
 export const TEXT_ANIMATIONS = [
   { id: 'fade', label: 'Fade' },
   { id: 'rise', label: 'Rise' },
+  { id: 'slide', label: 'Slide in' },
+  { id: 'pop', label: 'Pop' },
+  { id: 'stomp', label: 'Stomp' },
+  { id: 'flicker', label: 'Flicker' },
   { id: 'words', label: 'Word by word' },
+  { id: 'typewriter', label: 'Typewriter' },
 ] as const;
-/** Length of a fade or a rise. */
-export const TEXT_ANIMATION_SECONDS = 0.25;
-/** How far text rises, in lines. */
-export const TEXT_RISE = 0.6;
+
+/** What an animation does to a text. Times are in seconds, and shorter for a text that is on for less than half a second. */
+export interface TextMove {
+  fadeIn: number;
+  fadeOut: number;
+  /** Where it comes from: a share of the frame width, and lines. It arrives after `arrive`. */
+  from?: { x: number; y: number };
+  arrive?: number;
+  /** Its size at moments, with a straight line between them. */
+  size?: readonly (readonly [number, number])[];
+  /** When it is out, like a lamp that fails. At most two in a second, because faster flashes can make people ill. */
+  off?: readonly (readonly [number, number])[];
+}
+
+const MOVES: Record<string, TextMove> = {
+  fade: { fadeIn: 0.25, fadeOut: 0.25 },
+  rise: { fadeIn: 0.25, fadeOut: 0.25, from: { x: 0, y: 0.6 }, arrive: 0.25 },
+  slide: { fadeIn: 0.25, fadeOut: 0.25, from: { x: -0.25, y: 0 }, arrive: 0.25 },
+  pop: { fadeIn: 0.08, fadeOut: 0, size: [[0, 0.4], [0.14, 1.14], [0.24, 1]] },
+  stomp: { fadeIn: 0.12, fadeOut: 0, size: [[0, 2.4], [0.16, 1], [0.2, 1.07], [0.25, 1]] },
+  flicker: { fadeIn: 0, fadeOut: 0, off: [[0.1, 0.18], [0.36, 0.48]] },
+};
+
+export function textMove(look: TextLook | undefined, length: number): TextMove | null {
+  const move = MOVES[look?.animation ?? ''];
+  if (!move) return null;
+  const k = Math.min(1, length / 0.5);
+  const times = (pairs: readonly (readonly [number, number])[], both: boolean) => pairs.map(([a, b]) => [a * k, both ? b * k : b] as const);
+  return {
+    ...move,
+    fadeIn: move.fadeIn * k,
+    fadeOut: move.fadeOut * k,
+    ...(move.arrive ? { arrive: move.arrive * k } : {}),
+    ...(move.size ? { size: times(move.size, false) } : {}),
+    ...(move.off ? { off: times(move.off, true) } : {}),
+  };
+}
+
+/** One letter with its marks. Typing never shows half of one. */
+const LETTERS = /\P{M}(?:\p{M}|\u200d)*|\p{M}+/gu;
+export const lettersOf = (text: string): string[] => text.match(LETTERS) ?? [];
+
+/** Seconds between two letters of the typewriter, in whole hundredths. Long texts are typed faster, to be read in time. */
+export function typingStep(text: string, length: number): number {
+  const count = lettersOf(text.replace(/\s/g, '')).length;
+  return Math.max(1, Math.floor(Math.min(6, (length * 60) / Math.max(1, count)))) / 100;
+}
 
 export interface CaptionLayout {
   /** Every length below is measured on a frame of this size, whose short side is 1080. Scale it to the real frame. */
   frameWidth: number;
   frameHeight: number;
+  font: TextFont;
   family: string;
   weight: number;
   /** Height of a line, which is what FFmpeg calls the font size. */
@@ -136,6 +176,7 @@ export function captionLayout(preset: CaptionStyle, frame: FrameSize, look: Text
   return {
     frameWidth,
     frameHeight,
+    font,
     family: font.family,
     weight: font.weight,
     lineHeight,
@@ -203,4 +244,50 @@ export function wrapCaption(text: string, maxWidth: number, measure: (line: stri
     }
     return lines.map((words) => words.join(' '));
   });
+}
+
+const covered = new Map<string, Set<number>>();
+function charactersOf(id: string): Set<number> {
+  let found = covered.get(id);
+  if (!found) {
+    covered.set(id, (found = new Set()));
+    const parts = (FONT_CHARACTERS[id] ?? '').split(' ').map((part) => Number.parseInt(part, 36));
+    let at = 0;
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+      at += parts[i]!;
+      for (let n = 0; n < parts[i + 1]!; n++) found.add(at++);
+    }
+  }
+  return found;
+}
+
+/** Hebrew, Arabic and other writing from right to left. Cutting such a line in pieces would put them in the wrong order. */
+const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+
+/**
+ * A text in pieces that are each drawn with one font. A letter that the chosen font lacks comes, with its marks, from the
+ * nearest font that ships with the app, so it looks the same everywhere. What none of them has is left to the computer.
+ */
+export function fontRuns(text: string, font: TextFont): { text: string; font: TextFont }[] {
+  if (RIGHT_TO_LEFT.test(text)) return [{ text, font }];
+  const byId = (id: string) => TEXT_FONTS.find((item) => item.id === id)!;
+  const order: TextFont[] = [...new Set<TextFont>([font, byId(font.like), byId(byId(font.like).like), ...TEXT_FONTS])];
+  const runs: { text: string; font: TextFont }[] = [];
+  for (const letter of lettersOf(text)) {
+    const codes = [...letter].map((part) => part.codePointAt(0)!);
+    const last = runs.at(-1);
+    const has = (item: TextFont) => codes.every((code) => code < 0x20 || charactersOf(item.id).has(code));
+    const drawn = /\s/.test(letter) ? (last?.font ?? font) : (order.find(has) ?? font);
+    if (last?.font === drawn) last.text += letter;
+    else runs.push({ text: letter, font: drawn });
+  }
+  return runs;
+}
+
+/** Letters of `font` at this size look as large as those of the chosen font. */
+export const runFontSize = (layout: CaptionLayout, font: TextFont) => (layout.fontSize * font.size) / layout.font.size;
+
+/** Every font a text needs. */
+export function fontsFor(text: string, look: TextLook | undefined, font: TextFont): TextFont[] {
+  return [...new Set([font, ...fontRuns(shownText(text, look), font).map((run) => run.font)])];
 }

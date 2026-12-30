@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 import { type AssCaptionTrack, buildAssDocument, captionFamilies } from './captions-ass';
-import { copyCaptionFonts } from './caption-fonts';
+import { captionMeasure, copyCaptionFonts } from './caption-fonts';
 import { FfmpegCancelledError, runFfmpeg } from './ffmpeg';
 import type { TextLook } from './frame-layout';
 import { getMediaEngine } from './native-engine';
@@ -12,15 +12,21 @@ import {
   BACKDROP_SIZE,
   backdropBlur,
   barHeight,
+  blendOf,
   blurRadius,
   cubeFile,
   effectAmount,
+  flashesAt,
   KEY_DOUBLINGS,
+  type Keyframe,
+  keyframeAt,
   type LookSettings,
   lookMatrix,
+  maskPicture,
   motionOf,
   type Motion,
   type Move,
+  PULSE,
   type Range,
   screenKey,
   spillCube,
@@ -42,6 +48,8 @@ export interface CompositionClipCaptions {
 }
 
 export interface CompositionClipAudio {
+  /** A file that plays instead of the sound of the clip, with the same times. */
+  cleanAssetId?: string;
   duckUnderBrollDb?: number;
   gainDb?: number;
   fadeInSeconds?: number;
@@ -93,10 +101,18 @@ export interface CompositionClipSnapshot {
   videoEffects?: { id: string; amount: number }[];
   /** Draws the clip as a picture over the tracks below it. */
   layout?: CompositionClipLayout | null;
+  /** These three are for a picture on top. */
+  keyframes?: Keyframe[] | null;
+  blend?: string | null;
+  mask?: { id: string; x: number; y: number; size: number; feather?: number; invert?: boolean } | null;
+  /** Seconds of the source in one second of the timeline. 1 when left out, and 0 for a held frame. */
+  speed?: number;
   /** Whether the source file has an audio stream. Probed when omitted. */
   hasAudio?: boolean;
   /** Channel count of that stream. Probed when omitted, so mono sources keep their level in the stereo mix. */
   audioChannels?: number | null;
+  /** Of the source, as it is shown. Probed when a mask needs it. */
+  pictureSize?: { width: number; height: number };
 }
 
 export interface CompositionTrackSnapshot {
@@ -196,15 +212,34 @@ function stackedTracks(snapshot: CompositionRenderSnapshot): CompositionTrackSna
  * even while muted, otherwise muting it would do nothing.
  */
 function soundIsDetached(clip: CompositionClipSnapshot, audioClips: CompositionClipSnapshot[], frameSeconds: number): boolean {
+  const speed = clip.speed ?? 1;
   return audioClips.some((audio) => {
     if (audio.assetId !== clip.assetId) return false;
     if (audio.linkedClipId === clip.id || clip.linkedClipId === audio.id) return true;
     return (
-      Math.abs(audio.startSeconds - audio.inPointSeconds - (clip.startSeconds - clip.inPointSeconds)) <= frameSeconds &&
+      (audio.speed ?? 1) === speed &&
+      Math.abs(audio.startSeconds - clip.startSeconds - (audio.inPointSeconds - clip.inPointSeconds) / speed) <= frameSeconds &&
       audio.startSeconds < clip.startSeconds + clip.durationSeconds &&
       clip.startSeconds < audio.startSeconds + audio.durationSeconds
     );
   });
+}
+
+/** A mask is round in the picture, so it has to know the shape of the picture. */
+async function fillPictureSizes(clips: CompositionClipSnapshot[], paths: Record<string, string>, signal?: AbortSignal): Promise<void> {
+  for (const clip of clips) {
+    if (!clip.layout || !clip.mask || clip.pictureSize) continue;
+    const { width, height } = await probeMedia(paths[clip.assetId]!, { signal });
+    if (width && height) clip.pictureSize = { width, height };
+  }
+}
+
+/** Without any video there is nothing to go by, and players take a video of this height for bt709. */
+async function colourMatrix(clips: CompositionClipSnapshot[], paths: Record<string, string>, height: number, signal?: AbortSignal): Promise<'bt709' | null> {
+  const videos = new Set(clips.filter((clip) => clip.sourceKind === 'VIDEO').map((clip) => clip.assetId));
+  if (videos.size === 0) return height >= 720 ? 'bt709' : null;
+  for (const id of videos) if ((await probeMedia(paths[id]!, { signal })).colorSpace === 'bt709') return 'bt709';
+  return null;
 }
 
 async function fillAudioInfo(clips: CompositionClipSnapshot[], paths: Record<string, string>, signal?: AbortSignal): Promise<void> {
@@ -261,14 +296,24 @@ interface Canvas {
   width: number;
   height: number;
   rate: FrameRate;
+  /** How the numbers of the video stand for colours. Null keeps FFmpeg's own choice, for sources that do not say. */
+  matrix: 'bt709' | null;
 }
 
 /** `from` to `to` while `progress` goes from 0 to 1. */
 const along = ([from, to]: Range, progress: string) => (from === to ? `${from}` : `(${from}+${to - from}*${progress})`);
-const easedProgress = (offset: number, frames: number) => {
-  const p = `clip((n+${offset})/${frames},0,1)`;
+/** The number of a frame. FFmpeg's own `n` is already 1 for the first frame here, which would show everything one frame early. */
+const frameNow = (rate: FrameRate) => `t*${rate.numerator}/${rate.denominator}`;
+const easedProgress = (offset: number, frames: number, rate: FrameRate) => {
+  const p = `clip((${frameNow(rate)}+${offset})/${frames},0,1)`;
   return `(${p}*${p}*(3-2*${p}))`;
 };
+
+/**
+ * Back from red, green and blue. FFmpeg settles the matrix for each connected part of a graph, and a step in RGB is where a
+ * part ends, so without this the colours of a mask or a mixed picture shift.
+ */
+const toYuv = (format: string, { matrix }: Canvas) => `${matrix ? `scale=out_color_matrix=${matrix},` : ''}format=${format}`;
 
 /** An empty picture. Full colour resolution, so a slow movement goes in steps of one pixel and not of two. */
 function emptyPicture(name: string, { width, height, rate }: Canvas, frames: number, opacity: 0 | 1): string {
@@ -276,11 +321,12 @@ function emptyPicture(name: string, { width, height, rate }: Canvas, frames: num
   return `color=c=black@${opacity}:${size},format=${opacity ? 'yuv444p' : 'yuva444p'},trim=end_frame=${frames}[${name}]`;
 }
 
-/** Moves a full picture with FFmpeg expressions of the frame number `n`. Lengths are shares of the frame. */
+/** Moves a full picture with FFmpeg expressions. Lengths are shares of the frame. */
 function shifted(from: string, to: string, canvas: Canvas, frames: number, solid: boolean, { x = '0', y = '0', scale }: { x?: string; y?: string; scale?: string }): string[] {
-  const size = scale ? `scale=w='max(2,round(${canvas.width}*${scale}))':h='max(2,round(${canvas.height}*${scale}))':eval=frame,` : '';
+  const size = scale ? `,scale=w='max(2,round(${canvas.width}*${scale}))':h='max(2,round(${canvas.height}*${scale}))':eval=frame` : '';
   return [
-    `[${from}]${size}format=${solid ? 'yuv444p' : 'yuva444p'}[${to}s]`,
+    // The colours first: with a format after a changing size, FFmpeg adds a scaler that keeps the size of the first frame.
+    `[${from}]format=${solid ? 'yuv444p' : 'yuva444p'}${size}[${to}s]`,
     emptyPicture(`${to}c`, canvas, frames, solid ? 1 : 0),
     `[${to}c][${to}s]overlay=x='round((W-w)/2+W*(${x}))':y='round((H-h)/2+H*(${y}))':eval=frame:format=yuv444:eof_action=pass[${to}]`,
   ];
@@ -288,7 +334,7 @@ function shifted(from: string, to: string, canvas: Canvas, frames: number, solid
 
 /** `offset` is the number of the first frame here, counted from the start of the move. */
 function moveChains(from: string, to: string, move: Move, offset: number, length: number, canvas: Canvas, frames: number): string[] {
-  const e = easedProgress(offset, length);
+  const e = easedProgress(offset, length, canvas.rate);
   const chains: string[] = [];
   let at = from;
   const next = (made: (name: string) => string[]) => {
@@ -321,15 +367,22 @@ function moveChains(from: string, to: string, move: Move, offset: number, length
   return [...chains, `[${at}]${fade}[${to}]`];
 }
 
+/** The same as `pulseAt`. */
+function pulse(seconds: string, every?: number): string {
+  const at = every ? `mod(${seconds}+0.000001,${every})` : seconds;
+  return `if(lt(${at},${PULSE.rise}),${at}/${PULSE.rise},pow(clip(1-(${at}-${PULSE.rise})/${PULSE.fall},0,1),2))`;
+}
+
 function motionChains(from: string, to: string, motion: Motion, offset: number, length: number, canvas: Canvas, frames: number): string[] {
-  const seconds = `((n+${offset})*${canvas.rate.denominator}/${canvas.rate.numerator})`;
-  const p = `((n+${offset})/${length})`;
+  const now = `(${frameNow(canvas.rate)}+${offset})`;
+  const seconds = `(${now}*${canvas.rate.denominator}/${canvas.rate.numerator})`;
+  const p = `(${now}/${length})`;
   const part = (range: Range | undefined, wave: Range | undefined, neutral: number) =>
     `(${range ? along(range, p) : neutral}${wave ? `+${wave[0]}*sin(2*PI*${wave[1]}*${seconds})` : ''})`;
   return shifted(from, to, canvas, frames, true, {
     x: part(motion.move.x, motion.wave?.x, 0),
     y: part(motion.move.y, motion.wave?.y, 0),
-    scale: part(motion.move.scale, motion.wave?.scale, 1),
+    scale: motion.punch ? `(${part(motion.move.scale, motion.wave?.scale, 1)}+${motion.punch.scale}*${pulse(seconds, motion.punch.every)})` : part(motion.move.scale, motion.wave?.scale, 1),
   });
 }
 
@@ -342,17 +395,85 @@ function vignettePicture(name: string, amount: number, { width, height, rate }: 
   return `color=c=black:${size},format=yuva420p,trim=end_frame=1,geq=lum=16:cb=128:cr=128:a='st(0,${k});255*${amount}*ld(0)*ld(0)*(3-2*ld(0))',loop=loop=-1:size=1:start=0,setpts=N,trim=end_frame=${frames}[${name}]`;
 }
 
+/** A held frame is found by reading from a few frames before it, because a seek only lands on the frame after a moment. */
+function heldLead(clip: CompositionClipSnapshot, rate: FrameRate): number {
+  return Math.floor((Math.min(clip.inPointSeconds, 0.25) * rate.numerator) / rate.denominator + 1e-6);
+}
+
+/** A value of the keyframes as an FFmpeg expression, from `elapsed` frames into the clip. */
+function keyedValue(keys: readonly Keyframe[], value: 'x' | 'y' | 'scale', elapsed: number, rate: FrameRate): string {
+  const frame = (key: Keyframe) => (key.at * rate.numerator) / rate.denominator - elapsed;
+  const steps = keys.slice(1).flatMap((key, i) => {
+    const before = keys[i]!;
+    const change = key[value] - before[value];
+    return change === 0 ? [] : [`${change.toFixed(6)}*clip((${frameNow(rate)}-${frame(before).toFixed(4)})/${(frame(key) - frame(before)).toFixed(4)},0,1)`];
+  });
+  return `(${[keys[0]![value].toFixed(6), ...steps].join('+')})`;
+}
+
+/** Files with a value for every frame, because the filter that sets opacity takes no expression. */
+interface OpacityFiles {
+  /** Of a picture on top. */
+  keys: string | null;
+  /** Of the colours of a flash. */
+  flashes: { color: string; file: string; first: number }[];
+  /** A grey picture of what a mask shows. */
+  mask: string | null;
+}
+
+const opacityFilter = (name: string, first: number) => `colorchannelmixer@${name}=aa=${first.toFixed(4)}`;
+
+function opacityCommands(name: string, frames: number, rate: FrameRate, valueAt: (frame: number) => number): string {
+  let last = '';
+  const lines: string[] = [];
+  for (let n = 0; n < frames; n++) {
+    const value = clamp(valueAt(n), 0, 1).toFixed(4);
+    if (value !== last) lines.push(`${Math.max(0, toSeconds(n - 0.5, rate)).toFixed(6)} colorchannelmixer@${name} aa ${value};`);
+    last = value;
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+async function writeOpacityFiles(folder: string, prefix: string, input: number, source: PlannedSource, window: FrameWindow, rate: FrameRate): Promise<OpacityFiles> {
+  const { clip } = source;
+  const range = visibleRange({ startFrame: source.startFrame, endFrame: source.pictureEnd }, window);
+  const secondsAt = (frame: number) => toSeconds(frame + range.startFrame - source.startFrame, rate);
+  const write = async (name: string, valueAt: (seconds: number) => number) => {
+    const file = `${prefix}-${name}.cmd`;
+    await fs.writeFile(join(folder, file), opacityCommands(name, range.endFrame - range.startFrame, rate, (frame) => valueAt(secondsAt(frame))), 'utf8');
+    return file;
+  };
+  const keys = clip.layout ? clip.keyframes : null;
+  const changing = keys?.some((key) => key.opacity !== keys[0]!.opacity);
+  const flashes = clip.layout ? [] : flashesAt(clip.videoEffects, secondsAt(0));
+  const shape = clip.layout && clip.pictureSize ? maskPicture(clip.mask, clip.pictureSize, clip.layout) : null;
+  if (shape) await fs.writeFile(join(folder, `${prefix}-mask${input}.pgm`), Buffer.concat([Buffer.from(`P5\n${shape.width} ${shape.height}\n255\n`, 'latin1'), shape.alpha]));
+  return {
+    mask: shape ? `${prefix}-mask${input}.pgm` : null,
+    keys: changing ? await write(`keys${input}`, (seconds) => keyframeAt(keys!, seconds).opacity) : null,
+    flashes: await Promise.all(
+      flashes.map(async ({ color, opacity }, i) => ({ color, first: opacity, file: await write(`flash${input}x${i}`, (seconds) => flashesAt(clip.videoEffects, seconds)[i]!.opacity) })),
+    ),
+  };
+}
+
 /** Ends in `[v<input>]`: full pictures of the frame size, see-through where the tracks below must show. */
-function pictureChain(input: number, source: PlannedSource, window: FrameWindow, canvas: Canvas, lut: string | null): string[] {
+function pictureChain(input: number, source: PlannedSource, window: FrameWindow, canvas: Canvas, lut: string | null, opacity: OpacityFiles): string[] {
   const { clip } = source;
   const { width, height, rate } = canvas;
   const range = visibleRange({ startFrame: source.startFrame, endFrame: source.pictureEnd }, window);
   const frames = range.endFrame - range.startFrame;
   const elapsed = range.startFrame - source.startFrame;
   const { layout } = clip;
+  const keys = layout && clip.keyframes?.length ? clip.keyframes : null;
+  const speed = clip.speed ?? 1;
+  const grid = `fps=${rate.numerator}/${rate.denominator}:start_time=0`;
+  const lead = heldLead(clip, rate);
   const steps = [
+    // At another speed a frame shows the newest source frame at that moment, which is what a player does.
+    ...(speed === 1 ? [grid] : [`setpts=PTS/${speed || 1}-0.002/TB`, `${grid}:round=up`]),
+    ...(speed === 0 ? ['tpad=stop_mode=clone:stop=-1', `trim=start_frame=${lead}:end_frame=${lead + 1}`, 'setpts=0'] : []),
     // Hold the last frame when the source is a still or ends early, then cut to the exact frame count.
-    `fps=${rate.numerator}/${rate.denominator}:start_time=0`,
     'tpad=stop_mode=clone:stop=-1',
     `trim=end_frame=${frames}`,
   ];
@@ -373,9 +494,11 @@ function pictureChain(input: number, source: PlannedSource, window: FrameWindow,
     // The filter takes at most 255 pixels.
     const shift = Math.min(255, Math.round(splitShift(split) * width));
     if (shift > 0) steps.push(`format=${layout ? 'gbrap' : 'gbrp'}`, `rgbashift=rh=${-shift}:bh=${shift}:edge=smear`);
+    if (!layout && (lut || shift > 0)) steps.push(toYuv('yuv420p', canvas));
   };
   if (layout) {
-    const size = clamp(layout.scale, 0.02, 4);
+    // With keyframes it is made as large as it gets, and smaller from there.
+    const size = clamp(keys ? Math.max(...keys.map((key) => key.scale)) : layout.scale, 0.02, 4);
     steps.push(`scale=${Math.max(2, Math.round(width * size))}:${Math.max(2, Math.round(height * size))}:force_original_aspect_ratio=decrease`);
     if (layout.flipX) steps.push('hflip');
     if (layout.flipY) steps.push('vflip');
@@ -385,18 +508,38 @@ function pictureChain(input: number, source: PlannedSource, window: FrameWindow,
       steps.push('format=gbrap', `colorchannelmixer=${other('ar', 0)}:${other('ag', 1)}:${other('ab', 2)}:aa=${(2 * key.limit).toFixed(4)}`);
       for (let i = 0; i < KEY_DOUBLINGS; i++) steps.push('colorchannelmixer=aa=2');
       steps.push(`lut3d=${spillFile(key.channel)}:interp=trilinear`);
-    } else steps.push('format=yuva444p');
+    } else steps.push(toYuv('yuva444p', canvas));
     colours();
     steps.push('format=gbrap');
+    if (opacity.mask) {
+      const [a, b, c, m] = ['a', 'b', 'c', 'm'].map((part) => `k${input}${part}`);
+      close(`k${input}`);
+      chains.push(
+        `[k${input}]split=3[${a}][${b}][${c}]`,
+        `movie=${opacity.mask},format=gray,settb=${rate.denominator}/${rate.numerator},loop=loop=-1:size=1:start=0,setpts=N,trim=end_frame=${frames}[${m}]`,
+        `[${m}][${b}]scale=rw:rh:flags=bilinear,format=gray[${m}2]`,
+        `[${c}]alphaextract,format=gray[${c}2]`,
+        `[${c}2][${m}2]blend=all_mode=multiply,format=gray[${c}3]`,
+      );
+      steps.push(`[${a}][${c}3]alphamerge`, 'format=gbrap');
+      open = '';
+    }
     if (layout.rotation) {
       const angle = `${layout.rotation}*PI/180`;
       steps.push(`rotate=${angle}:ow='rotw(${angle})':oh='roth(${angle})':c=black@0`);
     }
-    if (layout.opacity !== undefined && layout.opacity < 1) steps.push(`colorchannelmixer=aa=${clamp(layout.opacity, 0, 1)}`);
-    steps.push('format=yuva444p');
+    const solid = keys ? keys[0]!.opacity : (layout.opacity ?? 1);
+    if (opacity.keys) steps.push(`sendcmd=f=${opacity.keys}`, opacityFilter(`keys${input}`, solid));
+    else if (solid < 1) steps.push(`colorchannelmixer=aa=${clamp(solid, 0, 1)}`);
+    steps.push(toYuv('yuva444p', canvas));
+    if (keys?.some((key) => key.scale !== keys[0]!.scale)) {
+      const share = `${keyedValue(keys, 'scale', elapsed, rate)}/${size}`;
+      steps.push(`scale=w='max(2,round(iw*${share}))':h='max(2,round(ih*${share}))':eval=frame`);
+    }
     close(`p${input}`);
     chains.push(emptyPicture(`b${input}`, canvas, frames, 0));
-    steps.push(`[b${input}][p${input}]overlay=x='round(W*${layout.x}-w/2)':y='round(H*${layout.y}-h/2)':eval=init:format=yuv444`);
+    const [x, y] = keys ? [keyedValue(keys, 'x', elapsed, rate), keyedValue(keys, 'y', elapsed, rate)] : [layout.x, layout.y];
+    steps.push(`[b${input}][p${input}]overlay=x='round(W*${x}-w/2)':y='round(H*${y}-h/2)':eval=${keys ? 'frame' : 'init'}:format=yuv444`);
     open = '';
   } else {
     const zoom = clip.transform && clip.transform.scale > 1 ? clamp(clip.transform.scale, 1, 4) : 1;
@@ -410,12 +553,12 @@ function pictureChain(input: number, source: PlannedSource, window: FrameWindow,
       chains.push(
         `[s${input}]split[f${input}][h${input}]`,
         `[h${input}]scale=${small(width)}:${small(height)}:force_original_aspect_ratio=increase:flags=area,crop=${small(width)}:${small(height)},setsar=1,format=gbrp,` +
-          `gblur=sigma=${((backdropBlur(backdrop) * width) / BACKDROP_DETAIL).toFixed(3)}:steps=3,scale=${large(width)}:${large(height)}:flags=bicubic,crop=${width}:${height},format=yuv420p[q${input}]`,
+          `gblur=sigma=${((backdropBlur(backdrop) * width) / BACKDROP_DETAIL).toFixed(3)}:steps=3,scale=${large(width)}:${large(height)}:flags=bicubic,crop=${width}:${height},${toYuv('yuv420p', canvas)}[q${input}]`,
       );
       open = `[f${input}]`;
     }
     // Scaled once from the source, so a zoomed picture keeps the detail the source has.
-    steps.push(`scale=${zoomedW}:${zoomedH}:force_original_aspect_ratio=decrease`, 'format=yuv420p');
+    steps.push(`scale=${zoomedW}:${zoomedH}:force_original_aspect_ratio=decrease`, toYuv('yuv420p', canvas));
     if (zoom > 1 || backdrop > 0) {
       // The picture sits in the middle of a frame that is `zoom` times larger, and the position picks which part of that
       // frame is shown. Overlay accepts a picture that is partly or completely outside.
@@ -446,6 +589,13 @@ function pictureChain(input: number, source: PlannedSource, window: FrameWindow,
     }
     const bar = Math.round(barHeight(effectAmount(clip.videoEffects, 'bars')) * height);
     if (bar > 0) steps.push(`drawbox=0:0:iw:${bar}:black:fill`, `drawbox=0:ih-${bar}:iw:${bar}:black:fill`);
+    for (const [i, flash] of opacity.flashes.entries()) {
+      close(`c${input}x${i}`);
+      const small = `color=c=0x${flash.color.slice(1)}:s=16x16:r=${rate.numerator}/${rate.denominator},format=gbrap,trim=end_frame=${frames}`;
+      chains.push(`${small},sendcmd=f=${flash.file},${opacityFilter(`flash${input}x${i}`, flash.first)},scale=${width}:${height}:flags=neighbor,format=yuva420p[z${input}x${i}]`);
+      steps.push(`[c${input}x${i}][z${input}x${i}]overlay=0:0:eof_action=pass`);
+      open = '';
+    }
   }
   const alpha = layout ? ':alpha=1' : '';
   const fadeIn = Math.round((clip.fadeInSeconds ?? 0) * (rate.numerator / rate.denominator));
@@ -540,8 +690,39 @@ function sourceArgs(source: PlannedSource, window: FrameWindow, rate: FrameRate)
       ? ['-ignore_loop', '0', '-t', seconds.toFixed(6), '-i', source.path]
       : ['-i', source.path];
   }
-  const seek = source.clip.inPointSeconds + toSeconds(range.startFrame - source.startFrame, rate);
-  return [...(seek > 0 ? ['-ss', seek.toFixed(6)] : []), '-t', seconds.toFixed(6), '-i', source.path];
+  const speed = source.clip.speed ?? 1;
+  if (speed === 0) {
+    const lead = toSeconds(heldLead(source.clip, rate), rate);
+    return ['-ss', Math.max(0, source.clip.inPointSeconds - lead).toFixed(6), '-t', (lead + 0.5).toFixed(6), '-i', source.path];
+  }
+  const seek = source.clip.inPointSeconds + toSeconds(range.startFrame - source.startFrame, rate) * speed;
+  return [...(seek > 0 ? ['-ss', seek.toFixed(6)] : []), '-t', (seconds * speed).toFixed(6), '-i', source.path];
+}
+
+/** The filter takes 0.5 to 2 without dropping samples, so larger changes go in steps. */
+function tempoSteps(speed: number): string[] {
+  const steps: string[] = [];
+  let rest = speed;
+  while (rest > 2 || rest < 0.5) {
+    const step = rest > 2 ? 2 : 0.5;
+    steps.push(`atempo=${step}`);
+    rest /= step;
+  }
+  return [...steps, `atempo=${rest.toFixed(6)}`];
+}
+
+/** The sound of a clip at its speed, as a file of its own, so that a long video made in sections has no seam in it. */
+async function writeSpedSound(source: PlannedSource, outFile: string, seconds: number, signal?: AbortSignal): Promise<void> {
+  const { clip } = source;
+  const speed = clip.speed!;
+  const filters = [
+    `aresample=${SAMPLE_RATE}:async=1:first_pts=0`,
+    clip.audioChannels === 1 ? 'pan=stereo|c0=c0|c1=c0' : 'aformat=channel_layouts=stereo',
+    'aformat=sample_fmts=fltp',
+    ...tempoSteps(speed),
+  ];
+  const seek = clip.inPointSeconds > 0 ? ['-ss', clip.inPointSeconds.toFixed(6)] : [];
+  await runFfmpeg(['-y', ...seek, '-t', (seconds * speed).toFixed(6), '-i', source.path, '-map', '0:a:0', '-vn', '-af', filters.join(','), '-c:a', 'pcm_f32le', '-rf64', 'auto', outFile], { signal });
 }
 
 let graphOption: Promise<string> | null = null;
@@ -579,12 +760,13 @@ export async function compileComposition(input: CompileCompositionInput): Promis
   const clips = tracks.flatMap((track) => track.clips);
   if (clips.length === 0) throw new Error('The composition has no clips to render');
   for (const clip of clips) {
-    if (!input.paths[clip.assetId]) throw new Error(`Media is offline for asset ${clip.assetId}`);
+    for (const id of [clip.assetId, clip.audio?.cleanAssetId]) if (id && !input.paths[id]) throw new Error(`Media is offline for asset ${id}`);
   }
   const width = evenSize(snapshot.width);
   const height = evenSize(snapshot.height);
   const rate = toFrameRate(snapshot.frameRate);
   await fillAudioInfo(clips, input.paths, signal);
+  await fillPictureSizes(clips, input.paths, signal);
 
   const span = (clip: CompositionClipSnapshot): FrameWindow => {
     const startFrame = Math.max(0, toFrames(clip.startSeconds, rate));
@@ -600,9 +782,20 @@ export async function compileComposition(input: CompileCompositionInput): Promis
       const audible =
         clip.sourceKind !== 'IMAGE' &&
         clip.hasAudio === true &&
+        clip.speed !== 0 &&
         (track.kind === 'AUDIO' || !soundIsDetached(clip, audioTrackClips, toSeconds(1, rate)));
       const frames = span(clip);
-      if (drawn || audible) sources.push({ clip, path: resolve(input.paths[clip.assetId]!), ...frames, pictureEnd: frames.endFrame, drawn, audible });
+      const clean = audible ? clip.audio?.cleanAssetId : undefined;
+      if (drawn || (audible && !clean)) sources.push({ clip, path: resolve(input.paths[clip.assetId]!), ...frames, pictureEnd: frames.endFrame, drawn, audible: audible && !clean });
+      if (clean)
+        sources.push({
+          clip: { ...clip, sourceKind: 'AUDIO', audioChannels: clip.audioChannels === 1 ? 1 : 2 },
+          path: resolve(input.paths[clean]!),
+          ...frames,
+          pictureEnd: frames.endFrame,
+          drawn: false,
+          audible: true,
+        });
     }
     const own = sources.filter((source) => source.drawn && track.clips.includes(source.clip));
     for (const source of own) {
@@ -625,7 +818,7 @@ export async function compileComposition(input: CompileCompositionInput): Promis
       ...(last > 0 ? [{ startFrame: Math.max(startFrame + 1, endFrame - last), endFrame }] : []),
     ];
   });
-  const canvas: Canvas = { width, height, rate };
+  const canvas: Canvas = { width, height, rate, matrix: await colourMatrix(clips, input.paths, height, signal) };
   const titles = snapshot.titles ?? [];
   const duckWindows = tracks
     .filter((track) => track.kind === 'VIDEO' && track.role === 'BROLL' && !track.muted)
@@ -648,8 +841,29 @@ export async function compileComposition(input: CompileCompositionInput): Promis
 
   try {
     const timelineCaptions = captionTracks(sources, titles, { startFrame: 0, endFrame: totalFrames }, rate);
-    if (timelineCaptions.length > 0) await fs.writeFile(join(outDir, 'captions.ass'), buildAssDocument(timelineCaptions, { width, height }), 'utf8');
+    const families = captionFamilies(timelineCaptions);
+    const measure = await captionMeasure(families);
+    if (timelineCaptions.length > 0) await fs.writeFile(join(outDir, 'captions.ass'), buildAssDocument(timelineCaptions, { width, height }, measure), 'utf8');
     const graphFlag = await filterGraphOption();
+    for (const [index, source] of [...sources].entries()) {
+      const { clip } = source;
+      if (!source.audible || (clip.speed ?? 1) === 1) continue;
+      const path = join(workDir, `sound-${index}.wav`);
+      await writeSpedSound(source, path, toSeconds(source.endFrame - source.startFrame, rate), signal);
+      const sound: PlannedSource = {
+        clip: { ...clip, sourceKind: 'AUDIO', inPointSeconds: 0, speed: 1, audioChannels: 2 },
+        path,
+        startFrame: source.startFrame,
+        endFrame: source.endFrame,
+        pictureEnd: source.endFrame,
+        drawn: false,
+        audible: true,
+      };
+      if (source.drawn) {
+        source.audible = false;
+        sources.push(sound);
+      } else sources[index] = sound;
+    }
     const encodeArgs = await getMediaEngine().encodeVideoArgs({ preferHardware: process.env.ACP_HW_ENCODE === '1', width, height });
     const sections = planRenderSections(
       sources.map(({ startFrame, pictureEnd }) => ({ startFrame, endFrame: pictureEnd })),
@@ -670,7 +884,7 @@ export async function compileComposition(input: CompileCompositionInput): Promis
       const active = sources.filter((source) => source.startFrame < section.endFrame && source.pictureEnd > section.startFrame);
       const samples = toSamples(section.endFrame, rate) - toSamples(section.startFrame, rate);
       const filters = [
-        `color=c=black:s=${width}x${height}:r=${fps},format=yuv420p,setsar=1,trim=end_frame=${frames}[base]`,
+        `color=c=black:s=${width}x${height}:r=${fps},format=yuv420p,setsar=1${canvas.matrix ? `,setparams=colorspace=${canvas.matrix}` : ''},trim=end_frame=${frames}[base]`,
         // A silent bed keeps an audio stream in every export and fixes the length of the mix.
         `anullsrc=r=${SAMPLE_RATE}:cl=stereo,aformat=sample_fmts=fltp,atrim=end_sample=${samples}[bed]`,
       ];
@@ -688,8 +902,18 @@ export async function compileComposition(input: CompileCompositionInput): Promis
           const matrix = lookMatrix(source.clip.look);
           const lut = matrix ? `look-${index}-${i}.cube` : null;
           if (lut) await fs.writeFile(join(workDir, lut), cubeFile(matrix!), 'utf8');
-          filters.push(...pictureChain(i, source, section, canvas, lut));
-          filters.push(`[${picture}][v${i}]overlay=0:0:eof_action=pass:${enable(Math.max(range.startFrame, source.startFrame + half), range.endFrame)}[vo${i}]`);
+          filters.push(...pictureChain(i, source, section, canvas, lut, await writeOpacityFiles(workDir, `opacity-${index}`, i, source, section, rate)));
+          const shown = enable(Math.max(range.startFrame, source.startFrame + half), range.endFrame);
+          const blend = source.clip.layout ? blendOf(source.clip.blend) : undefined;
+          if (blend) {
+            filters.push(
+              `color=c=0x${blend.neutral.slice(1)}:s=${width}x${height}:r=${fps},format=gbrp,setsar=1,trim=end_frame=${frames}[n${i}]`,
+              `[v${i}]format=gbrap[r${i}]`,
+              `[n${i}][r${i}]overlay=0:0:format=gbrp:eof_action=pass[f${i}x]`,
+              `[${picture}]format=gbrp[u${i}x]`,
+              `[u${i}x][f${i}x]blend=all_mode=${blend.ffmpeg}:${shown},${toYuv('yuv420p', canvas)}[vo${i}]`,
+            );
+          } else filters.push(`[${picture}][v${i}]overlay=0:0:eof_action=pass:${shown}[vo${i}]`);
           picture = `vo${i}`;
           if (dip && source.startFrame >= section.startFrame) {
             const rest = arrives!.frames - half;
@@ -709,10 +933,10 @@ export async function compileComposition(input: CompileCompositionInput): Promis
       if (captions.length > 0) {
         // Relative name plus cwd: no drive colons or quotes from the user's folders to escape inside the graph.
         if (!fontsReady) {
-          await copyCaptionFonts(join(workDir, 'fonts'), captionFamilies(timelineCaptions));
+          await copyCaptionFonts(join(workDir, 'fonts'), families);
           fontsReady = true;
         }
-        await fs.writeFile(join(workDir, `captions-${index}.ass`), buildAssDocument(captions, { width, height }), 'utf8');
+        await fs.writeFile(join(workDir, `captions-${index}.ass`), buildAssDocument(captions, { width, height }, measure), 'utf8');
         filters.push(`[${picture}]ass=captions-${index}.ass:fontsdir=fonts[captioned]`);
         picture = 'captioned';
       }

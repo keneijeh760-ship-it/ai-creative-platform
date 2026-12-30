@@ -1,5 +1,5 @@
 import type { ClipAudioEffects, ClipEffects, ClipView, CompositionView, TrackView } from '@acp/contracts';
-import { rationalToSeconds } from '@acp/contracts';
+import { clipSpeed, rationalToSeconds } from '@acp/contracts';
 import {
   type CSSProperties,
   memo,
@@ -24,6 +24,7 @@ import {
   frameRateLabel,
   framesPerSecond,
   kindLabel,
+  longestFrom,
   neighbourLimits,
   normaliseEffects,
   parseTimecode,
@@ -35,10 +36,13 @@ import {
 } from './composition';
 import { IconButton, Tabs } from './controls';
 import { EffectFields, LayoutFields, LookFields } from './ClipEffectFields';
+import { SpeedSection } from './SpeedSection';
+import { CleanSound } from './CleanSound';
 import type { Visuals } from './useVisuals';
 import { LookPicker } from './LookPicker';
 import type { LiveValue } from './playback';
 import type { LiveEffects } from './ProgramMonitor';
+import { KeepFace } from './KeepFace';
 import type { LocalEditorCommands } from './useLocalEditor';
 
 type InspectorTab = 'video' | 'effects' | 'audio' | 'info';
@@ -196,6 +200,9 @@ function ClipInspector({
   const resetSection = (section: 'transform' | 'color' | 'audio') => {
     const next = { ...base() };
     delete next[section];
+    // The copy without noise belongs to the voice, not to the level.
+    const clean = section === 'audio' ? base().audio?.cleanAssetId : undefined;
+    if (clean) next.audio = { cleanAssetId: clean };
     preview(next);
     void commit(next);
   };
@@ -287,6 +294,16 @@ function ClipInspector({
                   onPreview={(value) => setTransform({ y: value / 200 + 0.5 })}
                   onCommit={release}
                 />
+                {asset && asset.width && asset.kind !== 'AUDIO' && asset.bindingStatus === 'available' && (fill > 1 || zoomed) ? (
+                  <KeepFace
+                    key={clip.id}
+                    clip={clip}
+                    asset={asset}
+                    frame={composition}
+                    hasTransitionOut={track.clips.some((next) => next.effects?.transitionIn && Math.abs(clipStart(next) - clipEnd(clip)) < 0.002)}
+                    onApply={commit}
+                  />
+                ) : null}
                 {!zoomed ? (
                   <p className="ed-hint">
                     {fill > 1
@@ -296,7 +313,7 @@ function ClipInspector({
                 ) : null}
               </Section>
             )}
-            <LayoutFields effects={effects} onPreview={previewChange} onCommit={release} />
+            <LayoutFields effects={effects} onPreview={previewChange} onCommit={release} clock={visuals.clock} start={clipStart(clip)} length={clipEnd(clip) - clipStart(clip)} />
             <LookFields effects={effects} onPreview={previewChange} onCommit={release} />
             <Section title="Color" onReset={effects.color ? () => resetSection('color') : null}>
               <LookPicker
@@ -430,6 +447,7 @@ function ClipInspector({
                 </>
               ) : null}
             </Section>
+            <CleanSound clip={clip} asset={asset} commands={commands} />
           </fieldset>
         ) : null}
         {tab === 'info' ? (
@@ -439,14 +457,17 @@ function ClipInspector({
             <p className="ed-hint">The source file is no longer in this project.</p>
           )
         ) : (
-          <TimingSection
-            composition={composition}
-            clip={clip}
-            track={track}
-            asset={asset}
-            linkedCount={linkedCount}
-            commands={commands}
-          />
+          <>
+            {asset?.kind === 'IMAGE' ? null : <SpeedSection clip={clip} picture={picture} locked={locked} visuals={visuals} />}
+            <TimingSection
+              composition={composition}
+              clip={clip}
+              track={track}
+              asset={asset}
+              linkedCount={linkedCount}
+              commands={commands}
+            />
+          </>
         )}
       </div>
     </>
@@ -473,9 +494,10 @@ function TimingSection({
   const end = clipEnd(clip);
   const duration = end - start;
   const inPoint = rationalToSeconds(clip.inPoint);
+  const speed = clipSpeed(clip);
   const still = asset?.kind === 'IMAGE';
   const limits = neighbourLimits(trackSpans(track, new Set([clip.id])), start, end);
-  const longest = Math.min(limits.max - start, sourceLimit(asset) - inPoint);
+  const longest = Math.min(limits.max - start, longestFrom(asset, inPoint, speed));
 
   return (
     <Section title="Timing">
@@ -508,7 +530,7 @@ function TimingSection({
             value={inPoint}
             fps={fps}
             onCommit={(value) => {
-              if (value + duration > sourceLimit(asset) + 1e-4)
+              if (value + duration * speed > sourceLimit(asset) + 1e-4)
                 return 'The source ends before this clip would.';
               void commands.trimClip({
                 clipId: clip.id,

@@ -7,8 +7,8 @@ import type {
   RationalTime,
   TrackView,
 } from '@acp/contracts';
-import { rationalToSeconds } from '@acp/contracts';
-import { captionLayout, titleLayout } from '../../../media-local/src/frame-layout';
+import { clipSpeed, rationalToSeconds } from '@acp/contracts';
+import { captionLayout, fontsFor, titleLayout } from '../../../media-local/src/frame-layout';
 import { dipAt, fadeAt, lookMatrix, type Placement, placeAt, type Transition, transitionOf } from '../../../media-local/src/visual-effects';
 import type { LocalMediaAsset, LocalMediaKind } from '../platform';
 
@@ -40,10 +40,14 @@ export interface PlanEntry {
   start: number;
   end: number;
   inPoint: number;
+  /** Seconds of the source in one second of the timeline. 0 for a held frame. */
+  speed: number;
   /** Higher layers cover lower ones. -1 for audio tracks. */
   layer: number;
   hasPicture: boolean;
   hasSound: boolean;
+  /** The clip whose sound this is, when a copy without noise plays instead of its own. */
+  soundOf?: string;
   /** How the clip comes in. */
   arrives: { transition: Transition; seconds: number } | null;
   /** How the next clip comes in over it. The picture goes on for that long after its end. */
@@ -90,6 +94,7 @@ export function planPlayback(composition: CompositionView, assets: LocalMediaAss
       start: clipStart(clip),
       end: clipEnd(clip),
       inPoint: rationalToSeconds(clip.inPoint),
+      speed: clipSpeed(clip),
     }));
   const entries: PlanEntry[] = [];
   const brollWindows: PlaybackPlan['brollWindows'] = [];
@@ -104,6 +109,7 @@ export function planPlayback(composition: CompositionView, assets: LocalMediaAss
       const asset = byId.get(clip.assetId) ?? null;
       const online = asset?.bindingStatus === 'available';
       const inPoint = rationalToSeconds(clip.inPoint);
+      const speed = clipSpeed(clip);
       const onVideo = track.kind === 'VIDEO';
       // A sound clip from the same source replaces the picture clip's own sound when the two are linked, or in sync.
       const detached =
@@ -115,9 +121,10 @@ export function planPlayback(composition: CompositionView, assets: LocalMediaAss
               clip.linkedClipId === sound.id ||
               (sound.start < end &&
                 start < sound.end &&
-                Math.abs(sound.start - sound.inPoint - (start - inPoint)) <= frame + 1e-6)),
+                sound.speed === speed &&
+                Math.abs(sound.start - start - (sound.inPoint - inPoint) / speed) <= frame + 1e-6)),
         );
-      entries.push({
+      const entry: PlanEntry = {
         clip,
         track,
         asset,
@@ -125,12 +132,31 @@ export function planPlayback(composition: CompositionView, assets: LocalMediaAss
         start,
         end,
         inPoint,
+        speed,
         layer: onVideo ? layer : -1,
         hasPicture: onVideo,
-        hasSound: online && asset.kind !== 'IMAGE' && !detached,
+        hasSound: online && asset.kind !== 'IMAGE' && speed !== 0 && !detached,
         arrives: null,
         leaves: null,
-      });
+      };
+      entries.push(entry);
+      const cleanId = asset?.kind !== 'IMAGE' && speed !== 0 && !detached ? clip.effects?.audio?.cleanAssetId : undefined;
+      if (!cleanId) continue;
+      const clean = byId.get(cleanId) ?? null;
+      const usable = clean?.bindingStatus === 'available';
+      entry.hasSound = false;
+      const sound: PlanEntry = {
+        ...entry,
+        clip: { ...clip, id: `${clip.id}:clean`, assetId: cleanId },
+        asset: clean,
+        media: usable ? 'audio' : 'offline',
+        layer: -1,
+        hasPicture: false,
+        hasSound: usable,
+        soundOf: clip.id,
+      };
+      if (onVideo) entries.push(sound);
+      else entries[entries.length - 1] = sound;
     }
   });
   for (const entry of entries) {
@@ -143,6 +169,11 @@ export function planPlayback(composition: CompositionView, assets: LocalMediaAss
     if (before) before.leaves = { transition, seconds };
   }
   return { entries, duration, brollWindows };
+}
+
+/** The moment of the source that an entry shows or plays. */
+export function sourceTime(entry: Pick<PlanEntry, 'start' | 'inPoint' | 'speed'>, seconds: number): number {
+  return entry.inPoint + Math.max(0, seconds - entry.start) * entry.speed;
 }
 
 export function covers(entry: { start: number; end: number }, seconds: number): boolean {
@@ -207,9 +238,12 @@ export function textFamilies(composition: CompositionView): string[] {
   const captions = composition.tracks.flatMap((track) => track.clips).flatMap((clip) => clip.effects?.captions ?? []);
   return [
     ...new Set([
-      ...captions.map((item) => captionLayout(item.preset, composition, item.style).family),
-      ...(composition.titles ?? []).map((title) => titleLayout(composition, title.style).family),
-    ]),
+      ...captions.flatMap((item) => {
+        const { font } = captionLayout(item.preset, composition, item.style);
+        return item.cues.flatMap((cue) => fontsFor(cue.text, item.style, font));
+      }),
+      ...(composition.titles ?? []).flatMap((title) => fontsFor(title.text, title.style, titleLayout(composition, title.style).font)),
+    ].map((font) => font.family)),
   ];
 }
 
@@ -272,11 +306,13 @@ export function isNeutralColor(color: ClipColorEffects | null | undefined): bool
 /** Drops sections that are back at their defaults so an untouched clip stores no effects at all. */
 export function normaliseEffects(effects: ClipEffects): ClipEffects | null {
   const next: ClipEffects = {};
+  if (effects.speed !== undefined) next.speed = effects.speed;
   const { transform, color, audio, captions, look, videoEffects, layout } = effects;
   if (transform && transform.scale > 1) next.transform = transform;
   if (!isNeutralColor(color)) next.color = color;
   const sound: NonNullable<ClipEffects['audio']> = {};
   if (audio?.gainDb) sound.gainDb = audio.gainDb;
+  if (audio?.cleanAssetId) sound.cleanAssetId = audio.cleanAssetId;
   if (audio?.duckUnderBrollDb != null) sound.duckUnderBrollDb = audio.duckUnderBrollDb;
   if (audio?.fadeInSeconds) sound.fadeInSeconds = audio.fadeInSeconds;
   if (audio?.fadeOutSeconds) sound.fadeOutSeconds = audio.fadeOutSeconds;
@@ -290,7 +326,12 @@ export function normaliseEffects(effects: ClipEffects): ClipEffects | null {
   if (effects.motion) next.motion = effects.motion;
   const used = videoEffects?.filter((item) => item.amount > 0) ?? [];
   if (used.length > 0) next.videoEffects = used;
-  if (layout) next.layout = layout;
+  if (layout) {
+    next.layout = layout;
+    if (effects.keyframes?.length) next.keyframes = effects.keyframes;
+    if (effects.blend) next.blend = effects.blend;
+    if (effects.mask) next.mask = effects.mask;
+  }
   return Object.keys(next).length > 0 ? next : null;
 }
 
@@ -375,6 +416,11 @@ export function neighbourLimits(spans: Span[], start: number, end: number): { mi
     else if (span.start >= end - TOUCH) max = Math.min(max, span.start);
   }
   return { min, max };
+}
+
+/** How much longer the timeline part of a clip can get before its source ends. */
+export function longestFrom(asset: Parameters<typeof sourceLimit>[0], inPoint: number, speed: number): number {
+  return speed === 0 ? Number.POSITIVE_INFINITY : (sourceLimit(asset) - inPoint) / speed;
 }
 
 /** Source length as the project store rounds it; trims are validated against this value. */

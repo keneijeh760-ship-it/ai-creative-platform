@@ -80,6 +80,8 @@ const bridge: DesktopBridge = {
     invoke(IPC.localProjectMediaImport, parseLocalProjectId(projectId)) as Promise<LocalMediaAsset[]>,
   addLocalSound: async (projectId, soundId) =>
     invoke(IPC.localProjectSoundAdd, parseLocalProjectId(projectId), soundId) as Promise<LocalMediaAsset>,
+  addLocalRecording: async (projectId, recording) =>
+    invoke(IPC.localProjectRecordingAdd, parseLocalProjectId(projectId), recording) as Promise<LocalMediaAsset>,
   addLocalClip: async (projectId, payload) =>
     parseLocalAddClipResult(
       await invoke(IPC.localProjectAddClip, parseLocalProjectId(projectId), parseAddClipInput(payload)),
@@ -167,6 +169,9 @@ const bridge: DesktopBridge = {
   cancelLocalEditAgent: (projectId) => invoke(IPC.localEditCancel, projectId) as Promise<void>,
   getLocalWaveform: (projectId, assetId) =>
     invoke(IPC.localMediaWaveform, projectId, assetId) as Promise<LocalWaveformView | null>,
+  cleanLocalSound: (projectId, assetId) => invoke(IPC.localMediaClean, projectId, assetId) as Promise<LocalMediaAsset>,
+  findLocalBeats: (projectId, assetId) =>
+    invoke(IPC.localMediaBeats, projectId, assetId) as Promise<{ times: number[]; perMinute: number } | null>,
 };
 
 contextBridge.exposeInMainWorld('acp', bridge);

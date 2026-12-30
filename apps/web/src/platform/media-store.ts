@@ -74,6 +74,11 @@ export class MediaStore {
     return this.adopt(projectId, same?.id ?? crypto.randomUUID(), { file, handle: null }, await inspect(file));
   }
 
+  /** Sound made in the editor. Every recording is its own file. */
+  async adoptRecording(projectId: string, file: File): Promise<LocalMediaAsset> {
+    return this.adopt(projectId, crypto.randomUUID(), { file, handle: null }, await inspect(file));
+  }
+
   /** Asks to reopen the original first. Only when that is refused or it is gone does the person have to find it. */
   async relink(projectId: string, asset: LocalContentAsset): Promise<RelinkResult> {
     const record = (await readValue<MediaRecord>('media', asset.id)) ?? missingRecord(projectId, asset);
@@ -122,6 +127,18 @@ export class MediaStore {
   async waveform(assetId: string): Promise<LocalWaveformView | null> {
     const analysis = await this.audio(await this.record(assetId));
     return analysis && { assetId, durationSeconds: analysis.durationSeconds, peaks: analysis.peaks };
+  }
+
+  /** A copy of the sound without steady noise. The same source gives the same copy, which is then kept once. */
+  async cleanSound(projectId: string, assetId: string): Promise<LocalMediaAsset> {
+    const record = await this.record(assetId);
+    const sound = await runTask({ type: 'clean', file: await this.open(record) });
+    if (!sound) throw new Error('This file has no sound.');
+    return this.adoptSound(projectId, new File([sound], `${record.fileName.replace(/\.[^.]+$/, '').slice(0, 80)} (clean voice).wav`, { type: 'audio/wav' }));
+  }
+
+  async beats(assetId: string) {
+    return runTask({ type: 'beats', file: await this.open(await this.record(assetId)) });
   }
 
   async fileFor(assetId: string): Promise<{ file: File; hasAudio: boolean; kind: MediaFacts['kind'] }> {

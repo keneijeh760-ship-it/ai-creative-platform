@@ -42,7 +42,7 @@ export class Canvas {
   }
 }
 
-const COLORS = { cut: [255, 90, 90], busy: [255, 160, 60], soft: [90, 170, 255], flash: [255, 235, 90], dip: [190, 120, 255] };
+const COLORS = { cut: [255, 90, 90], busy: [255, 160, 60], soft: [90, 170, 255], flash: [255, 235, 90], dip: [190, 120, 255], slow: [70, 90, 110] };
 export const kindColor = (kind) => COLORS[kind] ?? [200, 200, 200];
 
 /** Rows, from the top: size of each change of the picture, loudness with the starts of sounds, zoom, beats. */

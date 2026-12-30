@@ -43,6 +43,8 @@ const SUGGESTIONS = [
   'Split at the playhead',
   'Zoom in on this clip',
   'Close the gaps',
+  'Add a transition at every cut',
+  'Add the Cinema filter to every clip',
 ];
 
 /** Only requests that make sense for what is on the timeline right now. */
@@ -69,6 +71,8 @@ export function suggestionsFor(
     'Split at the playhead': cuttable,
     'Zoom in on this clip': selected?.hasPicture === true,
     'Close the gaps': gap && !selected,
+    'Add a transition at every cut': !selected && ordered.some((clip, i) => i > 0 && Math.abs(clipStart(clip) - clipEnd(ordered[i - 1]!)) < 0.02),
+    'Add the Cinema filter to every clip': !selected && ordered.length > 0,
   };
   return SUGGESTIONS.filter((text) => fits[text]);
 }

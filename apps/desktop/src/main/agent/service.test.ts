@@ -125,6 +125,71 @@ describe('agent service', () => {
   ];
   const listening = { getTranscript: async () => words } as unknown as AgentServiceOptions['media'];
 
+  it('adds a look, text and a sound after a yes, as one undo step, and checks the result', async () => {
+    const asked: string[] = [];
+    const app = await open(
+      {
+        'dress it up': [
+          begin,
+          step('edit_timeline', {
+            revision: 2,
+            actions: [
+              { type: 'Filter', clipId: 'c1', filter: 'sepia', strength: null },
+              { type: 'AddText', text: 'Hello', startSeconds: 1, durationSeconds: 2, x: 0.5, y: 0.2, size: 1.5, color: null, font: null, animation: null },
+              { type: 'AddSound', soundId: 'whoosh', startSeconds: 1 },
+              { type: 'AddSound', soundId: 'whoosh', startSeconds: 1.2 },
+            ],
+          }),
+          finish('Done'),
+        ],
+      },
+      {
+        addSound: async (projectId, soundId) => {
+          asked.push(soundId);
+          const id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+          await content.recordImportedAssets(projectId, [{ id, kind: 'AUDIO', fileName: 'Whoosh.wav', mimeType: 'audio/wav', sha256: 'w', durationSeconds: 0.8, width: null, height: null }]);
+          return { id };
+        },
+      },
+    );
+    await app.start('dress it up');
+    await app.until('a question', (now) => now.approvals.length > 0);
+    assert.deepEqual(asked, [], 'nothing is brought in before the yes');
+    const question = await app.answer('dress it up', 'once');
+    assert.match(question.details.join(' '), /Sepia filter on talk\.mp4.*Add the text "Hello".*Add the sound Whoosh/);
+    const done = await app.ended('dress it up');
+    assert.equal(done.status, 'finished', done.error ?? '');
+    assert.deepEqual(done.report?.checks, [{ label: 'Timeline edit', ok: true, note: 'The timeline is as the agent left it.' }]);
+    assert.deepEqual(asked, ['whoosh']);
+    const { composition } = await content.open(PROJECT);
+    assert.equal(composition.tracks.find((track) => track.role === 'PRIMARY_VIDEO')!.clips[0]!.effects?.look?.id, 'sepia');
+    assert.equal(composition.titles?.[0]?.text, 'Hello');
+    // Two sounds at once need two tracks.
+    assert.equal(composition.tracks.filter((track) => track.clips.some((clip) => clip.label === 'Whoosh.wav')).length, 2);
+    const undone = (await content.undo(PROJECT)).composition;
+    assert.equal(undone.titles, undefined);
+    assert.equal(undone.tracks.flatMap((track) => track.clips).length, 1);
+  });
+
+  it('reads the editing guide without asking, refuses an unknown kind kindly, and still asks before it edits', async () => {
+    const app = await open({
+      'make it better': [
+        begin,
+        step('read_recipe', { kind: 'Opera' }),
+        step('read_recipe', { kind: 'Talking' }),
+        step('edit_timeline', { revision: 2, actions: [{ type: 'Filter', clipId: 'c1', filter: 'portrait', strength: 0.4 }] }),
+        finish('I assumed one person talking.'),
+      ],
+    });
+    await app.start('make it better');
+    const question = await app.answer('make it better', 'once');
+    assert.equal(question.kind, 'edit_timeline');
+    const task = await app.ended('make it better');
+    assert.equal(task.status, 'finished', task.error ?? '');
+    assert.deepEqual(task.steps.map((item) => item.status), ['failed', 'done', 'done']);
+    assert.match(task.steps[0]!.note!, /no recipe called "Opera"\. Pick the closest of these, or go on without one: talking: /);
+  });
+
   it('cuts by what is said, captions it, and asks nothing when the user said so at the start', async () => {
     const app = await open(
       { 'make a clip': [begin, step('transcribe_media', { mediaIds: ['m1'] }), step('assemble_clips', { lines: ['m1.2'] }), step('add_captions', { style: 'hormozi_pop' }), finish('Done')] },

@@ -180,7 +180,7 @@ export function analysePicture({ frames, stats, width, height, fps }) {
     for (let i = first; i <= last; i++) light.push(stats[i].light);
     const [lightBefore, lightAfter] = [stats[Math.max(0, first - 1)].light, stats[last].light];
     const flash = Math.max(...light) - Math.max(lightBefore, lightAfter) > 0.12;
-    const event = { start: time(first), end: time(last), frame: top.frame, change: round(top.change), sure: top.change > 0.07 && top.ratio > 5 };
+    const event = { start: time(first), end: time(last), frame: top.frame, time: time(top.frame), change: round(top.change), sure: top.change > 0.07 && top.ratio > 5 };
     if (group.length > 1 && difference(before, after) < 0.35 * top.change) {
       events.push({ ...event, end: time(last - 1), kind: 'flash', sure: false, note: 'The picture before and after is the same: a flash, a glitch or a few other frames, not a cut' });
       continue;
@@ -234,15 +234,27 @@ export function analysePicture({ frames, stats, width, height, fps }) {
     const first = steps.findIndex((step) => step > level);
     let last = steps.length - 1;
     while (last > first && steps[last] <= level) last--;
-    const [start, end] = [item.from + first, item.from + last + 1];
+    let [start, end] = [item.from + first, item.from + last + 1];
+    // The window that fits best can be shorter than the change, so follow it outwards.
+    const free = (frame) => frame > 0 && frame < count && change[frame] > level && !events.some((event) => event.start * fps <= frame + 0.5 && event.end * fps >= frame - 0.5);
+    while (item.from + first - start < span(0.8) && free(start - 1)) start--;
+    while (end - item.from - last < span(0.8) && free(end)) end++;
+    if (events.some((event) => event.kind !== 'cut' && event.kind !== 'busy' && event.start < time(end) && event.end > time(start))) continue;
+    // A whip, a slide or a zoom with blur speeds up into a cut and slows down after it.
+    const cut = !item.mixed && end - start <= span(0.4) && events.find((event) => ['cut', 'busy'].includes(event.kind) && event.start - time(end) <= 0.12 && time(start) - event.end <= 0.12);
+    if (cut) {
+      Object.assign(cut, { kind: 'busy', start: Math.min(cut.start, time(start)), end: Math.max(cut.end, time(end)), note: 'Fast movement into or out of the cut: probably a whip, a slide or a zoom with blur' });
+      continue;
+    }
     events.push({
-      kind: 'soft',
+      // People and cameras that move do this too, so a long one does not count as a new shot.
+      kind: item.mixed || end - start <= span(0.6) ? 'soft' : 'slow',
       frame: (start + end) >> 1,
       start: time(start),
       end: time(end),
       change: round(item.total),
       sure: false,
-      note: item.mixed ? 'The middle is a mix of both pictures: probably a dissolve' : 'A gradual change that is not a plain mix: a slide, a wipe, a zoom or fast movement',
+      note: item.mixed ? 'The middle is a mix of both pictures: probably a dissolve' : 'A gradual change that is not a plain mix: a slide, a wipe, a zoom, or people and cameras that move',
     });
   }
   events.sort((a, b) => a.start - b.start);
@@ -282,6 +294,10 @@ export function analysePicture({ frames, stats, width, height, fps }) {
     const perSecond = fps / step;
     let run = [];
     const close = () => {
+      // The speed is smoothed over three steps, which adds a step without movement at each end.
+      const usualStep = 0.3 * Math.abs(median(run.map((item) => item.scale)));
+      while (run.length && Math.abs(run[0].scale) < usualStep) run.shift();
+      while (run.length && Math.abs(run.at(-1).scale) < usualStep) run.pop();
       const total = run.reduce((sum, item) => sum + item.scale, 0);
       if (run.length >= 2 && Math.abs(total) > 0.03) {
         const last = run.at(-1).at + step;

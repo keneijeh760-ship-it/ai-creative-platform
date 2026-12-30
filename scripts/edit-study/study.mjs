@@ -14,6 +14,7 @@ It makes, in the folder:
   report.json        every number
   overview-*.jpg     the whole video, a frame every half second or so, with the time on each
   changes-*.jpg      one row for each cut or transition: the frames before, on and after it
+  slow-*.jpg         the same for slow changes. Most are people or a camera that moves, some are long transitions
   timeline.png       from the top: change of the picture, loudness, starts of sounds, beats, zoom. Lines are the changes:
                      red cut, orange busy, blue soft, yellow flash, purple dip to black or white
   spectrogram.png    low sounds at the bottom, high at the top. A whoosh is a smear, a hit is a thin line
@@ -268,7 +269,7 @@ export async function study(input, { out, ytDlp } = {}) {
     run('ffmpeg', ['-v', 'error', '-nostdin', '-i', wav, '-lavfi', 'showspectrumpic=s=1400x500:legend=1:scale=log:fscale=log', '-frames:v', '1', join(folder, 'spectrogram.png')]);
     files.push('audio.wav', 'spectrogram.png');
   }
-  const times = picture.events.filter((event) => event.kind !== 'soft').map((event) => event.start);
+  const times = picture.events.filter((event) => ['cut', 'busy', 'flash'].includes(event.kind)).map((event) => event.time);
   const beats = sound?.tempo ? Array.from({ length: Math.ceil((source.seconds - sound.tempo.firstBeat) / (60 / sound.tempo.bpm)) }, (_, i) => sound.tempo.firstBeat + (i * 60) / sound.tempo.bpm) : null;
   const sync = sound ? { sounds: compareTimes(times, sound.onsets.map((item) => item.time), source.seconds), beats: beats && compareTimes(times, beats, source.seconds) } : null;
 
@@ -276,10 +277,12 @@ export async function study(input, { out, ytDlp } = {}) {
   const gap = Math.max(0.5, source.seconds / 120);
   const overview = Array.from({ length: Math.ceil(source.seconds / gap) }, (_, i) => Math.min(count - 1, Math.round(i * gap * fps)));
   const wide = source.width > source.height;
+  const rowsOf = (wanted) => picture.events.flatMap((event, i) => (wanted(event) ? [changeRow(event, i + 1, fps, count)] : []));
   const shared = { file, source, fps, folder };
   files.push('timeline.png');
   files.push(...(await sheets({ ...shared, name: 'overview', columns: wide ? 4 : 8, rowsPerSheet: wide ? 6 : 4, rows: inRows([...new Set(overview)], wide ? 4 : 8) })));
-  files.push(...(await sheets({ ...shared, name: 'changes', columns: 10, rowsPerSheet: wide ? 8 : 5, rows: picture.events.map((event, i) => changeRow(event, i + 1, fps, count)) })));
+  files.push(...(await sheets({ ...shared, name: 'changes', columns: 10, rowsPerSheet: wide ? 8 : 5, rows: rowsOf((event) => event.kind !== 'slow') })));
+  files.push(...(await sheets({ ...shared, name: 'slow', columns: 10, rowsPerSheet: wide ? 8 : 5, rows: rowsOf((event) => event.kind === 'slow') })));
 
   const report = { file, post, source, fps, picture, sound, sync, files };
   writeFileSync(join(folder, 'report.json'), JSON.stringify(report));

@@ -1,6 +1,8 @@
-import type { CompositionView, RationalTime, TimelineEditAction } from '@acp/contracts';
+import type { CompositionView, RationalTime, LocalTimelineEditAction } from '@acp/contracts';
 import { rationalToSeconds } from '@acp/contracts';
 import type { LocalMediaAsset } from '../platform';
+import { soundEffect } from '../../../media-local/src/sound-effects';
+import { FILTERS, MOTIONS, TRANSITIONS, VIDEO_EFFECTS } from '../../../media-local/src/visual-effects';
 import { clipEnd, clipStart, framesPerSecond, timecode } from './composition';
 
 export interface ChangeLine {
@@ -11,7 +13,7 @@ export interface ChangeLine {
 
 /** Words for one proposed edit. Ids never reach the screen: they become file names, track names and timecodes. */
 export function describeAction(
-  action: TimelineEditAction,
+  action: LocalTimelineEditAction,
   composition: CompositionView,
   assets: LocalMediaAsset[],
 ): ChangeLine {
@@ -75,6 +77,18 @@ export function describeAction(
       return { verb: 'Start sound early', target: clipName, detail: `by ${seconds(action.lead)}` };
     case 'SetLCut':
       return { verb: 'Hold sound longer', target: clipName, detail: `by ${seconds(action.lag)}` };
+    case 'SetEffects': {
+      const line = describeLook(action.effects);
+      return { verb: line.verb, target: clipName, detail: [line.detail, span].filter(Boolean).join(', ') };
+    }
+    case 'InsertOnTop':
+      return { verb: 'Put on top', target: fileName(action.assetId), detail: `at ${time(action.start)}, ${Math.round(action.layout.scale * 100)}% of the frame` };
+    case 'AddText':
+      return { verb: 'Add text', target: action.text, detail: `${timecode(action.startSeconds, fps)} to ${timecode(action.startSeconds + action.durationSeconds, fps)}` };
+    case 'RemoveText':
+      return { verb: 'Remove text', target: composition.titles?.find((title) => title.id === action.textId)?.text ?? 'Text no longer on the video', detail: '' };
+    case 'AddSound':
+      return { verb: 'Add sound', target: soundEffect(action.soundId)?.label ?? 'A sound this version does not have', detail: `at ${time(action.start)}` };
     case 'ApplyPrimitive': {
       const { scale, gainDb, preset } = action.params;
       const change = {
@@ -90,4 +104,20 @@ export function describeAction(
       return { verb: change[0], target: clipName, detail: [change[1], span].filter(Boolean).join(', ') };
     }
   }
+}
+
+function describeLook(effects: Extract<LocalTimelineEditAction, { type: 'SetEffects' }>['effects']): { verb: string; detail: string } {
+  const { look, transitionIn, motion, videoEffects, layout, fadeInSeconds, fadeOutSeconds } = effects;
+  const label = (items: readonly { id: string; label: string }[], id: string) => items.find((item) => item.id === id)?.label ?? id;
+  const seconds = (value: number) => `${Number(value.toFixed(2))} s`;
+  const parts: [verb: string, detail: string][] = [];
+  if (look !== undefined) parts.push(look?.id ? ['Add filter', `${label(FILTERS, look.id)}${look.strength === undefined ? '' : ` at ${Math.round(look.strength * 100)}%`}`] : ['Remove filter', '']);
+  if (transitionIn !== undefined) parts.push(transitionIn ? ['Add transition', `${label(TRANSITIONS, transitionIn.id)}, ${seconds(transitionIn.seconds)}`] : ['Remove transition', '']);
+  if (motion !== undefined) parts.push(motion ? ['Add movement', label(MOTIONS, motion)] : ['Remove movement', '']);
+  if (fadeInSeconds !== undefined) parts.push(fadeInSeconds ? ['Fade in', `over ${seconds(fadeInSeconds)}`] : ['Remove fade in', '']);
+  if (fadeOutSeconds !== undefined) parts.push(fadeOutSeconds ? ['Fade out', `over ${seconds(fadeOutSeconds)}`] : ['Remove fade out', '']);
+  if (videoEffects !== undefined) parts.push(videoEffects?.length ? ['Set effects', videoEffects.map((item) => label(VIDEO_EFFECTS, item.id)).join(', ')] : ['Remove effects', '']);
+  if (layout !== undefined) parts.push(layout ? ['Show as picture on top', `${Math.round(layout.scale * 100)}% of the frame`] : ['Fill the frame', '']);
+  if (parts.length === 1) return { verb: parts[0]![0], detail: parts[0]![1] };
+  return { verb: 'Change look', detail: parts.map(([verb, detail]) => `${verb.toLowerCase()} ${detail}`.trim()).join(', ') };
 }

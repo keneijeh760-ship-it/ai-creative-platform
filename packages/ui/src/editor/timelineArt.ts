@@ -67,7 +67,7 @@ export function drawWaveform(
 /** Tiles sampled frames across a clip. Tiles are aligned to the clip start, so scrolling does not make them swim. */
 export function drawFilmstrip(
   canvas: HTMLCanvasElement,
-  input: { frames: FilmFrame[]; aspect: number; offsetPx: number; pxPerSec: number; inPoint: number },
+  input: { frames: FilmFrame[]; aspect: number; offsetPx: number; pxPerSec: number; inPoint: number; speed: number },
   onReady: () => void,
 ): void {
   const surface = prepare(canvas);
@@ -76,7 +76,7 @@ export function drawFilmstrip(
   const tile = Math.max(24, Math.round(height * input.aspect));
   for (let index = Math.floor(input.offsetPx / tile); index * tile < input.offsetPx + width; index += 1) {
     const left = index * tile;
-    const frame = frameAt(input.frames, input.inPoint + (left + tile / 2) / input.pxPerSec);
+    const frame = frameAt(input.frames, input.inPoint + ((left + tile / 2) / input.pxPerSec) * input.speed);
     const picture = frame ? loadPicture(frame.url, onReady) : null;
     if (!picture) continue;
     const x = left - input.offsetPx;

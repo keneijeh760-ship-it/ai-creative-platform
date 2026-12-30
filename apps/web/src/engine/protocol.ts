@@ -1,3 +1,4 @@
+import type { Beats } from '../../../../packages/media-local/src/beats';
 import type { AudioAnalysis } from './silence';
 import type { RenderPlan } from './render-plan';
 
@@ -27,6 +28,8 @@ export type Task =
   | { type: 'store'; file: File; target: { folder: string; name: string } | null }
   | { type: 'frames'; file: File; durationSeconds: number }
   | { type: 'analyse'; file: File }
+  | { type: 'beats'; file: File }
+  | { type: 'clean'; file: File }
   | {
       type: 'render';
       plan: RenderPlan;
@@ -39,6 +42,9 @@ export interface TaskResults {
   store: { sha256: string };
   frames: FrameSamples;
   analyse: AudioAnalysis | null;
+  beats: Beats | null;
+  /** A WAV without steady noise, or null when the file has no sound. */
+  clean: Blob | null;
   render: RenderOutput;
 }
 

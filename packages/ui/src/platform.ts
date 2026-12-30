@@ -1,4 +1,5 @@
-import type { ClipEffects, CompositionView, MediaIndex, TextTitle, TimelineEditAction } from '@acp/contracts';
+import type { ClipEffects, CompositionView, MediaIndex, TextTitle, LocalTimelineEditAction } from '@acp/contracts';
+import type { Beats } from '../../media-local/src/beats';
 import type { FrameShapeId } from '../../media-local/src/frame-layout';
 import type { AgentApi } from './agent/types';
 import type { CaptionApi } from './editor/captionTypes';
@@ -60,7 +61,7 @@ export interface LocalEditProposalView {
   instruction: string;
   rationaleSummary: string;
   toolTrace: { tool: string; detail: string }[];
-  actions: TimelineEditAction[];
+  actions: LocalTimelineEditAction[];
   createdAt: string;
   previewUrl: string | null;
 }
@@ -149,6 +150,9 @@ export function storagePlace(platform: Pick<PlatformAdapter, 'kind'>): string {
   return platform.kind === 'web' ? 'in this browser' : 'on this computer';
 }
 
+/** A new speed of a clip and the clips linked to it, or a held frame put in at a moment of the timeline. */
+export type ClipTiming = { clipId: string; speed: number } | { clipId: string; freezeAtSeconds: number; seconds: number };
+
 export interface PlatformAdapter {
   readonly kind: 'desktop' | 'web';
   readonly apiBaseUrl: string;
@@ -198,6 +202,8 @@ export interface PlatformAdapter {
   importLocalProjectMedia?(projectId: string): Promise<LocalMediaAsset[]>;
   /** Puts a sound that ships with the app among the media of a project. Adding it again gives the same item. */
   addLocalSound?(projectId: string, soundId: string): Promise<LocalMediaAsset>;
+  /** Keeps sound made in the editor, such as a voiceover, as media of the project. `data` is a WAV file. */
+  addLocalRecording?(projectId: string, recording: { name: string; data: Uint8Array<ArrayBuffer> }): Promise<LocalMediaAsset>;
   addLocalClip?(
     projectId: string,
     payload: {
@@ -246,12 +252,16 @@ export interface PlatformAdapter {
   cancelLocalEditAgent?(projectId: string): Promise<void>;
   /** Null when the source has no audio stream. */
   getLocalWaveform?(projectId: string, assetId: string): Promise<LocalWaveformView | null>;
+  /** Makes a copy of the sound without steady noise and keeps it as media of the project. */
+  cleanLocalSound?(projectId: string, assetId: string): Promise<LocalMediaAsset>;
+  /** The beat of the music in a file. Null when it has no steady one. */
+  findLocalBeats?(projectId: string, assetId: string): Promise<Beats | null>;
   setLocalClipEffects?(projectId: string, payload: { clipId: string; effects: ClipEffects | null }): Promise<LocalProjectContentView>;
   setLocalTrackState?(projectId: string, payload: { trackId: string; muted?: boolean; locked?: boolean }): Promise<LocalProjectContentView>;
   /** The text on the video, or the effects of several clips, as one undo step. */
-  setLocalVisuals?(projectId: string, payload: { baseRevision: number; titles?: TextTitle[]; clips?: { clipId: string; effects: ClipEffects | null }[] }): Promise<LocalProjectContentView>;
+  setLocalVisuals?(projectId: string, payload: { baseRevision: number; titles?: TextTitle[]; clips?: { clipId: string; effects: ClipEffects | null }[]; timing?: ClipTiming }): Promise<LocalProjectContentView>;
   /** Shape of the video, how every clip fills it, or both, as one undo step. */
   setLocalFrame?(projectId: string, payload: { baseRevision: number; shape?: FrameShapeId; framing?: 'fit' | 'fill' }): Promise<LocalProjectContentView>;
   /** All-or-nothing: one journal entry, one undo. Rejects when `baseRevision` is stale or an action is unsupported. */
-  applyLocalEditBatch?(projectId: string, payload: { baseRevision: number; actions: TimelineEditAction[] }): Promise<LocalProjectContentView>;
+  applyLocalEditBatch?(projectId: string, payload: { baseRevision: number; actions: LocalTimelineEditAction[] }): Promise<LocalProjectContentView>;
 }

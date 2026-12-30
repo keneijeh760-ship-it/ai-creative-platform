@@ -68,7 +68,7 @@ export class Exporter {
   }
 
   private async run(job: Job, composition: CompositionView, assets: LocalMediaAsset[]): Promise<void> {
-    const used = new Set(composition.tracks.flatMap((track) => track.clips.map((clip) => clip.assetId)));
+    const used = new Set(composition.tracks.flatMap((track) => track.clips.flatMap((clip) => [clip.assetId, clip.effects?.audio?.cleanAssetId ?? []].flat())));
     if (used.size === 0) throw new Error('The timeline has no clips to export.');
     const offline = [...used].filter((id) => assets.find((asset) => asset.id === id)?.bindingStatus !== 'available');
     if (offline.length > 0) {

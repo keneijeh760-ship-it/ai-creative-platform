@@ -1518,12 +1518,29 @@ kbd {
 .is-offline .tl-name {
   background: none;
 }
-.tl-name > span:not(.sr-only, .tl-adjusted) {
+.tl-name > span:not(.sr-only, .tl-adjusted, .tl-speed) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .tl-name svg {
   flex: none;
+}
+.tl-speed {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgb(0 0 0 / 35%);
+}
+.tl-key {
+  position: absolute;
+  bottom: 4px;
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
+  transform: rotate(45deg);
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 60%);
+  pointer-events: none;
 }
 .tl-adjusted {
   flex: none;
@@ -2300,6 +2317,15 @@ button.as-chip:hover {
 .ed-look-frame[data-sample='bars']::after {
   background: linear-gradient(#000 14%, transparent 14%, transparent 86%, #000 86%);
 }
+.ed-look-frame[data-sample^='flash']::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, rgb(255 255 255 / 85%) 35%, transparent 75%);
+  content: '';
+}
+.ed-look-frame[data-sample='flash_black']::after {
+  background: linear-gradient(110deg, rgb(0 0 0 / 90%) 35%, transparent 75%);
+}
 .ed-look-frame[data-sample='split'] img {
   filter: drop-shadow(-2px 0 0 rgb(255 0 0 / 60%)) drop-shadow(2px 0 0 rgb(0 120 255 / 60%));
 }
@@ -2481,7 +2507,8 @@ button.as-chip:hover {
 }
 
 /* A large, blurred copy of a clip behind itself. The size is BACKDROP_SIZE in visual-effects.ts. */
-.ed-layer {
+.ed-layer,
+.ed-stage {
   isolation: isolate;
 }
 .ed-layer > .ed-backdrop {

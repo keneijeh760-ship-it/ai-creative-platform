@@ -5,11 +5,18 @@ import { loadCaptionFonts } from '../captionFonts';
 import { SliderField } from './Inspector';
 import { SWATCHES } from './textPresets';
 
-/** Shows the names of the fonts in the fonts themselves. */
-export function useAllFonts(): void {
+/** Loads the font of a sample when the sample comes into view, because all of them together are several megabytes. */
+export function useFontsInView<T extends HTMLElement>(): React.RefObject<T | null> {
+  const list = useRef<T>(null);
   useEffect(() => {
-    void loadCaptionFonts(document.fonts, TEXT_FONTS.map((font) => font.family)).catch(() => undefined);
+    const observer = new IntersectionObserver((entries) => {
+      const families = entries.filter((entry) => entry.isIntersecting).map((entry) => (entry.target as HTMLElement).dataset.family!);
+      if (families.length > 0) void loadCaptionFonts(document.fonts, families).catch(() => undefined);
+    });
+    for (const node of list.current?.querySelectorAll('[data-family]') ?? []) observer.observe(node);
+    return () => observer.disconnect();
   }, []);
+  return list;
 }
 
 const COMMIT_DELAY = 400;
@@ -78,7 +85,7 @@ export function TextStyleFields({
   onCommit: () => void;
   children?: React.ReactNode;
 }) {
-  useAllFonts();
+  const fonts = useFontsInView<HTMLDivElement>();
   const id = useId();
   const layout = captionLayout(preset, FRAME, style);
   const set = (part: Partial<TextStyle>) => {
@@ -92,11 +99,12 @@ export function TextStyleFields({
   };
   return (
     <>
-      <div className="ed-fonts" role="group" aria-label="Font">
+      <div ref={fonts} className="ed-fonts" role="group" aria-label="Font">
         {TEXT_FONTS.map((font) => (
           <button
             key={font.id}
             type="button"
+            data-family={font.family}
             aria-pressed={textFont(style.font, preset).id === font.id}
             style={{ fontFamily: `"${font.family}"`, fontWeight: font.weight }}
             onClick={() => setNow({ font: font.id })}

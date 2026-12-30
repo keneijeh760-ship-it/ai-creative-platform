@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { TimelineEditAction, type RationalTime } from '@acp/contracts';
+import { type ClipEffects, LocalTimelineEditAction, type RationalTime } from '@acp/contracts';
 import {
+  type ClipLookSummary,
   isMediaAction,
   type LocalEditAction,
   type TimelineAction,
@@ -11,11 +12,20 @@ import type { LocalProjectContent } from './local-project-content';
 
 const seconds = (time: RationalTime): number => time.numerator / time.denominator;
 
+function lookOf(effects: ClipEffects | null): ClipLookSummary | null {
+  if (!effects) return null;
+  const { look, transitionIn, fadeInSeconds, fadeOutSeconds, motion, videoEffects, layout } = effects;
+  const kept = Object.entries({ look, transitionIn, fadeInSeconds, fadeOutSeconds, motion, videoEffects, layout }).filter(([, value]) => value !== undefined);
+  return kept.length > 0 ? (Object.fromEntries(kept) as ClipLookSummary) : null;
+}
+
 /** The project as the director sees it: seconds instead of rationals, tracks in composition order. */
 export function timelineSummary(content: LocalProjectContent): TimelineSummary {
   const { composition } = content;
+  const { titles } = composition;
   return {
     frameRate: seconds(composition.frameRate),
+    ...(titles?.length ? { texts: titles.map(({ id, startSeconds, durationSeconds, text }) => ({ id, startSeconds, durationSeconds, text })) } : {}),
     tracks: composition.tracks
       .filter((track) => track.kind === 'VIDEO' || track.kind === 'AUDIO')
       .map((track) => ({
@@ -36,6 +46,8 @@ export function timelineSummary(content: LocalProjectContent): TimelineSummary {
           label: clip.label,
           transform: clip.effects?.transform ?? null,
           color: clip.effects?.color ?? null,
+          ...(clip.effects?.speed === undefined ? {} : { speed: clip.effects.speed }),
+          ...(lookOf(clip.effects) ? { effects: lookOf(clip.effects)! } : {}),
         })),
       })),
   };
@@ -59,7 +71,7 @@ export function toRational(value: number, frameRate: RationalTime): RationalTime
   return { numerator: Math.round(value * 1_000_000), denominator: 1_000_000 };
 }
 
-function toContractAction(action: TimelineAction, time: (value: number) => RationalTime): TimelineEditAction {
+function toContractAction(action: TimelineAction, time: (value: number) => RationalTime): LocalTimelineEditAction {
   switch (action.type) {
     case 'AddClip': {
       const { type, assetId, trackKind, trackRole, startSeconds, durationSeconds } = action;
@@ -100,6 +112,15 @@ function toContractAction(action: TimelineAction, time: (value: number) => Ratio
         start: time(action.startSeconds),
         duration: time(action.durationSeconds),
       };
+    case 'InsertOnTop': {
+      const { type, assetId, startSeconds, inSeconds, outSeconds, layout } = action;
+      return { type, assetId, start: time(startSeconds), inPoint: time(inSeconds), outPoint: time(outSeconds), layout };
+    }
+    case 'AddSound':
+      return { type: 'AddSound', soundId: action.soundId, start: time(action.startSeconds) };
+    case 'SetEffects':
+    case 'AddText':
+    case 'RemoveText':
     case 'RemoveClip':
     case 'ReorderClips':
     case 'ApplyPrimitive':
@@ -111,7 +132,7 @@ function toContractAction(action: TimelineAction, time: (value: number) => Ratio
 function assembleSegments(
   actions: LocalEditAction[],
   time: (value: number) => RationalTime,
-): TimelineEditAction[] {
+): LocalTimelineEditAction[] {
   const order = actions.find((action) => action.type === 'OrderClips')?.localAssetIds ?? [];
   const rank = (assetId: string) => (order.includes(assetId) ? order.indexOf(assetId) : order.length);
   const keeps = actions
@@ -153,7 +174,7 @@ function assembleSegments(
 export function toTimelineEditActions(
   actions: LocalEditAction[],
   content: LocalProjectContent | null,
-): TimelineEditAction[] {
+): LocalTimelineEditAction[] {
   const frameRate = content?.composition.frameRate ?? { numerator: 1000, denominator: 1 };
   const time = (value: number) => toRational(value, frameRate);
   const mapped = content
@@ -162,7 +183,7 @@ export function toTimelineEditActions(
         .map((action) => toContractAction(action, time))
     : assembleSegments(actions, time);
   if (mapped.length === 0) throw new Error('That request did not produce any timeline changes.');
-  const parsed = TimelineEditAction.array().safeParse(mapped);
+  const parsed = LocalTimelineEditAction.array().safeParse(mapped);
   if (!parsed.success)
     throw new Error('The proposed edit was not valid, so it was discarded. Try rewording the request.');
   if (content) applyEditActions(content, parsed.data, randomUUID);

@@ -1,6 +1,7 @@
 /**
  * Makes the sound effects that ship with the app: `node packages/media-local/scripts/make-sounds.mjs`.
- * Every sound is calculated here, so nobody else holds rights in them. The same input always gives the same files.
+ * Every sound here is calculated, so nobody else holds rights in them. The same input always gives the same files.
+ * The recordings in RECORDED came from other people. They are listed in `sound-sources.md` and are never written here.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -69,6 +70,40 @@ const bell = (seconds, hertz, ring, partials = [[1, 1, 1], [2.76, 0.45, 0.5], [5
 
 const tick = (seed, hertz = 3200) => wind(0.05, () => hertz, 1.2, (t) => attack(t, 0.0005) * decay(t, 0.006), seed);
 const saturate = (part, drive) => part.map((x) => Math.tanh(x * drive));
+
+/** The same sound again and again, each time softer. */
+const echoes = (part, seconds, gap, keep) =>
+  mix(seconds, ...Array.from({ length: Math.ceil(seconds / gap) }, (_, i) => [part, keep ** i, i * gap]));
+
+/** The sound in a large room: many soft copies at uneven distances. */
+function room(part, seconds, ring, wet, seed) {
+  const next = noise(seed);
+  const copies = Array.from({ length: 220 }, () => {
+    const at = 0.012 + Math.abs(next()) * ring * 3;
+    return [part, wet * decay(at, ring) * next(), at];
+  });
+  return mix(seconds, [part], ...copies);
+}
+
+/** Brass: every overtone, the high ones later and softer, as when somebody blows harder. */
+function brass(seconds, hertz, level, bright = 1) {
+  const phases = new Float64Array(14);
+  return fill(seconds, (t) => {
+    const loud = level(t);
+    let sum = 0;
+    for (let n = 1; n <= phases.length; n++) {
+      phases[n - 1] += (2 * Math.PI * hertz(t) * n) / RATE;
+      sum += (Math.sin(phases[n - 1]) * loud ** (1 + n * 0.14 / bright)) / n ** 0.75;
+    }
+    return sum;
+  });
+}
+
+/** Two hands: a very short crack with the hollow between the palms in it. */
+const clap = (seed, hertz) => wind(0.06, () => hertz, 1.1, (t) => attack(t, 0.0006) * decay(t, 0.009), seed);
+
+/** Written by hand from recordings that others made free to use. This script must not touch them. */
+const RECORDED = ['crowdlaugh', 'sitcomlaugh'];
 
 const SOUNDS = {
   pop: () => sweep(0.18, (t) => 320 + 900 * decay(t, 0.018), (t) => attack(t, 0.002) * decay(t, 0.03)),
@@ -162,6 +197,74 @@ const SOUNDS = {
     fill(i === 3 ? 0.6 : 0.13, (t) => [1, 3, 5].reduce((sum, n) => sum + Math.sin(2 * Math.PI * hertz * n * t) / n ** 1.3, 0) * attack(t, 0.004) * (i === 3 ? decay(t, 0.2) : attack(0.13 - t, 0.02))), 1, i * 0.12])),
   countdown: () => mix(3.6, ...[0, 1, 2, 3].map((at) => [
     sweep(at === 3 ? 0.55 : 0.16, () => (at === 3 ? 1318.5 : 659.3), (t) => attack(t, 0.004) * attack((at === 3 ? 0.55 : 0.16) - t, 0.03)), 1, at])),
+  echohit: () => echoes(mix(0.6,
+    [saturate(sweep(0.6, (t) => 52 + 120 * decay(t, 0.035), (t) => attack(t, 0.0015) * decay(t, 0.15)), 4)],
+    [wind(0.3, (t) => 300 + 1500 * decay(t, 0.03), 0.8, (t) => attack(t, 0.001) * decay(t, 0.05), 201), 0.9]), 2.6, 0.36, 0.5),
+  suckin: () => mix(1.2,
+    [wind(1.2, (t) => 400 + 5200 * (t / 1.2) ** 3, 0.9, (t) => (t / 1.16) ** 3.2 * attack(1.2 - t, 0.025), 203)],
+    [sweep(1.2, (t) => 90 + 260 * (t / 1.2) ** 3, (t) => (t / 1.16) ** 3.5 * attack(1.2 - t, 0.025)), 0.5]),
+  trailer: () => room(mix(2.2,
+    [brass(2.2, (t) => 55 * (1 + 0.02 * decay(t, 0.05)), (t) => attack(t, 0.05) * (t < 0.35 ? 1 : decay(t - 0.35, 0.55)), 1.6)],
+    [brass(2.2, () => 55.35, (t) => attack(t, 0.07) * (t < 0.35 ? 1 : decay(t - 0.35, 0.5)), 1.4), 0.8],
+    [brass(2.2, () => 82.5, (t) => attack(t, 0.06) * (t < 0.35 ? 1 : decay(t - 0.35, 0.45)), 1.4), 0.5]).map((x) => Math.tanh(x * 0.9)), 2.8, 0.4, 0.16, 205),
+  riserhit: () => mix(3.6,
+    [wind(2.2, (t) => 260 * 2 ** (t * 2), 1.8, (t) => (t / 2.2) ** 2.2 * attack(2.2 - t, 0.012), 207), 0.9],
+    [sweep(2.2, (t) => 98 * 2 ** (t * 1.36), (t) => (t / 2.2) ** 2 * attack(2.2 - t, 0.012)), 0.24],
+    [saturate(sweep(1.4, (t) => 40 + 110 * decay(t, 0.05), (t) => attack(t, 0.0015) * decay(t, 0.36)), 3.5), 1, 2.2],
+    [wind(1.2, (t) => 220 + 1600 * decay(t, 0.08), 0.8, (t) => attack(t, 0.001) * decay(t, 0.22), 209), 1, 2.2]),
+  boing: () => sweep(0.9, (t) => 150 + 210 * Math.min(1, t / 0.5) + (95 * decay(t, 0.32)) * Math.sin(2 * Math.PI * (11 + 9 * t) * t), (t) => attack(t, 0.003) * decay(t, 0.24))
+    .map((x) => x + 0.45 * Math.tanh(4 * x)),
+  trombone: () => mix(3.3, ...[[0, 0.42, 293.66], [0.5, 0.42, 277.18], [1, 0.42, 261.63], [1.5, 1.7, 246.94]].map(([at, length, hertz], i) => [
+    brass(length, (t) => hertz * (1 - 0.035 * decay(t, 0.04)) * (i === 3 ? (1 - 0.05 * Math.max(0, t - 0.5)) * (1 + 0.022 * Math.sin(2 * Math.PI * 5.2 * t) * attack(t, 0.4)) : 1),
+      (t) => attack(t, 0.045) * attack(length - t, i === 3 ? 0.5 : 0.07) * (0.75 + 0.25 * decay(t, 0.12))), 1, at])),
+  slide: () => mix(1.3,
+    [sweep(1.3, (t) => (1750 - 1250 * (t / 1.3) ** 1.15) * (1 + 0.012 * Math.sin(2 * Math.PI * 7 * t)), (t) => attack(t, 0.03) * attack(1.3 - t, 0.12))],
+    [wind(1.3, (t) => 1750 - 1250 * (t / 1.3) ** 1.15, 4, (t) => attack(t, 0.03) * attack(1.3 - t, 0.12), 211), 0.35]),
+  punch: () => mix(0.45,
+    [wind(0.11, (t) => 700 + 9000 * t, 1, (t) => swell(t / 0.11, 0.75), 213), 0.35],
+    [saturate(sweep(0.33, (t) => 65 + 210 * decay(t, 0.014), (t) => attack(t, 0.0008) * decay(t, 0.055)), 3), 1, 0.1],
+    [wind(0.14, (t) => 700 + 1900 * decay(t, 0.012), 0.8, (t) => attack(t, 0.0005) * decay(t, 0.02), 215), 1.5, 0.1]),
+  chime: () => mix(2.6, ...Array.from({ length: 15 }, (_, i) => [
+    bell(1.3, 1046.5 * 2 ** ([0, 2, 4, 7, 9][i % 5] / 12 + Math.floor(i / 5)), 0.22 + (i % 3) * 0.05, [[1, 1, 1], [2.76, 0.3, 0.5], [5.4, 0.1, 0.25]]), 0.8 - i * 0.03, 0.07 * i + 0.012 * ((i * 7) % 3)])),
+  rip: () => {
+    const next = noise(217);
+    let crack = 0;
+    const tear = fill(0.75, (t) => {
+      if (Math.abs(next()) > 0.988 - 0.012 * (t / 0.75)) crack = 1;
+      crack *= 0.985;
+      return (0.35 + 0.65 * crack) * (0.55 + 0.45 * (t / 0.75)) * attack(t, 0.02) * attack(0.75 - t, 0.03);
+    });
+    const paper = wind(0.75, (t) => 2300 + 2600 * (t / 0.75), 0.55, () => 1, 219);
+    return tear.map((x, i) => x * paper[i]);
+  },
+  buzz: () => mix(1.5, ...[0, 0.75].map((at) => [
+    fill(0.5, (t) => {
+      const beat = 2 * Math.PI * 172 * t;
+      return (Math.tanh(3 * Math.sin(beat)) + 0.5 * Math.sin(beat * 2 + 0.4) + 0.3 * Math.sign(Math.sin(beat * 3))) * attack(t, 0.03) * attack(0.5 - t, 0.05) * (0.85 + 0.15 * Math.sin(2 * Math.PI * 21 * t));
+    }), 1, at])),
+  thunder: () => {
+    const next = noise(221);
+    const rolls = Array.from({ length: 15 }, (_, i) => [
+      wind(1.1, (t) => 70 + 170 * decay(t, 0.2) + 30 * Math.abs(next()), 0.6, (t) => attack(t, 0.05) * decay(t, 0.3), 230 + i), (0.5 + 0.5 * Math.abs(next())) * decay(i, 8), 0.18 + i * 0.17 + 0.06 * next()]);
+    return mix(4,
+      [wind(0.7, (t) => 350 + 3200 * decay(t, 0.09), 0.6, (t) => attack(t, 0.002) * decay(t, 0.13) * (0.6 + 0.4 * Math.sign(Math.sin(2 * Math.PI * 27 * t + 5 * Math.sin(40 * t)))), 223), 0.4],
+      ...rolls.map(([part, gain, at]) => [part, gain * 1.6, at])).map((x, i) => Math.tanh(x * 5) * attack(4 - i / RATE, 0.8));
+  },
+  applause: () => {
+    const next = noise(251);
+    // Fifty people, each with a speed and a pair of hands of their own.
+    return mix(3.5, ...Array.from({ length: 50 }, (_, person) => {
+      const pace = 0.19 + 0.09 * Math.abs(next());
+      const hands = clap(300 + person, 900 + 1500 * Math.abs(next()));
+      const near = 0.35 + 0.65 * Math.abs(next());
+      const from = 0.35 * Math.abs(next());
+      const until = 2.5 + 0.9 * Math.abs(next());
+      return Array.from({ length: Math.floor((until - from) / pace) }, (_, i) => {
+        const at = from + i * pace + 0.018 * next();
+        return [hands, near * attack(at, 0.5) * attack(3.4 - at, 1.1) * (0.8 + 0.2 * next()), Math.max(0, at)];
+      });
+    }).flat()).map((x) => Math.tanh(x * 2.5));
+  },
   bleep: () => sweep(0.8, () => 1000, (t) => attack(t, 0.004) * attack(0.8 - t, 0.004)),
 };
 
@@ -190,6 +293,7 @@ function wav(sound) {
 
 mkdirSync(folder, { recursive: true });
 for (const [name, make] of Object.entries(SOUNDS)) {
+  if (RECORDED.includes(name)) throw new Error(`${name} is a recording. Give the new sound another name.`);
   const sound = make();
   writeFileSync(`${folder}${name}.wav`, wav(sound));
   const level = Math.sqrt(sound.reduce((sum, x) => sum + x * x, 0) / sound.length) / sound.reduce((most, x) => Math.max(most, Math.abs(x)), 0);
