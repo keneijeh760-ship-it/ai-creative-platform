@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { captionMeasure } from './caption-fonts';
 import { buildAssDocument } from './captions-ass';
@@ -41,6 +42,28 @@ describe('looks of a text', () => {
       expect(Math.sign(left!.y - middle!.y)).toBe(Math.sign(curve));
       expect((left!.y + middle!.y) / 2).toBeCloseTo(540, 6);
       expect(right!.angle).toBeCloseTo(curve / 2, 6);
+    }
+  });
+
+  it('brings turned text with a shadow back to where libass moves it from', () => {
+    // At a quarter turn libass moves it by the shadow twice, straight up or to the left.
+    const at = (angle: number, box?: TextLook['box']) => /\\pos\(([\d.]+),([\d.]+)\)/.exec(events('Hi', { angle, box, position: { x: 0.5, y: 0.5 } })[0]!)!.slice(1).map(Number);
+    const back = at(90)[0]! - 960;
+    expect(back).toBeGreaterThan(1);
+    expect([at(0), at(90), at(-90)]).toEqual([[960, 540], [960 + back, 540], [960, 540 + back]]);
+    expect(at(90, { color: '#000000', opacity: 1 })).toEqual([960, 540]);
+  });
+
+  it('keeps the rule off that changes letters by their neighbours, which is not used for bent and spaced text', () => {
+    for (const { id, file } of TEXT_FONTS.filter((font) => ['pacifico', 'playpen'].includes(font.id))) {
+      const data = readFileSync(new URL(`../fonts/${file}`, import.meta.url));
+      const record = Array.from({ length: data.readUInt16BE(4) }, (_, i) => 12 + i * 16).find((at) => data.toString('latin1', at, at + 4) === 'GSUB')!;
+      const rules = data.readUInt32BE(record + 8);
+      const list = rules + data.readUInt16BE(rules + 6);
+      const used = Array.from({ length: data.readUInt16BE(list) }, (_, i) => list + 2 + i * 6)
+        .filter((at) => data.toString('latin1', at, at + 4) === 'calt')
+        .map((at) => data.readUInt16BE(list + data.readUInt16BE(at + 4) + 2));
+      expect(used.every((count) => count === 0), id).toBe(true);
     }
   });
 

@@ -1,8 +1,12 @@
-import type { ClipEffects, CompositionView, MediaIndex, RationalTime, TextTitle, LocalTimelineEditAction } from '@acp/contracts';
+import type { ClipEffects, ClipRetimed, CompositionView, LocalCut, MediaIndex, RationalTime, TextTitle, TimelineMarker, LocalTimelineEditAction } from '@acp/contracts';
+import type { Loudness } from '../../media-local/src/loudness';
+import type { SoundPart, SoundSettings } from '../../media-local/src/voice';
+import type { Retiming } from '../../media-local/src/speed-curve';
 import type { Beats } from '../../media-local/src/beats';
 import type { ExportOptions } from '../../media-local/src/export-options';
 import type { AgentApi } from './agent/types';
 import type { CaptionApi } from './editor/captionTypes';
+import type { RecordingApi } from './record/types';
 import type { AppInfoApi, SpeechSetupApi } from './setup/types';
 import type { LicenceApi } from './licence/types';
 import type { ProjectToolsApi } from './project/types';
@@ -152,8 +156,15 @@ export function storagePlace(platform: Pick<PlatformAdapter, 'kind'>): string {
   return platform.kind === 'web' ? 'in this browser' : 'on this computer';
 }
 
-/** A new speed of a clip and the clips linked to it, or a held frame put in at a moment of the timeline. */
-export type ClipTiming = { clipId: string; speed: number } | { clipId: string; freezeAtSeconds: number; seconds: number };
+/** A new speed of a clip and the clips linked to it, a copy with a speed of its own in its place (`copyId`, or null for the file it was made from), or a held frame put in at a moment of the timeline. */
+export type ClipTiming = { clipId: string; speed: number } | { clipId: string; copyId: string; retimed: ClipRetimed } | { clipId: string; copyId: null } | { clipId: string; freezeAtSeconds: number; seconds: number };
+export interface RetimeInput {
+  assetId: string;
+  /** Plays the sound of this file instead, such as a cleaned copy. */
+  soundAssetId?: string;
+  retiming: Retiming;
+  frameRate: RationalTime;
+}
 /** The clips that a filled-in template puts on the main track, and its music. `replace` takes off what was there. */
 export interface TimelineFill {
   replace: boolean;
@@ -171,6 +182,8 @@ export interface PlatformAdapter {
   /** Only hosts that can run agents next to the user's files have this. */
   readonly agents?: AgentApi;
   readonly captions?: CaptionApi;
+  /** Camera and screen recording. */
+  readonly recording?: RecordingApi;
   /** Only hosts that can download and run the speech program have this. */
   readonly speech?: SpeechSetupApi;
   /** Crash reports and licences of an installed app. */
@@ -262,14 +275,22 @@ export interface PlatformAdapter {
   cancelLocalEditAgent?(projectId: string): Promise<void>;
   /** Null when the source has no audio stream. */
   getLocalWaveform?(projectId: string, assetId: string): Promise<LocalWaveformView | null>;
-  /** Makes a copy of the sound without steady noise and keeps it as media of the project. */
-  cleanLocalSound?(projectId: string, assetId: string): Promise<LocalMediaAsset>;
+  /** Makes a better copy of the sound of a file and keeps it as media of the project. */
+  cleanLocalSound?(projectId: string, assetId: string, settings: SoundSettings): Promise<LocalMediaAsset>;
+  /** Plays a piece of a file along a speed curve, or backwards, and keeps that as media of the project. */
+  retimeLocalMedia?(projectId: string, input: RetimeInput): Promise<LocalMediaAsset>;
+  /** How loud parts of files are, in the order they were asked for. Null for a file without sound. */
+  measureLocalSound?(projectId: string, parts: SoundPart[]): Promise<(Loudness | null)[]>;
+  /** Where one recording starts in another, in seconds, by their sound. `near` is the second of the first one that has to fit best. Null when they did not hear the same. */
+  matchLocalSound?(projectId: string, assetId: string, otherId: string, near: number): Promise<number | null>;
+  /** The quiet moments in the sound of a file. The export uses the same ones. */
+  findLocalPauses?(projectId: string, assetId: string): Promise<{ startSeconds: number; endSeconds: number }[]>;
   /** The beat of the music in a file. Null when it has no steady one. */
   findLocalBeats?(projectId: string, assetId: string): Promise<Beats | null>;
   setLocalClipEffects?(projectId: string, payload: { clipId: string; effects: ClipEffects | null }): Promise<LocalProjectContentView>;
   setLocalTrackState?(projectId: string, payload: { trackId: string; muted?: boolean; locked?: boolean }): Promise<LocalProjectContentView>;
   /** The text on the video, or the effects of several clips, as one undo step. */
-  setLocalVisuals?(projectId: string, payload: { baseRevision: number; titles?: TextTitle[]; clips?: { clipId: string; effects: ClipEffects | null }[]; timing?: ClipTiming; fill?: TimelineFill }): Promise<LocalProjectContentView>;
+  setLocalVisuals?(projectId: string, payload: { baseRevision: number; titles?: TextTitle[]; clips?: { clipId: string; effects: ClipEffects | null }[]; timing?: ClipTiming; fill?: TimelineFill; markers?: TimelineMarker[]; cut?: LocalCut }): Promise<LocalProjectContentView>;
   /** Shape, size and frame rate of the video, and how every clip fills it, as one undo step. */
   setLocalFrame?(projectId: string, payload: ProjectFormat & { baseRevision: number; framing?: 'fit' | 'fill' }): Promise<LocalProjectContentView>;
   /** All-or-nothing: one journal entry, one undo. Rejects when `baseRevision` is stale or an action is unsupported. */

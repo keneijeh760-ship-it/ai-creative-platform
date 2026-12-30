@@ -1,4 +1,4 @@
-import type { LocalMediaAsset, ProjectToolsApi, ProjectVersionView, StyleKit } from '@acp/ui';
+import type { ProjectToolsApi, ProjectVersionView, StyleKit } from '@acp/ui';
 import { parseLocalProjectContentView } from '../shared/local-content-view';
 import { parseLocalProjectId, parseLocalProjectView } from '../shared/local-project-view';
 import { parseFrameRequest, PROJECT_IPC } from '../shared/project-ipc';
@@ -15,6 +15,6 @@ export function createProjectBridge(invoke: (channel: string, ...args: unknown[]
     style: () => invoke(PROJECT_IPC.style) as Promise<StyleKit>,
     changeStyle: (change) => invoke(PROJECT_IPC.changeStyle, change) as Promise<StyleKit>,
     logo: () => invoke(PROJECT_IPC.logo) as Promise<Uint8Array<ArrayBuffer> | null>,
-    addLogo: async (projectId) => invoke(PROJECT_IPC.addLogo, parseLocalProjectId(projectId)) as Promise<LocalMediaAsset>,
+    placeLogo: async (projectId, corner) => parseLocalProjectContentView(await invoke(PROJECT_IPC.placeLogo, parseLocalProjectId(projectId), corner)),
   };
 }

@@ -10,7 +10,7 @@ export const PROJECT_IPC = {
   style: 'acp:projects:style',
   changeStyle: 'acp:projects:change-style',
   logo: 'acp:projects:logo',
-  addLogo: 'acp:projects:add-logo',
+  placeLogo: 'acp:projects:place-logo',
 } as const;
 
 const DAY = 86_400;

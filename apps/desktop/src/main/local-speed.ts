@@ -1,9 +1,9 @@
-import { clipSpeed, type ClipView, rationalSeconds, type RationalTime } from '@acp/contracts';
-import { keyframeAt } from '@acp/media-local';
+import { type ClipEffects, type ClipRetimed, clipSpeed, type ClipView, rationalSeconds, type RationalTime, rationalToSeconds } from '@acp/contracts';
+import { keyframeAt, retimedFrames, shownPiece, timeMap } from '@acp/media-local';
 import { applyMoveClip, applySplitClip, type LocalProjectContent } from './local-project-content';
 import { LocalProjectError } from './local-projects';
 import { ZERO, addRational, compareRational, subtractRational, toSourceTime, toTimelineTime } from './local-rational';
-import { applyLinkedMove, applyLinkedSplit, compactEffects, findClip, groupForClip, replaceClipInContent, retimeEffects, sourceEndOf, withLinks } from './local-timeline-ops';
+import { applyLinkedMove, applyLinkedSplit, assertSourceBounds, compactEffects, findClip, groupForClip, replaceClipInContent, retimeEffects, sourceEndOf, withLinks } from './local-timeline-ops';
 
 const clipEnd = (clip: ClipView): RationalTime => addRational(clip.start, clip.duration);
 
@@ -65,6 +65,96 @@ export function applySpeed(content: LocalProjectContent, { clipId, speed }: { cl
   return moveLater(next, new Set(members.map(({ trackId }) => trackId)), end, by, new Set(ids));
 }
 
+/** The timed parts of effects after the time of the clip has changed. `at` gives the new place of a moment. */
+function warpEffects(effects: ClipEffects | null, at: (seconds: number) => number, turned: boolean): ClipEffects {
+  const { captions, keyframes, audio, speed: _speed, retimed: _retimed, ...rest } = effects ?? {};
+  const inOrder = <T extends { at: number }>(items: T[]): T[] =>
+    items
+      .map((item) => ({ ...item, at: at(item.at) }))
+      .sort((a, b) => a.at - b.at)
+      .filter((item, i, all) => i === 0 || item.at > all[i - 1]!.at + 1e-4);
+  const cues = (captions?.cues ?? [])
+    .map((cue) => {
+      const { wordStarts, ...words } = cue;
+      const [startSeconds, endSeconds] = [at(cue.startSeconds), at(cue.endSeconds)].sort((a, b) => a - b) as [number, number];
+      // Words that are said backwards have no times of their own any more.
+      return { ...words, startSeconds, endSeconds, ...(wordStarts && !turned ? { wordStarts: wordStarts.map(at) } : {}) };
+    })
+    .filter((cue) => cue.endSeconds > cue.startSeconds + 0.01)
+    .sort((a, b) => a.startSeconds - b.startSeconds);
+  // A cleaned sound is part of the copy.
+  const { cleanAssetId: _clean, cleanWith: _with, points, ...level } = audio ?? {};
+  const sound = { ...level, ...(points ? { points: inOrder(points) } : {}) };
+  return {
+    ...rest,
+    ...(captions && cues.length > 0 ? { captions: { ...captions, cues } } : {}),
+    ...(keyframes ? { keyframes: inOrder(keyframes) } : {}),
+    ...(Object.keys(sound).length > 0 ? { audio: sound } : {}),
+  };
+}
+
+const CHANGED = 'The clip was changed in the meantime. Try again.';
+
+/**
+ * Puts a copy with a speed of its own in the place of a clip, or with null the file it was made from, at normal speed.
+ * Sound that was taken out of the clip comes along. What follows on the same tracks moves along.
+ */
+export function applyRetimed(content: LocalProjectContent, timing: { clipId: string; copyId: string; retimed: ClipRetimed } | { clipId: string; copyId: null }): LocalProjectContent {
+  const refuse = (message: string): never => {
+    throw new LocalProjectError(message, 'INVALID_INPUT');
+  };
+  const { clip: lead } = open(content, timing.clipId);
+  const members = (groupForClip(content, lead.id)?.clipIds ?? [lead.id]).map((id) => open(content, id));
+  const speed = clipSpeed(lead);
+  if (speed === 0) refuse('A still frame has no speed. Change its length instead.');
+  const old = lead.effects?.retimed;
+  if (timing.copyId === null && !old) refuse('This clip has no speed curve.');
+  const close = (a: RationalTime, b: RationalTime) => Math.abs(rationalToSeconds(a) - rationalToSeconds(b)) < 0.05;
+  for (const { clip } of members)
+    if (clip.assetId !== lead.assetId || clipSpeed(clip) !== speed || !close(clip.start, lead.start) || !close(clip.inPoint, lead.inPoint) || !close(clip.duration, lead.duration))
+      refuse('The sound linked to this clip does not start and end with it. Unlink it first.');
+
+  const inPoint = rationalToSeconds(lead.inPoint);
+  const piece = shownPiece({ assetId: lead.assetId, inPoint, duration: rationalToSeconds(lead.duration), speed, ...(old ? { retimed: old } : {}) });
+  const retimed = timing.copyId === null ? null : timing.retimed;
+  if (retimed && (retimed.assetId !== piece.assetId || Math.abs(retimed.fromSeconds - piece.fromSeconds) > 0.002 || Math.abs(retimed.seconds - piece.seconds) > 0.002)) refuse(CHANGED);
+  const assetId = timing.copyId ?? piece.assetId;
+  const asset = content.assets.find((item) => item.id === assetId);
+  if (!asset?.durationSeconds) throw new LocalProjectError('The file this clip was made from is no longer in the project.', 'NOT_FOUND');
+  if (retimed && asset.kind !== content.assets.find((item) => item.id === piece.assetId)?.kind) refuse(CHANGED);
+
+  const before = old && timeMap(old);
+  const after = retimed && timeMap(retimed);
+  const { frameRate } = content.composition;
+  const duration: RationalTime = after
+    ? divideFrames(retimedFrames(after.seconds, frameRate.numerator / frameRate.denominator), frameRate)
+    : rationalSeconds(piece.seconds, 30_000);
+  const start = after ? ZERO : rationalSeconds(piece.fromSeconds, 30_000);
+  const length = rationalToSeconds(duration);
+  const at = (seconds: number) => {
+    const inFile = inPoint + seconds * speed;
+    const source = before ? before.sourceAt(inFile) : inFile;
+    return Math.min(length, Math.max(0, after ? after.copyAt(source) : source - piece.fromSeconds));
+  };
+  const turned = (old?.backwards ?? false) !== (retimed?.backwards ?? false);
+  assertSourceBounds(content, assetId, start, duration);
+  let next = content;
+  for (const { clip } of members)
+    next = replaceClipInContent(next, {
+      ...clip,
+      assetId,
+      start: lead.start,
+      duration,
+      inPoint: start,
+      outPoint: sourceEndOf(start, duration, 1),
+      label: asset.fileName,
+      effects: compactEffects({ ...warpEffects(clip.effects, at, turned), ...(retimed ? { retimed } : {}) }),
+    });
+  return moveLater(next, new Set(members.map(({ trackId }) => trackId)), clipEnd(lead), subtractRational(duration, lead.duration), new Set(members.map(({ clip }) => clip.id)));
+}
+
+const divideFrames = (frames: number, { numerator, denominator }: RationalTime): RationalTime => addRational(ZERO, { numerator: frames * denominator, denominator: numerator });
+
 /** Room before the end of a file, whose last moment has no frame to show. */
 const LAST_FRAME = rationalSeconds(0.05);
 
@@ -96,7 +186,7 @@ export function applyFreeze(
     if (compareRational(inPoint, last) > 0) inPoint = compareRational(last, ZERO) > 0 ? last : ZERO;
   }
   // The look stays. Sound, words and what belongs to the start or the end of the clip do not.
-  const { captions: _captions, audio: _audio, transitionIn: _transition, fadeInSeconds: _in, fadeOutSeconds: _out, motion: _motion, keyframes, ...look } = clip.effects ?? {};
+  const { captions: _captions, audio: _audio, transitionIn: _transition, fadeInSeconds: _in, fadeOutSeconds: _out, motion: _motion, retimed: _retimed, keyframes, ...look } = clip.effects ?? {};
   const held = keyframes ? keyframeAt(keyframes, freezeAtSeconds - clip.start.numerator / clip.start.denominator) : null;
   const still: ClipView = {
     ...clip,

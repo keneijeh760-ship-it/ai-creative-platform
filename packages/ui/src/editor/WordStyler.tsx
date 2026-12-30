@@ -1,7 +1,8 @@
 import type { TextMark } from '@acp/contracts';
 import { useEffect, useId, useRef, useState } from 'react';
-import { TEXT_FONTS, wordsOf } from '../../../media-local/src/frame-layout';
+import { wordsOf } from '../../../media-local/src/frame-layout';
 import { Button } from '../components/primitives';
+import { useBrandFonts } from '../project/useStyle';
 import { ColorField } from './TextStyleFields';
 import { looksOf, markWords, type WordLook } from './wordMarks';
 
@@ -10,6 +11,7 @@ const SIZES = [['Small', 0.7], ['Normal', 1], ['Large', 1.4], ['Huge', 2]] as co
 /** Select words, then change them. */
 export function WordStyler({ text, marks, color, onChange }: { text: string; marks: TextMark[] | undefined; color: string; onChange: (marks: TextMark[] | undefined) => void }) {
   const id = useId();
+  const fonts = useBrandFonts();
   const words = wordsOf(text);
   const [chosen, setChosen] = useState<ReadonlySet<number>>(new Set());
   /** A color that is still being picked. */
@@ -62,7 +64,7 @@ export function WordStyler({ text, marks, color, onChange }: { text: string; mar
             <label htmlFor={`${id}-font`}>Font of these words</label>
             <select id={`${id}-font`} className="ed-select" value={first.font ?? ''} onChange={(e) => apply({ font: e.target.value || undefined })}>
               <option value="">Same as the text</option>
-              {TEXT_FONTS.map((font) => (
+              {fonts.map((font) => (
                 <option key={font.id} value={font.id}>
                   {font.label}
                 </option>

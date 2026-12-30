@@ -87,16 +87,6 @@ function hasPicture(node: HTMLElement): boolean {
 const moveStyle = ({ x, y, scale, turn }: Pick<Placement, 'x' | 'y' | 'scale' | 'turn'>) =>
   x === 0 && y === 0 && scale === 1 && !turn ? '' : `translate(${x * 100}%, ${y * 100}%) scale(${scale})${turn ? ` rotate(${turn}deg)` : ''}`;
 
-/** Drawn with many corners: with `circle()`, Edge and Chrome stop drawing what is behind a circle that is wider than the frame. */
-function circleShape(radius: number, { width, height }: { width: number; height: number }): string {
-  const far = (radius * Math.hypot(width, height)) / 2;
-  const points = Array.from({ length: 120 }, (_, i) => {
-    const angle = (i / 60) * Math.PI;
-    return `${(50 + (100 * far * Math.cos(angle)) / width).toFixed(3)}% ${(50 + (100 * far * Math.sin(angle)) / height).toFixed(3)}%`;
-  });
-  return `polygon(${points.join(', ')})`;
-}
-
 function setStyle(node: HTMLElement | SVGElement | null, values: Record<string, string>): void {
   if (!node) return;
   for (const [name, value] of Object.entries(values)) if (node.style.getPropertyValue(name) !== value) node.style.setProperty(name, value);
@@ -337,7 +327,7 @@ export function ProgramMonitor({
             'z-index': String(at + 1),
             transform: layer.moves.map(moveStyle).reverse().filter(Boolean).join(' '),
             opacity: String(layer.moves.reduce((all, move) => all * move.opacity, layout ? dimmed * (layout.opacity ?? 1) : 1)),
-            'clip-path': hidden ? `inset(${[hidden.top, hidden.right, hidden.bottom, hidden.left].map((share) => `${share * 100}%`).join(' ')})` : circle !== undefined ? circleShape(circle, latest.current.composition) : '',
+            'clip-path': hidden ? `inset(${[hidden.top, hidden.right, hidden.bottom, hidden.left].map((share) => `${share * 100}%`).join(' ')})` : circle !== undefined ? `circle(${((circle * 100) / Math.SQRT2).toFixed(3)}% at 50% 50%)` : '',
           });
           setStyle(frame.querySelector<HTMLElement>('.ed-layer'), {
             visibility: layer.shown && hasPicture(node) ? 'inherit' : 'hidden',

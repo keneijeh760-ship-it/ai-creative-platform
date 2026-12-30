@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { basename, dirname, extname, join, parse, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import {
   identitiesMatch,
   identityIsConfident,
@@ -37,10 +37,22 @@ import {
   transcribe,
   type TranscriptWord,
   type WaveformPeaks,
+  copyName,
+  type Loudness,
+  filesToListenTo,
+  listenTo,
+  matchSounds,
+  measureSound,
+  quietLevel,
+  type SilenceRange,
+  type SoundPart,
+  type SoundSettings,
+  retimedName,
   writeCleanSound,
+  writeRetimedCopy,
 } from '@acp/media-local';
 import type { CompositionView } from '@acp/contracts';
-import type { FrameRequest } from '@acp/ui';
+import type { FrameRequest, RetimeInput } from '@acp/ui';
 import { userFacingError } from './ipc-validation';
 import { timelineSummary, toTimelineEditActions } from './local-media-director';
 import type { LocalContentAsset, LocalProjectContent } from './local-project-content';
@@ -345,8 +357,8 @@ export class LocalMediaStore {
     return this.importPaths(projectId, result.filePaths);
   }
 
-  /** Keeps every file that works. Throws only when none did. */
-  async importPaths(projectId: string, paths: string[]): Promise<LocalMediaAsset[]> {
+  /** Keeps every file that works. Throws only when none did. `name` is for a file of the app with a name of its own. */
+  async importPaths(projectId: string, paths: string[], name?: string): Promise<LocalMediaAsset[]> {
     const existing = await this.bindings(projectId);
     const added = new Set<DeviceMediaBinding>();
     const failures: string[] = [];
@@ -369,7 +381,7 @@ export class LocalMediaStore {
         id,
         projectId,
         locality: 'LOCAL_ONLY',
-        fileName,
+        fileName: name ?? fileName,
         bindingStatus: 'available',
         absolutePath,
         mtimeMs: inspection.mtimeMs,
@@ -654,12 +666,12 @@ export class LocalMediaStore {
     }
   }
 
-  /** A copy of the sound without its steady noise, as media of its own. Asking again gives the same copy. */
-  async cleanSound(projectId: string, assetId: string, folder: string): Promise<LocalMediaAsset> {
+  /** A better copy of the sound, as media of its own. Asking again gives the same copy. */
+  async cleanSound(projectId: string, assetId: string, settings: SoundSettings, folder: string): Promise<LocalMediaAsset> {
     const asset = await this.binding(projectId, assetId);
     await this.refreshBinding(asset);
     if (asset.bindingStatus !== 'available') throw new Error(`Media is offline: ${asset.fileName}`);
-    const target = join(folder, asset.sha256.slice(0, 16), `${parse(asset.fileName).name.slice(0, 80)} (clean voice).wav`);
+    const target = join(folder, asset.sha256.slice(0, 16), copyName(asset.fileName, settings));
     let pending = this.cleaning.get(target);
     if (!pending) {
       pending = (async () => {
@@ -670,7 +682,7 @@ export class LocalMediaStore {
         if (this.closed) controller.abort();
         this.work.add(controller);
         try {
-          await writeCleanSound(asset.absolutePath, target, { signal: controller.signal });
+          await writeCleanSound(asset.absolutePath, target, { signal: controller.signal, settings });
         } finally {
           this.work.delete(controller);
         }
@@ -679,6 +691,100 @@ export class LocalMediaStore {
     }
     await pending;
     return (await this.importPaths(projectId, [target]))[0]!;
+  }
+
+  /** A piece of a file along a speed curve, or backwards, as media of its own. Asking again gives the same copy. */
+  async retime(projectId: string, { assetId, soundAssetId, retiming, frameRate }: RetimeInput, folder: string): Promise<LocalMediaAsset> {
+    const [asset, sound] = await Promise.all([assetId, soundAssetId ?? assetId].map((id) => this.binding(projectId, id)));
+    for (const item of [asset!, sound!]) {
+      await this.refreshBinding(item);
+      if (item.bindingStatus !== 'available') throw new Error(`Media is offline: ${item.fileName}`);
+    }
+    if (asset!.kind === 'IMAGE') throw new Error('A picture has no speed.');
+    const key = createHash('sha256').update(JSON.stringify([retiming, frameRate, sound!.sha256])).digest('hex').slice(0, 12);
+    const target = join(folder, asset!.sha256.slice(0, 16), key, retimedName(asset!.fileName, retiming, asset!.kind === 'AUDIO' ? 'wav' : 'mp4'));
+    let pending = this.cleaning.get(target);
+    if (!pending) {
+      pending = (async () => {
+        if ((await fs.stat(target).catch(() => null))?.size) return;
+        await fs.mkdir(dirname(target), { recursive: true });
+        const controller = this.startWork();
+        try {
+          await writeRetimedCopy(asset!.absolutePath, target, retiming, { rate: frameRate, signal: controller.signal, ...(soundAssetId ? { soundFrom: sound!.absolutePath } : {}) });
+        } finally {
+          this.work.delete(controller);
+        }
+      })().finally(() => this.cleaning.delete(target));
+      this.cleaning.set(target, pending);
+    }
+    await pending;
+    return (await this.importPaths(projectId, [target]))[0]!;
+  }
+
+  /** The quiet moments in the sound of a file. The preview asks for the same ones, so both get quieter at the same time. */
+  async findPauses(projectId: string, assetId: string): Promise<SilenceRange[]> {
+    const waveform = await this.getWaveform(projectId, assetId);
+    if (!waveform) return [];
+    const asset = await this.binding(projectId, assetId);
+    const file = join(this.cacheDir, 'pauses', `${asset.sha256}.json`);
+    try {
+      const cached = JSON.parse(await fs.readFile(file, 'utf8')) as SilenceRange[];
+      if (Array.isArray(cached) && cached.every((pause) => Number.isFinite(pause.startSeconds) && Number.isFinite(pause.endSeconds))) return cached;
+    } catch {
+      // Not cached yet, or damaged: listen again.
+    }
+    const controller = this.startWork();
+    try {
+      const peak = waveform.peaks.reduce((most, value) => Math.max(most, value), 0);
+      const pauses = await detectSilence(asset.absolutePath, quietLevel(peak), 0.4, { signal: controller.signal, durationSeconds: waveform.durationSeconds });
+      await fs.mkdir(dirname(file), { recursive: true });
+      await writeAtomic(file, JSON.stringify(pauses));
+      return pauses;
+    } finally {
+      this.work.delete(controller);
+    }
+  }
+
+  /** Where the sound of one file starts in that of another. Null when they did not hear the same. */
+  async matchSound(projectId: string, assetId: string, otherId: string, near: number): Promise<number | null> {
+    const controller = this.startWork();
+    const { signal } = controller;
+    try {
+      const heard: Int16Array[] = [];
+      for (const id of [assetId, otherId]) {
+        const asset = await this.binding(projectId, id);
+        await this.refreshBinding(asset);
+        if (asset.bindingStatus !== 'available') throw new Error(`Media is offline: ${asset.fileName}`);
+        if (asset.kind === 'IMAGE' || asset.hasAudio === false) return null;
+        heard.push(await listenTo(asset.absolutePath, { signal }));
+      }
+      // Lets everything else the app does come in between.
+      const pause = async () => {
+        await new Promise((next) => setImmediate(next));
+        signal.throwIfAborted();
+      };
+      return (await matchSounds(heard[0]!, heard[1]!, near, pause))?.offset ?? null;
+    } finally {
+      this.work.delete(controller);
+    }
+  }
+
+  /** How loud parts of files are, one after the other. */
+  async measureSound(projectId: string, parts: SoundPart[]): Promise<(Loudness | null)[]> {
+    const controller = this.startWork();
+    const { signal } = controller;
+    try {
+      const measured: (Loudness | null)[] = [];
+      for (const { assetId, from, seconds } of parts) {
+        const asset = await this.binding(projectId, assetId);
+        await this.refreshBinding(asset);
+        if (asset.bindingStatus !== 'available') throw new Error(`Media is offline: ${asset.fileName}`);
+        measured.push(asset.kind === 'IMAGE' || asset.hasAudio === false ? null : await measureSound(asset.absolutePath, { from, seconds }, { signal }));
+      }
+      return measured;
+    } finally {
+      this.work.delete(controller);
+    }
   }
 
   /** What is said in a file, written down on this computer and kept per file content. */
@@ -716,6 +822,21 @@ export class LocalMediaStore {
     }
   }
 
+  /** What was written down before. Null when nobody has listened to this file yet. */
+  async readTranscript(projectId: string, assetId: string): Promise<TranscriptWord[] | null> {
+    const asset = await this.binding(projectId, assetId);
+    return asset.kind === 'IMAGE' || asset.hasAudio === false ? [] : this.cachedTranscript(asset.sha256);
+  }
+
+  private async cachedTranscript(sha256: string): Promise<TranscriptWord[] | null> {
+    try {
+      const cached = JSON.parse(await fs.readFile(join(this.cacheDir, 'transcripts', `${sha256}.json`), 'utf8')) as TranscriptWord[];
+      return Array.isArray(cached) && cached.every((word) => typeof word.text === 'string' && Number.isFinite(word.startSeconds) && Number.isFinite(word.endSeconds)) ? cached : null;
+    } catch {
+      return null;
+    }
+  }
+
   private startTranscript(key: string, absolutePath: string): TranscriptRun {
     const controller = new AbortController();
     const listeners: TranscriptRun['listeners'] = new Set();
@@ -734,12 +855,8 @@ export class LocalMediaStore {
   private async readOrTranscribe(sha256: string, absolutePath: string, controller: AbortController, onProgress: (fraction: number) => void): Promise<TranscriptWord[]> {
     const dir = join(this.cacheDir, 'transcripts');
     const file = join(dir, `${sha256}.json`);
-    try {
-      const cached = JSON.parse(await fs.readFile(file, 'utf8')) as TranscriptWord[];
-      if (Array.isArray(cached) && cached.every((word) => typeof word.text === 'string' && Number.isFinite(word.startSeconds) && Number.isFinite(word.endSeconds))) return cached;
-    } catch {
-      // Not cached yet, or damaged: listen again.
-    }
+    const cached = await this.cachedTranscript(sha256);
+    if (cached) return cached;
     if (this.closed) controller.abort();
     if (controller.signal.aborted) throw new Error('Cancelled');
     this.work.add(controller);
@@ -990,8 +1107,10 @@ export class LocalMediaStore {
     const render = async () => {
       const cached = await fs.stat(outputPath).catch(() => null);
       if (!cached?.size) {
+        const pauses: Record<string, SilenceRange[]> = {};
+        for (const assetId of still ? [] : filesToListenTo(renderTracks)) pauses[assetId] = await this.findPauses(projectId, assetId);
         await compileComposition({
-          snapshot,
+          snapshot: { ...snapshot, pauses },
           paths,
           outFile: outputPath,
           quality: options.quality,

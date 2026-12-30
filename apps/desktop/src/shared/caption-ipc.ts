@@ -1,5 +1,5 @@
 import type { CaptionPreset } from '@acp/contracts';
-import type { CaptionJobInput } from '@acp/ui';
+import type { CaptionJobInput, ShortPart } from '@acp/ui';
 
 export const CAPTION_IPC = {
   speechStatus: 'acp:captions:speech-status',
@@ -9,6 +9,9 @@ export const CAPTION_IPC = {
   set: 'acp:captions:set',
   saveSrt: 'acp:captions:save-srt',
   hear: 'acp:captions:hear',
+  words: 'acp:captions:words',
+  listen: 'acp:captions:listen',
+  makeShorts: 'acp:captions:make-shorts',
 } as const;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -31,6 +34,24 @@ export function parseCaptionJobInput(value: unknown): CaptionJobInput {
   if (clipIds === null) return { clipIds: null, preset: style };
   if (!Array.isArray(clipIds) || clipIds.length === 0 || clipIds.length > 200) return invalid();
   return { clipIds: clipIds.map(parseCaptionId), preset: style };
+}
+
+export function parseAssetIds(value: unknown): string[] {
+  return Array.isArray(value) && value.length > 0 && value.length <= 1000 ? value.map(parseCaptionId) : invalid();
+}
+
+export function parseShorts(value: unknown): { parts: ShortPart[]; tall: boolean } {
+  const { parts, tall } = (value ?? {}) as Record<string, unknown>;
+  if (!Array.isArray(parts) || parts.length === 0 || parts.length > 5 || typeof tall !== 'boolean') return invalid();
+  return {
+    tall,
+    parts: parts.map((part) => {
+      const { name, start, end } = (part ?? {}) as Record<string, unknown>;
+      if (typeof name !== 'string' || !name.trim() || name.length > 200 || typeof start !== 'number' || typeof end !== 'number') return invalid();
+      // Written like this so that NaN fails too.
+      return start >= 0 && end >= start + 1 && end <= 86_400 ? { name: name.trim(), start, end } : invalid();
+    }),
+  };
 }
 
 /** A minute of speech is about 1 MB at most. */

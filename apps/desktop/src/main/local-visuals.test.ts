@@ -51,6 +51,33 @@ describe('text, filters and transitions', () => {
     assert.deepEqual((await store.undo(PROJECT)).composition, before.composition);
   });
 
+  it('puts the clips and music of a template on in one step, after what is there or instead of it', async () => {
+    const { store, open, set, clipId } = await setup();
+    const SONG = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    await store.recordImportedAssets(PROJECT, [{ id: SONG, kind: 'AUDIO', fileName: 's.wav', mimeType: 'audio/wav', sha256: 's', durationSeconds: 30, width: null, height: null }]);
+    await set({ titles: [title(1)] });
+    const before = await store.open(PROJECT);
+    const time = (numerator: number) => ({ numerator, denominator: 1 });
+    const fill = (at: number) => [
+      { assetId: ASSET, trackKind: 'VIDEO', start: time(at), duration: time(2), inPoint: time(1), effects: null },
+      { assetId: ASSET, trackKind: 'VIDEO', start: time(at + 2), duration: time(3), inPoint: time(5), effects: { transitionIn: { id: 'dip_white', seconds: 0.2 } } },
+      { assetId: SONG, trackKind: 'AUDIO', start: time(at), duration: time(5), inPoint: time(0), effects: { audio: { fadeOutSeconds: 1 } } },
+    ];
+    const clipsOf = (content: typeof before, role: string) => content.composition.tracks.filter((track) => track.role === role).flatMap((track) => track.clips);
+    const after = await set({ fill: { replace: false, clips: fill(10) }, titles: [title(1), title(2)] });
+    assert.deepEqual(clipsOf(after, 'PRIMARY_VIDEO').map((clip) => clip.start), [clipsOf(before, 'PRIMARY_VIDEO')[0]!.start, time(10), time(12)]);
+    assert.equal(clipsOf(after, 'MUSIC').length, 1);
+    assert.deepEqual((await store.undo(PROJECT)).composition, before.composition);
+    const instead = await set({ fill: { replace: true, clips: fill(0) }, titles: [title(2)] });
+    assert.equal(clipsOf(instead, 'PRIMARY_VIDEO').some((clip) => clip.id === clipId), false);
+    assert.deepEqual((await open().open(PROJECT)).composition, instead.composition);
+    assert.deepEqual((await open().undo(PROJECT)).composition, before.composition);
+
+    for (const clips of [[], [{ ...fill(0)[0], assetId: 4 }], [{ ...fill(0)[0], effects: { look: { strength: 9 } } }], [{ ...fill(0)[0], duration: time(60) }], [{ ...fill(0)[0], assetId: clipId }]]) await assert.rejects(set({ fill: { replace: true, clips } }));
+    await store.setTrackState(PROJECT, { trackId: before.composition.tracks.find((track) => track.role === 'PRIMARY_VIDEO')!.id, locked: true });
+    await assert.rejects(set({ fill: { replace: true, clips: fill(0) } }), /locked/);
+  });
+
   it('undoing another edit leaves the text alone', async () => {
     const { store, set, clipId } = await setup();
     await set({ titles: [title(1)] });

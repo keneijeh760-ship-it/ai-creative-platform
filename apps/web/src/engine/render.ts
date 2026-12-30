@@ -21,6 +21,7 @@ import { loadCaptionFonts } from '../../../../packages/ui/src/captionFonts';
 import { hasGraphic } from '../../../../packages/media-local/src/graphics';
 import { paintGraphic } from '../../../../packages/ui/src/editor/graphicPainter';
 import { paintText } from '../../../../packages/ui/src/editor/textPainter';
+import { shapeSamples } from '../../../../packages/media-local/src/volume-shape';
 import { Limiter, OUTPUT_RATE, Resampler, TimeStretch, toStereo } from './audio-dsp';
 import { Compositor, type DrawnLayer, type Picture } from './compositor';
 import { openMedia, pictureTrack } from './media-file';
@@ -69,7 +70,9 @@ class SoundReader {
     const start = Math.max(from, run.startSample);
     const end = Math.min(from + left.length, run.endSample);
     if (end <= start) return;
+    const shape = run.shape && shapeSamples(run.shape, start - run.startSample, end - start, OUTPUT_RATE);
     const gain = (i: number) =>
+      (shape ? shape[i]! : 1) *
       (run.ducks.some((duck) => start + i >= duck.from && start + i < duck.to) ? run.gain * run.duckGain : run.gain) *
       (run.fadeIn || run.fadeOut ? fadeAt(start + i - run.startSample, run.endSample - run.startSample, run.fadeIn, run.fadeOut) : 1);
     if (this.stretch) {
@@ -159,6 +162,108 @@ async function* clipPictures(run: PictureRun, plan: RenderPlan, sink: VideoSampl
   }
 }
 
+type Files = RenderTask['files'];
+
+function mediaInputs(files: Files): { input: (assetId: string) => Input; close: () => void } {
+  const inputs = new Map<string, Input>();
+  return {
+    input(assetId) {
+      let opened = inputs.get(assetId);
+      if (!opened) inputs.set(assetId, (opened = openMedia(files[assetId]!.file)));
+      return opened;
+    },
+    close: () => inputs.forEach((opened) => opened.dispose()),
+  };
+}
+
+/** Draws the frames of a video in order, with captions and text. */
+async function framePainter(plan: RenderPlan, files: Files, input: (assetId: string) => Input) {
+  const { width, height, fps } = plan;
+  const stills = new Map<string, Promise<ImageBitmap>>();
+  // The types of a worker are not loaded here, so its own font list is unknown to them.
+  await loadCaptionFonts((self as unknown as { fonts: FontFaceSet }).fonts, plan.fonts);
+  const compositor = new Compositor(width, height);
+  /** The next picture of each run on screen. A run is read in order, one picture for each of its frames. */
+  const open = new Map<number, { next: () => Promise<Picture | null>; close: () => Promise<unknown> }>();
+  const reader = async (index: number) => {
+    let found = open.get(index);
+    if (found) return found;
+    const run = plan.pictures[index]!;
+    const { assetId } = run.clip;
+    if (files[assetId]!.kind === 'IMAGE') {
+      let loading = stills.get(assetId);
+      if (!loading) stills.set(assetId, (loading = createImageBitmap(files[assetId]!.file)));
+      const bitmap = await loading;
+      const still: Picture = { width: bitmap.width, height: bitmap.height, draw: (context, x, y, w, h) => context.drawImage(bitmap, x, y, w, h) };
+      found = { next: async () => still, close: async () => undefined };
+    } else {
+      const track = await pictureTrack(input(assetId));
+      const pictures = track ? clipPictures(run, plan, new VideoSampleSink(track), await track.getFirstTimestamp()) : null;
+      found = { next: async () => (await pictures?.next())?.value ?? null, close: async () => pictures?.return(undefined) };
+    }
+    open.set(index, found);
+    return found;
+  };
+  /** Captions of the clips on screen, then the text of the project. */
+  const text = (layers: FrameLayer[], seconds: number) => {
+    for (const { run } of layers) {
+      const { clip } = plan.pictures[run]!;
+      const local = seconds - clip.start;
+      const captions = local < clip.length ? clip.effects?.captions : undefined;
+      const cue = captions && captionAt(captions.cues, captions.style, local);
+      if (captions && cue)
+        paintText(compositor.context, captionLayout(captions.preset, plan, captions.style), cue, captions.style, width, local - cue.startSeconds);
+    }
+    for (const title of plan.titles) {
+      const local = seconds - title.startSeconds;
+      if (local >= 0 && local < title.durationSeconds)
+        if (hasGraphic(title)) paintGraphic(compositor.context, title, plan, width, local);
+        else paintText(compositor.context, titleLayout(plan, title.style), titlePart(title), title.style, width, local);
+    }
+  };
+  let place = 0;
+  return {
+    async paint(frame: number): Promise<OffscreenCanvas> {
+      while (plan.frames[place + 1] && plan.frames[place + 1]!.from <= frame) place += 1;
+      const { layers } = plan.frames[place]!;
+      const drawn: DrawnLayer[] = [];
+      for (const { run, ...layer } of layers) {
+        const { clip } = plan.pictures[run]!;
+        drawn.push({ picture: await (await reader(run)).next(), effects: clip.effects, seconds: frame / fps - clip.start, length: clip.length, ...layer });
+      }
+      compositor.draw(drawn);
+      text(layers, frame / fps);
+      for (const [index, item] of open) {
+        if (plan.pictures[index]!.endFrame > frame + 1) continue;
+        open.delete(index);
+        await item.close();
+      }
+      return compositor.canvas;
+    },
+    async close(): Promise<void> {
+      for (const item of open.values()) await item.close();
+    },
+  };
+}
+
+/** One frame as a picture, drawn by the same steps as the video. */
+export async function renderStill({ plan, files, frame, format }: Extract<Task, { type: 'still' }>): Promise<Blob> {
+  // A clip is read from its first frame on. Here that is the frame that is wanted.
+  const pictures = plan.pictures.map((run) => (run.startFrame <= frame && run.endFrame > frame ? { ...run, startFrame: frame, endFrame: frame + 1 } : run));
+  const { input, close } = mediaInputs(files);
+  try {
+    const painter = await framePainter({ ...plan, pictures }, files, input);
+    try {
+      const canvas = await painter.paint(frame);
+      return await canvas.convertToBlob(format === 'jpg' ? { type: 'image/jpeg', quality: 0.95 } : { type: 'image/png' });
+    } finally {
+      await painter.close();
+    }
+  } finally {
+    close();
+  }
+}
+
 export async function render(task: RenderTask, onProgress: (percent: number) => void): Promise<RenderOutput> {
   const { plan, files, target } = task;
   const { width, height, fps, totalSamples } = plan;
@@ -169,13 +274,7 @@ export async function render(task: RenderTask, onProgress: (percent: number) => 
     throw new Error('This browser cannot create H.264 video at this size. Choose a smaller size, or use the latest Edge or Chrome on this computer to export.');
   await ensureAac();
 
-  const inputs = new Map<string, Input>();
-  const input = (assetId: string) => {
-    let opened = inputs.get(assetId);
-    if (!opened) inputs.set(assetId, (opened = openMedia(files[assetId]!.file)));
-    return opened;
-  };
-  const stills = new Map<string, Promise<ImageBitmap>>();
+  const { input, close: closeInputs } = mediaInputs(files);
   const handle = await openForWriting(target.folder, target.name);
   const output = new Output({
     format: new Mp4OutputFormat({ fastStart: false }),
@@ -233,73 +332,18 @@ export async function render(task: RenderTask, onProgress: (percent: number) => 
 
   try {
     await output.start();
-    // The types of a worker are not loaded here, so its own font list is unknown to them.
-    await loadCaptionFonts((self as unknown as { fonts: FontFaceSet }).fonts, plan.fonts);
-    const compositor = new Compositor(width, height);
-    /** The next picture of each run on screen. A run is read in order, one picture for each of its frames. */
-    const open = new Map<number, { next: () => Promise<Picture | null>; close: () => Promise<unknown> }>();
-    const reader = async (index: number) => {
-      let found = open.get(index);
-      if (found) return found;
-      const run = plan.pictures[index]!;
-      const { assetId } = run.clip;
-      if (files[assetId]!.kind === 'IMAGE') {
-        let loading = stills.get(assetId);
-        if (!loading) stills.set(assetId, (loading = createImageBitmap(files[assetId]!.file)));
-        const bitmap = await loading;
-        const still: Picture = { width: bitmap.width, height: bitmap.height, draw: (context, x, y, w, h) => context.drawImage(bitmap, x, y, w, h) };
-        found = { next: async () => still, close: async () => undefined };
-      } else {
-        const track = await pictureTrack(input(assetId));
-        const pictures = track ? clipPictures(run, plan, new VideoSampleSink(track), await track.getFirstTimestamp()) : null;
-        found = { next: async () => (await pictures?.next())?.value ?? null, close: async () => pictures?.return(undefined) };
-      }
-      open.set(index, found);
-      return found;
-    };
-    /** Captions of the clips on screen, then the text of the project. */
-    const text = (layers: FrameLayer[], seconds: number) => {
-      for (const { run } of layers) {
-        const { clip } = plan.pictures[run]!;
-        const local = seconds - clip.start;
-        const captions = local < clip.length ? clip.effects?.captions : undefined;
-        const cue = captions && captionAt(captions.cues, captions.style, local);
-        if (captions && cue)
-          paintText(compositor.context, captionLayout(captions.preset, plan, captions.style), cue, captions.style, width, local - cue.startSeconds);
-      }
-      for (const title of plan.titles) {
-        const local = seconds - title.startSeconds;
-        if (local >= 0 && local < title.durationSeconds)
-          if (hasGraphic(title)) paintGraphic(compositor.context, title, plan, width, local);
-          else paintText(compositor.context, titleLayout(plan, title.style), titlePart(title), title.style, width, local);
-      }
-    };
+    const painter = await framePainter(plan, files, input);
     let reported = -1;
-    let place = 0;
     try {
       for (let frame = 0; frame < totalFrames; frame++) {
         if (frame % Math.max(1, Math.round(fps / 2)) === 0) await mixUntil(Math.min(totalSamples, Math.round(((frame + fps / 2) / fps) * OUTPUT_RATE)));
-        while (plan.frames[place + 1] && plan.frames[place + 1]!.from <= frame) place += 1;
-        const { layers } = plan.frames[place]!;
-        const drawn: DrawnLayer[] = [];
-        for (const { run, ...layer } of layers) {
-          const { clip } = plan.pictures[run]!;
-          drawn.push({ picture: await (await reader(run)).next(), effects: clip.effects, seconds: frame / fps - clip.start, length: clip.length, ...layer });
-        }
-        compositor.draw(drawn);
-        text(layers, frame / fps);
-        using sample = new VideoSample(compositor.canvas, { timestamp: frame / fps, duration: 1 / fps });
+        using sample = new VideoSample(await painter.paint(frame), { timestamp: frame / fps, duration: 1 / fps });
         await video.add(sample);
-        for (const [index, item] of open) {
-          if (plan.pictures[index]!.endFrame > frame + 1) continue;
-          open.delete(index);
-          await item.close();
-        }
         const percent = Math.floor((frame / totalFrames) * 99);
         if (percent > reported) onProgress((reported = percent));
       }
     } finally {
-      for (const item of open.values()) await item.close();
+      await painter.close();
     }
     while (mixed < totalSamples) {
       await mixUntil(Math.min(totalSamples, mixed + 10 * OUTPUT_RATE));
@@ -313,6 +357,6 @@ export async function render(task: RenderTask, onProgress: (percent: number) => 
     return { file: target.name, bytes };
   } finally {
     handle.close();
-    for (const opened of inputs.values()) opened.dispose();
+    closeInputs();
   }
 }

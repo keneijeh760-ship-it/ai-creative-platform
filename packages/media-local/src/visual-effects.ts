@@ -130,7 +130,7 @@ export interface Move {
   card?: { scale: number; corners: number };
   /** Turned by this many degrees. The size has to grow with it, or the corners of the frame stay empty. */
   turn?: Range;
-  /** Uncovers the picture from the middle. */
+  /** Uncovers the picture from the middle. Not offered yet: near its end the preview loses the clip behind it. */
   reveal?: 'circle';
   /** Uncovers the picture from this side. */
   wipe?: 'left' | 'right' | 'top' | 'bottom';
@@ -170,7 +170,6 @@ export const TRANSITIONS: readonly Transition[] = [
   { id: 'wipe_left', label: 'Wipe left', group: 'Wipe', incoming: { wipe: 'right' } },
   { id: 'wipe_down', label: 'Wipe down', group: 'Wipe', incoming: { wipe: 'top' } },
   { id: 'wipe_up', label: 'Wipe up', group: 'Wipe', incoming: { wipe: 'bottom' } },
-  { id: 'circle', label: 'Circle', group: 'Wipe', incoming: { reveal: 'circle' } },
   { id: 'zoom_through', label: 'Zoom through', group: 'Zoom', incoming: { opacity: FADE, scale: [0.6, 1] }, outgoing: { scale: [1, 1.6] } },
   { id: 'zoom_out', label: 'Zoom out', group: 'Zoom', incoming: { opacity: FADE, scale: [1.5, 1] } },
   { id: 'grow', label: 'Grow', group: 'Zoom', incoming: { scale: [0.02, 1] } },

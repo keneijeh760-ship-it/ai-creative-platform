@@ -1,3 +1,5 @@
+import { hasShape, type Stretch, shapeSamples, speechWindows, type VolumePoint } from './volume-shape';
+import { floatWavHeader } from './wav';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
@@ -68,6 +70,8 @@ export interface CompositionClipAudio {
   /** A file that plays instead of the sound of the clip, with the same times. */
   cleanAssetId?: string;
   duckUnderBrollDb?: number;
+  duckUnderVoiceDb?: number;
+  points?: VolumePoint[];
   gainDb?: number;
   fadeInSeconds?: number;
   fadeOutSeconds?: number;
@@ -154,6 +158,8 @@ export interface CompositionRenderSnapshot {
   frameRate: number;
   tracks: CompositionTrackSnapshot[];
   titles?: CompositionTitle[];
+  /** The pauses in the sound of each file, for clips that get quieter while somebody speaks. */
+  pauses?: Record<string, { startSeconds: number; endSeconds: number }[]>;
 }
 
 const SAMPLE_RATE = 48_000;
@@ -812,7 +818,26 @@ function pictureChain(input: number, source: PlannedSource, window: FrameWindow,
   return chains;
 }
 
-function soundChain(input: number, source: PlannedSource, window: FrameWindow, duckWindows: FrameWindow[], rate: FrameRate): string {
+/** Writes how the volume of a clip moves in a section, as sound to multiply it with. Null when it does not move. */
+async function writeShape(folder: string, name: string, source: PlannedSource, window: FrameWindow, spoken: Stretch[], rate: FrameRate): Promise<string | null> {
+  const { audio, startSeconds } = source.clip;
+  const shape = { points: audio?.points, duckDb: audio?.duckUnderVoiceDb, windows: spoken, start: startSeconds };
+  if (!hasShape(shape)) return null;
+  const range = visibleRange(source, window);
+  const first = toSamples(range.startFrame, rate) - toSamples(source.startFrame, rate);
+  const count = toSamples(range.endFrame, rate) - toSamples(range.startFrame, rate);
+  const file = await fs.open(join(folder, name), 'w');
+  try {
+    await file.write(floatWavHeader(SAMPLE_RATE, count));
+    const block = 10 * SAMPLE_RATE;
+    for (let at = 0; at < count; at += block) await file.write(new Uint8Array(shapeSamples(shape, first + at, Math.min(block, count - at), SAMPLE_RATE).buffer));
+  } finally {
+    await file.close();
+  }
+  return name;
+}
+
+function soundChain(input: number, source: PlannedSource, window: FrameWindow, duckWindows: FrameWindow[], rate: FrameRate, shape: string | null): string {
   const { clip } = source;
   const range = visibleRange(source, window);
   const delay = toSamples(range.startFrame, rate) - toSamples(window.startFrame, rate);
@@ -833,6 +858,7 @@ function soundChain(input: number, source: PlannedSource, window: FrameWindow, d
     const from = toSamples(source.endFrame, rate) - samples(fadeOutSeconds) - toSamples(range.startFrame, rate);
     steps.push(`afade=t=out:ss=${Math.max(0, from)}:ns=${samples(fadeOutSeconds)}`);
   }
+  if (shape) steps.push(`anull[a${input}x];\namovie=${shape},aformat=sample_fmts=fltp,pan=stereo|c0=c0|c1=c0[a${input}y];\n[a${input}x][a${input}y]amultiply`);
   if (delay > 0) steps.push(`adelay=${delay}S:all=1`);
   const duckDb = clip.audio?.duckUnderBrollDb;
   if (typeof duckDb === 'number') {
@@ -982,6 +1008,7 @@ export async function compileComposition(input: CompileCompositionInput): Promis
     return { startFrame, endFrame: Math.max(startFrame + 1, toFrames(clip.startSeconds + clip.durationSeconds, rate)) };
   };
   const totalFrames = clips.reduce((max, clip) => Math.max(max, span(clip).endFrame), 1);
+  const speaking: Parameters<typeof speechWindows>[0][number][] = [];
   const audioTrackClips = tracks.filter((track) => track.kind === 'AUDIO').flatMap((track) => track.clips);
   const sources: PlannedSource[] = [];
   for (const track of tracks) {
@@ -996,6 +1023,11 @@ export async function compileComposition(input: CompileCompositionInput): Promis
         (track.kind === 'AUDIO' || !soundIsDetached(clip, audioTrackClips, toSeconds(1, rate)));
       const frames = span(clip);
       const clean = audible ? clip.audio?.cleanAssetId : undefined;
+      if (audible && track.role !== 'SFX' && clip.audio?.duckUnderVoiceDb === undefined) {
+        const { startSeconds: start, durationSeconds, inPointSeconds: inPoint, speed = 1 } = clip;
+        const pauses = snapshot.pauses?.[clean ?? clip.assetId];
+        if (pauses) speaking.push({ start, end: start + durationSeconds, inPoint, speed, pauses });
+      }
       if (drawn || (audible && !clean)) sources.push({ clip, path: resolve(input.paths[clip.assetId]!), ...frames, pictureEnd: frames.endFrame, drawn, audible: audible && !clean });
       if (clean)
         sources.push({
@@ -1031,6 +1063,7 @@ export async function compileComposition(input: CompileCompositionInput): Promis
   const canvas: Canvas = { width, height, rate, matrix: await colourMatrix(clips, input.paths, height, signal) };
   if (soundOnly && sources.length === 0) throw new Error('There is no sound in this timeline to export.');
   const titles = soundOnly ? [] : (snapshot.titles ?? []);
+  const spoken = speechWindows(speaking);
   const duckWindows = tracks
     .filter((track) => track.kind === 'VIDEO' && track.role === 'BROLL' && !track.muted)
     // A sticker is not B-roll: nothing has to go quiet for it.
@@ -1145,7 +1178,7 @@ export async function compileComposition(input: CompileCompositionInput): Promis
           }
         }
         if (source.audible && source.endFrame > section.startFrame) {
-          filters.push(soundChain(i, source, section, duckWindows, rate));
+          filters.push(soundChain(i, source, section, duckWindows, rate, await writeShape(workDir, `volume-${index}-${i}.wav`, source, section, spoken, rate)));
           sounds.push(`[a${i}]`);
         }
       }

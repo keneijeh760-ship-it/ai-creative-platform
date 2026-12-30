@@ -25,8 +25,9 @@ import { TimeField } from './Inspector';
 import type { LiveValue, PlaybackClock } from './playback';
 import type { LiveEffects } from './ProgramMonitor';
 import { CAPTION_LOOKS } from './textPresets';
-import { TextStyleFields } from './TextStyleFields';
+import { ColorField, TextStyleFields } from './TextStyleFields';
 import type { CaptionTools } from './useCaptions';
+import { colorKeyWords, keyColorOf, recolorWords } from './wordMarks';
 import { WordStyler } from './WordStyler';
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
@@ -195,6 +196,7 @@ export function CaptionsPanel({
               <summary>Font, colors and animation</summary>
               <TextStyleFields style={draft ?? first.style ?? {}} preset={style} timed onPreview={preview} onCommit={() => void keep()} />
             </details>
+            <KeyWords captions={captions} tools={tools} />
           </section>
         ) : null}
         {captionsApi.speech ? (
@@ -254,6 +256,53 @@ export function CaptionsPanel({
         </section>
       </div>
     </section>
+  );
+}
+
+/** One accent color for the words that carry a caption. Single words are changed below, at their caption. */
+function KeyWords({ captions, tools }: { captions: TimelineCaption[]; tools: CaptionTools }) {
+  const now = useMemo(() => keyColorOf(captions), [captions]);
+  const [picking, setPicking] = useState<string | null>(null);
+  const picked = useRef<string | null>(null);
+  const [accent, setAccent] = useState('#5cf08a');
+  const [said, setSaid] = useState('');
+  const color = picking ?? now ?? accent;
+  return (
+    <div role="group" aria-label="Key words">
+      <ColorField
+        label="Color of key words"
+        value={color}
+        onPreview={(next) => setPicking((picked.current = next))}
+        onCommit={() => {
+          const next = picked.current;
+          picked.current = null;
+          setPicking(null);
+          if (!next) return;
+          setAccent(next);
+          if (now) void tools.editAll((cues) => recolorWords(cues, now, next));
+        }}
+      />
+      <div className="cp-actions">
+        <Button
+          variant="secondary"
+          onClick={() =>
+            void tools
+              .editAll((cues) => colorKeyWords(cues, color))
+              .then((changed) => setSaid(changed ? 'Key words are colored. To change one, use "Style words" at its caption.' : 'No more key words were found.'))
+          }
+        >
+          Color key words
+        </Button>
+        {now ? (
+          <Button variant="secondary" onClick={() => void tools.editAll((cues) => recolorWords(cues, now, null)).then((changed) => setSaid(changed ? 'These words are plain again.' : ''))}>
+            Take color away
+          </Button>
+        ) : null}
+      </div>
+      <p className="ed-hint" role="status">
+        {said || 'Finds numbers, prices, names and strong words.'}
+      </p>
+    </div>
   );
 }
 

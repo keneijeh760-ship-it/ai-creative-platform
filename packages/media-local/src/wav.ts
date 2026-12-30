@@ -26,6 +26,17 @@ export function wavHeader(channels: number, sampleRate: number, frames: number):
   return bytes;
 }
 
+/** For one channel of 32-bit samples, which may be louder than 1. */
+export function floatWavHeader(sampleRate: number, frames: number): Uint8Array<ArrayBuffer> {
+  const bytes = wavHeader(1, sampleRate, frames * 2);
+  const view = new DataView(bytes.buffer);
+  view.setUint16(20, 3, true);
+  view.setUint32(28, sampleRate * 4, true);
+  view.setUint16(32, 4, true);
+  view.setUint16(34, 32, true);
+  return bytes;
+}
+
 /** Channels side by side become one row of 16-bit samples. */
 export function toPcm16(channels: Float32Array[]): Uint8Array<ArrayBuffer> {
   const frames = channels[0]?.length ?? 0;

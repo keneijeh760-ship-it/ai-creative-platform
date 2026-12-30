@@ -10,7 +10,11 @@ import type {
 import { clipSpeed, rationalToSeconds } from '@acp/contracts';
 import { captionLayout, fontsFor, titleLayout } from '../../../media-local/src/frame-layout';
 import { dipAt, fadeAt, lookMatrix, type Placement, placeAt, type Transition, transitionOf } from '../../../media-local/src/visual-effects';
+import { hasShape, shapeGain, type Stretch, speechWindows, type VolumeShape } from '../../../media-local/src/volume-shape';
 import type { LocalMediaAsset, LocalMediaKind } from '../platform';
+
+/** The pauses in the sound of files, by media id. */
+export type Pauses = ReadonlyMap<string, { startSeconds: number; endSeconds: number }[]>;
 
 /** Pure timeline logic shared by the monitor, timeline, inspector and assistant. No React, no DOM. */
 
@@ -58,6 +62,8 @@ export interface PlaybackPlan {
   entries: PlanEntry[];
   duration: number;
   brollWindows: { start: number; end: number }[];
+  /** When somebody speaks. Empty while no clip gets quieter for it. */
+  spoken?: Stretch[];
 }
 
 export function clipStart(clip: ClipView): number {
@@ -80,7 +86,7 @@ export function displayTracks(composition: CompositionView): TrackView[] {
 }
 
 /** Resolves what the program monitor must show and play. Mirrors the rules the export uses. */
-export function planPlayback(composition: CompositionView, assets: LocalMediaAsset[]): PlaybackPlan {
+export function planPlayback(composition: CompositionView, assets: LocalMediaAsset[], pauses?: Pauses): PlaybackPlan {
   const byId = new Map(assets.map((asset) => [asset.id, asset]));
   const tracks = [...composition.tracks].sort((a, b) => a.sortIndex - b.sortIndex);
   const frame = 1 / framesPerSecond(composition);
@@ -169,7 +175,13 @@ export function planPlayback(composition: CompositionView, assets: LocalMediaAss
     const before = entries.find((other) => other !== entry && other.track.id === entry.track.id && Math.abs(other.end - entry.start) <= frame);
     if (before) before.leaves = { transition, seconds };
   }
-  return { entries, duration, brollWindows };
+  const spoken = speechWindows(
+    entries.flatMap(({ hasSound, track, clip, start, end, inPoint, speed }) => {
+      const quiet = pauses?.get(clip.assetId);
+      return hasSound && track.role !== 'SFX' && clip.effects?.audio?.duckUnderVoiceDb === undefined && quiet ? [{ start, end, inPoint, speed, pauses: quiet }] : [];
+    }),
+  );
+  return { entries, duration, brollWindows, spoken };
 }
 
 /** The moment of the source that an entry shows or plays. */
@@ -252,6 +264,11 @@ export function dbToGain(db: number): number {
   return Math.pow(10, db / 20);
 }
 
+/** How the volume of an entry changes over time. */
+export function shapeOf(entry: PlanEntry, effects: ClipEffects | null, plan: PlaybackPlan): VolumeShape {
+  return { points: effects?.audio?.points, duckDb: effects?.audio?.duckUnderVoiceDb, windows: plan.spoken ?? [], start: entry.start };
+}
+
 /** Linear gain for an entry at a moment, including ducking under B-roll. */
 export function entryGain(
   entry: PlanEntry,
@@ -268,6 +285,8 @@ export function entryGain(
     plan.brollWindows.some((window) => covers(window, seconds))
   )
     gain *= dbToGain(duck);
+  const shape = shapeOf(entry, effects, plan);
+  if (hasShape(shape)) gain *= shapeGain(shape, seconds);
   return gain * fadeAt(seconds - entry.start, entry.end - entry.start, effects?.audio?.fadeInSeconds, effects?.audio?.fadeOutSeconds);
 }
 
@@ -308,12 +327,18 @@ export function isNeutralColor(color: ClipColorEffects | null | undefined): bool
 export function normaliseEffects(effects: ClipEffects): ClipEffects | null {
   const next: ClipEffects = {};
   if (effects.speed !== undefined) next.speed = effects.speed;
+  if (effects.retimed) next.retimed = effects.retimed;
   const { transform, color, audio, captions, look, videoEffects, layout } = effects;
   if (transform && transform.scale > 1) next.transform = transform;
   if (!isNeutralColor(color)) next.color = color;
   const sound: NonNullable<ClipEffects['audio']> = {};
   if (audio?.gainDb) sound.gainDb = audio.gainDb;
-  if (audio?.cleanAssetId) sound.cleanAssetId = audio.cleanAssetId;
+  if (audio?.cleanAssetId) {
+    sound.cleanAssetId = audio.cleanAssetId;
+    if (audio.cleanWith) sound.cleanWith = audio.cleanWith;
+  }
+  if (audio?.duckUnderVoiceDb != null) sound.duckUnderVoiceDb = audio.duckUnderVoiceDb;
+  if (audio?.points?.length) sound.points = audio.points;
   if (audio?.duckUnderBrollDb != null) sound.duckUnderBrollDb = audio.duckUnderBrollDb;
   if (audio?.fadeInSeconds) sound.fadeInSeconds = audio.fadeInSeconds;
   if (audio?.fadeOutSeconds) sound.fadeOutSeconds = audio.fadeOutSeconds;

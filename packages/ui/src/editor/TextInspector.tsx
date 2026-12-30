@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/primitives';
 import { framesPerSecond } from './composition';
 import { IconButton } from './controls';
+import { SaveLook } from '../project/SaveLook';
 import { Section, TimeField } from './Inspector';
 import type { LiveValue } from './playback';
 import type { LiveEffects } from './ProgramMonitor';
@@ -111,6 +112,7 @@ export function TextInspector({
             Delete text
           </Button>
         </div>
+        <SaveLook label="Save this text style" look={{ kind: 'text', style: title.style ?? {} }} />
       </div>
     </section>
   );

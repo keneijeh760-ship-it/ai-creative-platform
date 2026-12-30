@@ -1,7 +1,10 @@
 import type { ClipEffects, ClipView, CompositionView, TextGraphic, TextStyle, TextTitle, TrackView } from '@acp/contracts';
 import { useCallback, useMemo, useState } from 'react';
 import { DEFAULT_TRANSITION_SECONDS, isKey, VIDEO_EFFECTS, type VideoEffectId } from '../../../media-local/src/visual-effects';
+import { hasGraphic } from '../../../media-local/src/graphics';
 import type { LocalMediaAsset } from '../platform';
+import { withLook, withTextStyle } from '../project/savedLooks';
+import type { LogoCorner, SavedLook } from '../project/types';
 import { clipEnd, clipStart, framesPerSecond, normaliseEffects, type PlaybackPlan, toTime, visibleLayers } from './composition';
 import type { Filled } from './fillTemplates';
 import { gridActions } from './photoGrid';
@@ -128,7 +131,7 @@ export function useVisuals({
 
   const copyEffects = useCallback((effects: ClipEffects) => {
     // Words and loudness belong to the one clip.
-    const { captions: _captions, audio: _audio, transitionIn: _transition, speed: _speed, ...look } = effects;
+    const { captions: _captions, audio: _audio, transitionIn: _transition, speed: _speed, retimed: _retimed, ...look } = effects;
     setCopied(look);
     onNotice('Copied. Select other clips, then Paste.');
   }, [onNotice]);
@@ -212,8 +215,23 @@ export function useVisuals({
     [plan.duration, saveTitles, titles],
   );
 
+  /** A saved look on the selected clips, or a saved text style on the selected text. Without a text it makes one. */
+  const applyLook = useCallback(
+    (look: SavedLook) => {
+      if (look.kind === 'clip') return change(chosen(), (effects) => withLook(effects, look.effects));
+      return title && !hasGraphic(title) ? updateTitle(title.id, { style: withTextStyle(title.style, look.style) }) : addTitle('Your text', look.style);
+    },
+    [addTitle, change, chosen, title, updateTitle],
+  );
+  const placeLogo = useCallback(
+    async (corner: LogoCorner) => {
+      if (await commands.placeLogo(corner)) onNotice('Your logo is on the whole video. Undo takes it off.');
+    },
+    [commands, onNotice],
+  );
+
   return useMemo(
-    () => ({ projectId, composition, applyFilled, clock, shown: selected[0]?.clip ?? null, setFilter, setTransition, setMotion, toggleEffect, setSpeed, holdFrame, applyTemplate, copyEffects, pasteEffects, canPaste: copied !== null, titles, title, selectTitle, addTitle, addGrid, updateTitle, removeTitle, copyTitle }),
-    [projectId, composition, applyFilled, addTitle, addGrid, clock, copied, holdFrame, setSpeed, copyEffects, pasteEffects, copyTitle, removeTitle, selectTitle, selected, setFilter, setMotion, setTransition, title, titles, toggleEffect, updateTitle, applyTemplate],
+    () => ({ projectId, composition, applyFilled, clock, shown: selected[0]?.clip ?? null, setFilter, setTransition, setMotion, toggleEffect, setSpeed, holdFrame, applyTemplate, applyLook, placeLogo, copyEffects, pasteEffects, canPaste: copied !== null, titles, title, selectTitle, addTitle, addGrid, updateTitle, removeTitle, copyTitle }),
+    [projectId, composition, applyFilled, addTitle, addGrid, clock, copied, holdFrame, setSpeed, copyEffects, pasteEffects, copyTitle, removeTitle, selectTitle, selected, setFilter, setMotion, setTransition, title, titles, toggleEffect, updateTitle, applyTemplate, applyLook, placeLogo],
   );
 }

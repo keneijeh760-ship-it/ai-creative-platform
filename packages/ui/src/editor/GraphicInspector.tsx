@@ -1,6 +1,6 @@
 import type { CompositionView, TextGraphic, TextStyle, TextTitle } from '@acp/contracts';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { TEXT_FONTS, textFont } from '../../../media-local/src/frame-layout';
+import { textFont } from '../../../media-local/src/frame-layout';
 import { BULLETS, cardOfGraphic, inkOn, itemTimes, markOfGraphic, MOST_LIST_ITEMS } from '../../../media-local/src/graphics';
 import { Button } from '../components/primitives';
 import { framesPerSecond } from './composition';
@@ -8,6 +8,7 @@ import { IconButton } from './controls';
 import { Section, SliderField, TimeField } from './Inspector';
 import type { LiveValue } from './playback';
 import type { LiveEffects } from './ProgramMonitor';
+import { useBrandFonts } from '../project/useStyle';
 import { ColorField, PositionFields } from './TextStyleFields';
 import type { Visuals } from './useVisuals';
 
@@ -40,6 +41,7 @@ export function GraphicInspector({
   visuals: Visuals;
 }) {
   const id = useId();
+  const fonts = useBrandFonts();
   const fps = framesPerSecond(composition);
   const { updateTitle, titles } = visuals;
   const [draft, setDraft] = useState<typeof title | null>(null);
@@ -190,7 +192,7 @@ export function GraphicInspector({
                     save();
                   }}
                 >
-                  {TEXT_FONTS.map((font) => (
+                  {fonts.map((font) => (
                     <option key={font.id} value={font.id}>
                       {font.label}
                     </option>

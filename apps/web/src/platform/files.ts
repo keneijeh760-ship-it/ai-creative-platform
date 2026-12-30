@@ -83,7 +83,8 @@ export async function saveFile(
       return true;
     } catch (error) {
       if (cancelled(error)) return false;
-      throw error;
+      // The dialog only opens soon after a click. When the work took longer, the file goes to Downloads.
+      if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
     }
   }
   const url = URL.createObjectURL(file);

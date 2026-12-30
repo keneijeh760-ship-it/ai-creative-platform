@@ -3,14 +3,17 @@ import { memo, useState } from 'react';
 import type { LocalMediaAsset } from '../platform';
 import { framesPerSecond, type PlaybackPlan } from './composition';
 import { Icon } from '../components/icons';
-import { FRAME_SHAPES, type FrameShapeId, shapeOf } from '../../../media-local/src/frame-layout';
+import { FRAME_SHAPES, shapeOf } from '../../../media-local/src/frame-layout';
+import type { ProjectFormat } from '../../../media-local/src/project-format';
+import { FormatMenu, SaveFrameMenu } from '../project/FrameMenus';
+import type { FrameFormat } from '../project/types';
 import { type MenuItem, MenuButton, Tabs } from './controls';
 import type { LiveValue, PlaybackClock } from './playback';
 import { type LiveEffects, ProgramMonitor, ProgramTransport } from './ProgramMonitor';
-import { SourceMonitor, type SourceRange } from './SourceMonitor';
+import { type SourceMoment, SourceMonitor, type SourceRange } from './SourceMonitor';
 
 export type ViewerMode = 'program' | 'source';
-export type FrameChange = { shape?: FrameShapeId; framing?: 'fit' | 'fill' };
+export type FrameChange = ProjectFormat & { framing?: 'fit' | 'fill' };
 
 /** Shape of the video, and how all clips fill it. One clip at a time is changed in the inspector. */
 function frameMenu(composition: CompositionView, onFrame: (change: FrameChange) => void): MenuItem[] {
@@ -33,8 +36,10 @@ export const Viewer = memo(function Viewer({
   clock,
   live,
   source,
+  moment,
   onMode,
   onFrame,
+  saveFrame,
   onRelink,
   onAppend,
   onInsertAtPlayhead,
@@ -45,8 +50,10 @@ export const Viewer = memo(function Viewer({
   clock: PlaybackClock;
   live: LiveValue<LiveEffects>;
   source: LocalMediaAsset | null;
+  moment?: SourceMoment | null;
   onMode: (mode: ViewerMode) => void;
   onFrame: (change: FrameChange) => void;
+  saveFrame?: { busy: boolean; save: (format: FrameFormat) => void } | undefined;
   onRelink: (assetId: string) => void;
   onAppend: (asset: LocalMediaAsset, range: SourceRange | null) => void;
   onInsertAtPlayhead: (asset: LocalMediaAsset, range: SourceRange | null) => void;
@@ -74,9 +81,8 @@ export const Viewer = memo(function Viewer({
           <span className="ed-viewer-name">{source?.fileName}</span>
         ) : (
           <div className="ed-viewer-frame">
-            <span className="ed-viewer-name">
-              {`${composition.width} x ${composition.height}, ${Number(framesPerSecond(composition).toFixed(2))} fps`}
-            </span>
+            {saveFrame ? <SaveFrameMenu busy={saveFrame.busy} disabled={plan.duration === 0} onSave={saveFrame.save} /> : null}
+            <FormatMenu composition={composition} onChange={onFrame} />
             <MenuButton
               label="Video shape"
               className="ed-select"
@@ -121,6 +127,7 @@ export const Viewer = memo(function Viewer({
         ) : (
           <SourceMonitor
             asset={source}
+            moment={moment}
             fps={framesPerSecond(composition)}
             volume={muted ? 0 : volume}
             onAppend={onAppend}

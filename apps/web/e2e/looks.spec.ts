@@ -52,7 +52,7 @@ test('borders, round corners and shadows look the same in all three places', asy
 const second = (source: string) => ['-f', 'lavfi', '-i', source.replace('duration=2', 'duration=1'), ...bars.slice(4)];
 
 test('whips, blurred transitions and cards look the same in all three places', async ({ page }) => {
-  const moves = ['whip_left', 'whip_down', 'blur_through', 'blur_zoom', 'cards_left', 'circle', 'spin'];
+  const moves = ['whip_left', 'whip_down', 'blur_through', 'blur_zoom', 'cards_left', 'spin'];
   await compareEngines(page, 'Whips', {
     files: { 'bars.mp4': second(bars[3]!), 'colours.mp4': second(colours[3]!) },
     clips: [undefined, ...moves].map((id, i) => ({ file: i % 2 ? 'colours.mp4' : 'bars.mp4', startSeconds: i, seconds: 1, effects: id ? { transitionIn: { id, seconds: 0.5 } } : {} })),
@@ -82,7 +82,7 @@ test('a border, round corners and a shadow are set in the Inspector and undone',
   await timeline(page).getByRole('button', { name: /^bars\.mp4, starts at/ }).click();
   await page.getByLabel('Show over the tracks below').check();
   const change = async (label: string, value: string) => {
-    const field = page.getByRole('textbox', { name: label, exact: true });
+    const field = page.getByRole('textbox', { name: `${label} value in percent`, exact: true });
     await field.fill(value);
     await field.press('Enter');
     await field.blur();

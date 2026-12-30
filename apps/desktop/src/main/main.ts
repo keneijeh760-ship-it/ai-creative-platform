@@ -10,7 +10,7 @@ import { registerCaptionIpc } from './caption-setup';
 import { contentSecurityPolicy, loadMainConfig } from './config';
 import { installCrashLogging, recordCrash } from './crash-log';
 import { assertAllowedDownloadUrl, saveRemoteFile } from './downloads';
-import { assertIpcUuid, parseEditRange, parseInstruction, parseRenderComposition, userFacingError } from './ipc-validation';
+import { assertIpcUuid, assertSoundSettings, parseRetimeInput, assertSeconds, parseSoundParts, parseEditRange, parseInstruction, parseRenderComposition, userFacingError } from './ipc-validation';
 import { parseProjectFormat } from './local-frame-shape';
 import { LicenceFile } from './licence/licence-file';
 import { registerLicenceIpc } from './licence/licence-ipc';
@@ -19,6 +19,9 @@ import { LocalMediaStore } from './local-media';
 import { type LocalContentAsset, LocalProjectContentStore } from './local-project-content';
 import { LocalProjectStore } from './local-projects';
 import { keepRecording, parseRecording } from './local-recordings';
+import { LocalTakes } from './local-takes';
+import { answerScreenRequests, registerRecordingIpc } from './recording-setup';
+import { ScreenChoiceKeeper } from './screen-choice';
 import { bringSounds } from './local-batch-sounds';
 import { parseBatchForSounds } from './local-edit-batch';
 import { keepSound, keepSticker } from './local-sounds';
@@ -60,6 +63,8 @@ let localProjects: LocalProjectStore | null = null;
 let localContent: LocalProjectContentStore | null = null;
 let agents: AgentSetup | null = null;
 let speech: SpeechSetup | null = null;
+let takes: LocalTakes | null = null;
+const screens = new ScreenChoiceKeeper();
 
 /** What the project file keeps of a media item. The path on this computer is not part of it. */
 const contentAsset = ({ id, kind, fileName, mimeType, sha256, durationSeconds, width, height }: LocalContentAsset): LocalContentAsset => ({
@@ -574,14 +579,53 @@ function registerIpc(): void {
     if (!localMedia) throw new Error('Local media store not ready');
     return localMedia.getWaveform(assertProjectId(projectId), assertAssetId(assetId));
   });
-  handle(IPC.localMediaClean, async (event, projectId: unknown, assetId: unknown) => {
+  handle(IPC.localMediaClean, async (event, projectId: unknown, assetId: unknown, settings: unknown) => {
     assertTrustedSender(event);
     if (!localMedia || !localContent) throw new Error('Local media store not ready');
     const id = assertProjectId(projectId);
     try {
-      const asset = await localMedia.cleanSound(id, assertAssetId(assetId), join(app.getPath('userData'), 'recordings', id));
+      const asset = await localMedia.cleanSound(id, assertAssetId(assetId), assertSoundSettings(settings), join(app.getPath('userData'), 'recordings', id));
       await localContent.recordImportedAssets(id, [contentAsset(asset)]);
       return asset;
+    } catch (error) {
+      throw userFacingError(error);
+    }
+  });
+  handle(IPC.localMediaRetime, async (event, projectId: unknown, input: unknown) => {
+    assertTrustedSender(event);
+    if (!localMedia || !localContent) throw new Error('Local media store not ready');
+    const id = assertProjectId(projectId);
+    try {
+      const asset = await localMedia.retime(id, parseRetimeInput(input), join(app.getPath('userData'), 'recordings', id));
+      await localContent.recordImportedAssets(id, [contentAsset(asset)]);
+      return asset;
+    } catch (error) {
+      throw userFacingError(error);
+    }
+  });
+  handle(IPC.localMediaPauses, async (event, projectId: unknown, assetId: unknown) => {
+    assertTrustedSender(event);
+    if (!localMedia) throw new Error('Local media store not ready');
+    try {
+      return await localMedia.findPauses(assertProjectId(projectId), assertAssetId(assetId));
+    } catch (error) {
+      throw userFacingError(error);
+    }
+  });
+  handle(IPC.localMediaMatch, async (event, projectId: unknown, assetId: unknown, otherId: unknown, near: unknown) => {
+    assertTrustedSender(event);
+    if (!localMedia) throw new Error('Local media store not ready');
+    try {
+      return await localMedia.matchSound(assertProjectId(projectId), assertAssetId(assetId), assertAssetId(otherId), assertSeconds(near));
+    } catch (error) {
+      throw userFacingError(error);
+    }
+  });
+  handle(IPC.localMediaMeasure, async (event, projectId: unknown, parts: unknown) => {
+    assertTrustedSender(event);
+    if (!localMedia) throw new Error('Local media store not ready');
+    try {
+      return await localMedia.measureSound(assertProjectId(projectId), parseSoundParts(parts));
     } catch (error) {
       throw userFacingError(error);
     }
@@ -608,6 +652,11 @@ function serveLocalMedia(): void {
       const asset = localMedia.get(pathPart);
       if (!asset || asset.bindingStatus !== 'available') return notFound();
       return serveMediaFile(request, asset.absolutePath, asset.mimeType, rendererOrigin);
+    }
+    if (url.host === 'take') {
+      const [projectId = '', takeId = '', role = ''] = pathPart.split('/');
+      const raw = await takes?.raw(projectId, takeId, role);
+      return raw ? serveMediaFile(request, raw.path, raw.mimeType, rendererOrigin) : notFound();
     }
     if (url.host === 'frame') {
       const frame = parseFrameRequest(pathPart);
@@ -675,10 +724,12 @@ app.on('before-quit', () => {
   agents?.service.shutdown();
   void speech?.cancel();
   localMedia?.shutdown();
+  takes?.shutdown();
 });
 
 async function start(): Promise<void> {
-  hardenSessions(session.defaultSession, { rendererOrigin, rendererDevUrl: config.rendererDevUrl, csp });
+  hardenSessions(session.defaultSession, { rendererOrigin, rendererDevUrl: config.rendererDevUrl, csp, screenChosen: () => screens.waiting() });
+  answerScreenRequests(session.defaultSession, screens, rendererOrigin);
   serveRendererFiles();
   const userData = app.getPath('userData');
   localMedia = new LocalMediaStore(
@@ -704,6 +755,16 @@ async function start(): Promise<void> {
   await sessionStore.init();
   registerIpc();
   registerAgentIpc(agentSetup.service, assertTrustedSender);
+  takes = new LocalTakes(join(userData, 'recordings'));
+  const [media, content] = [localMedia, localContent];
+  const keep = async (projectId: string, files: string[]) => {
+    // The project has to be there first, so that no recording is left without one.
+    await content.open(projectId);
+    const assets = await media.importPaths(projectId, files);
+    await content.recordImportedAssets(projectId, assets.map(contentAsset));
+    return assets;
+  };
+  registerRecordingIpc({ takes, screens, keep }, assertTrustedSender);
   registerCaptionIpc({ media: localMedia, content: localContent, projects: localProjects }, assertTrustedSender);
   registerProjectIpc({ media: localMedia, content: localContent, projects: localProjects, userData }, assertTrustedSender);
   registerSetupIpc(speech, assertTrustedSender);

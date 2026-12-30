@@ -8,6 +8,9 @@ import { describeAction } from './describeAction';
 import { defaultLayout, fitLayout, PANEL_LIMITS } from './layout';
 import { filmFrames, frameAt } from './mediaArtwork';
 import { filterMedia } from './MediaPool';
+import { COMMANDS, commandFor, DEFAULT_KEYS, isReserved, keyOf, withKey } from './keys';
+import { markerFrom } from './markers';
+import { withGroups } from './useTimelineActions';
 import { ownedByControl, resolveShortcut, type ShortcutHandlers } from './shortcuts';
 import { peakBetween } from './timelineArt';
 
@@ -221,8 +224,24 @@ describe('shortcuts', () => {
   });
   it('leaves system shortcuts alone', () => {
     expect(press('s', { ctrlKey: true })).toBeNull();
-    expect(press('c', { ctrlKey: true })).toBeNull();
+    expect(press('p', { ctrlKey: true })).toBeNull();
     expect(press('q')).toBeNull();
+  });
+  it('tells keys apart by Shift, and knows them on keyboards without Latin letters', () => {
+    expect(press('b', { ctrlKey: true, shiftKey: true })).toBe('splitAll');
+    expect(press('Delete', { shiftKey: true })).toBe('removeGap');
+    expect(press('?', { shiftKey: true })).toBe('help');
+    expect(keyOf({ key: 'с', code: 'KeyC', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false })).toBe('Ctrl+C');
+    expect(keyOf({ key: 'Shift', ctrlKey: false, metaKey: false, shiftKey: true, altKey: false })).toBeNull();
+  });
+  it('gives every key to one command, also after a change', () => {
+    const all = COMMANDS.flatMap(({ keys }) => [...keys]);
+    expect(new Set(all).size).toBe(all.length);
+    const map = withKey(DEFAULT_KEYS, 'split', 'B');
+    expect([map.split, map.blade]).toEqual([['B'], []]);
+    expect(commandFor('B', map)?.id).toBe('split');
+    expect(isReserved('Ctrl+W')).toBe(true);
+    expect(isReserved('Shift+W')).toBe(false);
   });
   it('lets Space play after a button was clicked, but not when the button was reached with Tab', () => {
     const element = (kind: string) =>
@@ -234,6 +253,22 @@ describe('shortcuts', () => {
     expect(ownedByControl(button, ' ', null)).toBe(true);
     expect(ownedByControl(button, 's', null)).toBe(false);
     expect(ownedByControl(element('input[type=range]'), 'ArrowLeft', null)).toBe(true);
+  });
+});
+
+describe('markers and groups', () => {
+  it('jumps past the marker the playhead is on', () => {
+    const markers = [5, 1, 3].map((atSeconds) => ({ id: String(atSeconds), atSeconds }));
+    expect(markerFrom(markers, 3, 1)?.atSeconds).toBe(5);
+    expect(markerFrom(markers, 3, -1)?.atSeconds).toBe(1);
+    expect(markerFrom(markers, 5, 1)).toBeUndefined();
+  });
+  it('takes the whole group of a clip', () => {
+    const clip = composition.tracks[0]!.clips[0]!;
+    const group = { id: 'g', name: 'Intro' };
+    const list = [{ ...clip, id: 'a', group }, { ...clip, id: 'b' }, { ...clip, id: 'c', group }];
+    expect(withGroups(['a'], list)).toEqual(['a', 'c']);
+    expect(withGroups(['b'], list)).toEqual(['b']);
   });
 });
 

@@ -1,5 +1,5 @@
 import type { ClipEffects, CompositionView, TextStyle } from '@acp/contracts';
-import type { LocalMediaAsset, LocalProjectManifest, LocalProjectContentView } from '../platform';
+import type { LocalProjectManifest, LocalProjectContentView } from '../platform';
 
 /** A timeline that was kept under a name. */
 export interface ProjectVersionView {
@@ -38,6 +38,8 @@ export type StyleChange =
   | { type: 'setLogo'; fileName: string; data: Uint8Array<ArrayBuffer> }
   | { type: 'removeLogo' };
 
+export type LogoCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+
 /** Everything stays on this computer, or in this browser. */
 export interface ProjectToolsApi {
   /** Gives back the new project. The original does not change. */
@@ -52,6 +54,6 @@ export interface ProjectToolsApi {
   style(): Promise<StyleKit>;
   changeStyle(change: StyleChange): Promise<StyleKit>;
   logo(): Promise<Uint8Array<ArrayBuffer> | null>;
-  /** Puts the logo among the media of a project. Adding it again gives the same item. */
-  addLogo(projectId: string): Promise<LocalMediaAsset>;
+  /** The logo in a corner over the whole video, as one undo step. An earlier logo is replaced. */
+  placeLogo(projectId: string, corner: LogoCorner): Promise<LocalProjectContentView>;
 }

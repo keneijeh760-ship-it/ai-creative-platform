@@ -57,6 +57,14 @@ export const LocalCut = z.discriminatedUnion('type', [
   z.object({ type: z.literal('DetachSound'), clipIds: ClipIds }).strict(),
   /** Without a name, the clips leave their groups. */
   z.object({ type: z.literal('Group'), clipIds: ClipIds, name: ClipGroup.shape.name.nullable() }).strict(),
+  /** Takes these stretches out of the whole timeline, for example words. The tracks of `clipIds` are cut, the rest moves along. */
+  z
+    .object({
+      type: z.literal('RemoveTimes'),
+      clipIds: ClipIds,
+      spans: z.array(z.object({ start: RationalTime, end: RationalTime }).strict()).min(1).max(5000),
+    })
+    .strict(),
   z.object({ type: z.literal('Move'), moves: z.array(z.object({ clipId: z.uuid(), start: RationalTime }).strict()).min(1).max(5000) }).strict(),
 ]);
 export type LocalCut = z.infer<typeof LocalCut>;

@@ -121,6 +121,24 @@ export function useCaptions(projectId: string, commands: LocalEditorCommands, re
     [commands, inTurn],
   );
 
+  /** Changes the captions of every clip in one step. Resolves true when something changed. */
+  const editAll = useCallback(
+    (change: (cues: CaptionCue[]) => CaptionCue[]) =>
+      inTurn(async (content) => {
+        const clips = content.composition.tracks
+          .filter((track) => !track.locked)
+          .flatMap((track) => track.clips)
+          .flatMap((clip) => {
+            const captions = clip.effects?.captions;
+            if (!captions) return [];
+            const cues = change(captions.cues);
+            return JSON.stringify(cues) === JSON.stringify(captions.cues) ? [] : [{ clipId: clip.id, captions: { ...captions, cues } }];
+          });
+        return clips.length > 0 && (await commands.setCaptions(clips)) !== null;
+      }),
+    [commands, inTurn],
+  );
+
   /** Takes the place of the captions these clips have. Resolves to the number that were placed. */
   const importSrt = useCallback(
     async (file: string, preset: CaptionPreset) => {
@@ -138,7 +156,7 @@ export function useCaptions(projectId: string, commands: LocalEditorCommands, re
     [commands, inTurn],
   );
 
-  return { importSrt, job, starting, problem, make, cancel, edit, setStyle };
+  return { importSrt, job, starting, problem, make, cancel, edit, editAll, setStyle };
 }
 
 export type CaptionTools = ReturnType<typeof useCaptions>;

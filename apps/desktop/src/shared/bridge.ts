@@ -1,6 +1,6 @@
-import type { ClipEffects, CompositionView, MediaIndex, TextTitle, LocalTimelineEditAction } from '@acp/contracts';
-import type { ExportOptions, ProjectFormat } from '@acp/media-local';
-import type { AgentApi, AppInfoApi, CaptionApi, CaptionSpeechApi, ClipTiming, LicenceApi, ProjectToolsApi, SpeechSetupApi, TimelineFill } from '@acp/ui';
+import type { ClipEffects, CompositionView, LocalCut, MediaIndex, TextTitle, TimelineMarker, LocalTimelineEditAction } from '@acp/contracts';
+import type { ExportOptions, Loudness, ProjectFormat, SoundPart, SoundSettings } from '@acp/media-local';
+import type { AgentApi, AppInfoApi, CaptionApi, CaptionSpeechApi, ClipTiming, LicenceApi, ProjectToolsApi, RecordingApi, RetimeInput, SpeechSetupApi, TimelineFill } from '@acp/ui';
 
 /** Shape of `window.acp`, the only API the renderer gets from the preload script. */
 
@@ -202,6 +202,7 @@ export interface DesktopBridge {
   /** Agents run in the main process. This only shows them and answers their questions. */
   agents: AgentApi;
   captions: CaptionApi & { speech: CaptionSpeechApi };
+  recording: RecordingApi;
   /** Null where the app has no speech program to offer. */
   speech: SpeechSetupApi | null;
   appInfo: AppInfoApi;
@@ -212,12 +213,16 @@ export interface DesktopBridge {
   cancelLocalEditAgent(projectId: string): Promise<void>;
   /** Null when the source has no audio stream. */
   getLocalWaveform(projectId: string, assetId: string): Promise<LocalWaveformView | null>;
-  cleanLocalSound(projectId: string, assetId: string): Promise<LocalMediaAsset>;
+  cleanLocalSound(projectId: string, assetId: string, settings: SoundSettings): Promise<LocalMediaAsset>;
+  retimeLocalMedia(projectId: string, input: RetimeInput): Promise<LocalMediaAsset>;
+  measureLocalSound(projectId: string, parts: SoundPart[]): Promise<(Loudness | null)[]>;
+  matchLocalSound(projectId: string, assetId: string, otherId: string, near: number): Promise<number | null>;
+  findLocalPauses(projectId: string, assetId: string): Promise<{ startSeconds: number; endSeconds: number }[]>;
   findLocalBeats(projectId: string, assetId: string): Promise<{ times: number[]; perMinute: number } | null>;
   setLocalClipEffects(projectId: string, payload: { clipId: string; effects: ClipEffects | null }): Promise<LocalProjectContentView>;
   setLocalTrackState(projectId: string, payload: { trackId: string; muted?: boolean; locked?: boolean }): Promise<LocalProjectContentView>;
   /** The text on the video, or the effects of several clips, as one undo step. */
-  setLocalVisuals(projectId: string, payload: { baseRevision: number; titles?: TextTitle[]; clips?: { clipId: string; effects: ClipEffects | null }[]; timing?: ClipTiming; fill?: TimelineFill }): Promise<LocalProjectContentView>;
+  setLocalVisuals(projectId: string, payload: { baseRevision: number; titles?: TextTitle[]; clips?: { clipId: string; effects: ClipEffects | null }[]; timing?: ClipTiming; fill?: TimelineFill; markers?: TimelineMarker[]; cut?: LocalCut }): Promise<LocalProjectContentView>;
   /** Shape, size and frame rate of the video, and how every clip fills it, as one undo step. */
   setLocalFrame(projectId: string, payload: ProjectFormat & { baseRevision: number; framing?: 'fit' | 'fill' }): Promise<LocalProjectContentView>;
   /** All-or-nothing: one journal entry, one undo. Rejects when `baseRevision` is stale or an action is unsupported. */
@@ -282,5 +287,9 @@ export const IPC = {
   localEditCancel: 'acp:local-edit:cancel',
   localMediaWaveform: 'acp:local-media:waveform',
   localMediaClean: 'acp:local-media:clean',
+  localMediaRetime: 'acp:local-media:retime',
+  localMediaPauses: 'acp:local-media:pauses',
+  localMediaMeasure: 'acp:local-media:measure',
+  localMediaMatch: 'acp:local-media:match',
   localMediaBeats: 'acp:local-media:beats',
 } as const;

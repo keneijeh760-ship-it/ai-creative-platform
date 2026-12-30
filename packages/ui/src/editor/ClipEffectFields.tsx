@@ -1,6 +1,8 @@
 import type { ClipEffects, ClipLayout } from '@acp/contracts';
 import { BLENDS, FILTERS, isKey, layoutAt, MASKS, MOTIONS, TRANSITIONS, VIDEO_EFFECTS, worksOnTop } from '../../../media-local/src/visual-effects';
 import { Button } from '../components/primitives';
+import { clipLook } from '../project/savedLooks';
+import { SaveLook } from '../project/SaveLook';
 import { Section, SliderField } from './Inspector';
 import { keyNear, MOST_KEYS, withKey, withoutKey, withoutKeys } from './keyframes';
 import { type PlaybackClock, useAtPlayhead } from './playback';
@@ -225,6 +227,7 @@ const seconds = (value: number) => Number(value.toFixed(1));
 export function EffectFields({ effects, onPreview, onCommit, length, afterClip, onCopy, onPaste }: Fields & { onCopy: () => void; /** Null when nothing was copied. */ onPaste: (() => void) | null; length: number; /** Another clip ends where this one starts. */ afterClip: boolean }) {
   const { transitionIn, motion, layout } = effects;
   const longest = Math.min(5, seconds(length));
+  const saved = clipLook(effects);
   const choose = (change: (now: ClipEffects) => ClipEffects) => {
     onPreview(change);
     onCommit();
@@ -308,6 +311,7 @@ export function EffectFields({ effects, onPreview, onCommit, length, afterClip, 
           Paste
         </Button>
       </div>
+      <SaveLook label="Save this look" look={saved && { kind: 'clip', effects: saved }} />
     </>
   );
 }

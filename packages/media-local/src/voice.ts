@@ -1,6 +1,6 @@
 import { Denoiser } from './denoise';
 import { Fft } from './fft';
-import { type Biquad, Filter, type Loudness, LoudnessMeter, TruePeak } from './loudness';
+import { type Biquad, SoundFilter, type Loudness, LoudnessMeter, TruePeak } from './loudness';
 import { OUTPUT_RATE, Resampler, TimeStretch } from './resample';
 
 /**
@@ -17,14 +17,22 @@ export const VOICE_EFFECTS = [
 ] as const;
 export type VoiceEffectId = (typeof VOICE_EFFECTS)[number]['id'];
 
+/** Stored with a clip, so only what is turned on is in it. */
 export interface SoundSettings {
   /** Takes out steady noise. */
-  noise?: boolean;
+  noise?: true;
   /** Less rumble, more of what makes words clear, softer "s" sounds and a steadier level. */
-  clear?: boolean;
+  clear?: true;
   /** Brings the file to the usual loudness and holds back its peaks. */
-  even?: boolean;
+  even?: true;
   voice?: VoiceEffectId;
+}
+
+/** A part of a file, in seconds of that file. */
+export interface SoundPart {
+  assetId: string;
+  from: number;
+  seconds: number;
 }
 
 /** As loud as speech should be in a video for a phone, in LUFS. */
@@ -35,7 +43,7 @@ export const PEAK_DB = -1.5;
 const MAX_BOOST_DB = 30;
 
 /** Only what is turned on, in a fixed order. Null when nothing is. */
-export function soundSettings(settings: SoundSettings): SoundSettings | null {
+export function soundSettings(settings: { noise?: boolean; clear?: boolean; even?: boolean; voice?: VoiceEffectId }): SoundSettings | null {
   const { noise, clear, even, voice } = settings;
   const kept: SoundSettings = { ...(noise ? { noise } : {}), ...(clear ? { clear } : {}), ...(even ? { even } : {}), ...(voice ? { voice } : {}) };
   return Object.keys(kept).length > 0 ? kept : null;
@@ -50,6 +58,11 @@ export function parseSoundSettings(value: unknown): SoundSettings | null {
   const effect = VOICE_EFFECTS.find((item) => item.id === voice);
   if (voice !== undefined && !effect) return null;
   return soundSettings({ noise: noise === true, clear: clear === true, even: even === true, ...(effect ? { voice: effect.id } : {}) });
+}
+
+/** What was done to the sound that a clip plays. Null when it plays its own. */
+export function settingsOf(audio: { cleanAssetId?: string; cleanWith?: SoundSettings } | undefined): SoundSettings | null {
+  return audio?.cleanAssetId ? (audio.cleanWith ?? { noise: true }) : null;
 }
 
 /** The name of a copy, such as "talk (clean clear voice).wav". */
@@ -76,7 +89,7 @@ function filter(kind: 'high-pass' | 'low-pass' | 'bell' | 'high-shelf', rate: nu
 /** Two of these in a row fall off by 24 dB for every octave. */
 const STEEP = [0.5412, 1.3066];
 const chain = (steps: Biquad[]) => {
-  const filters = steps.map((step) => new Filter(step));
+  const filters = steps.map((step) => new SoundFilter(step));
   return (value: number) => {
     let now = value;
     for (const item of filters) now = item.next(now);
@@ -170,8 +183,8 @@ export class VoiceStart {
     return this.denoiser ? this.rest(this.denoiser.flush()) : [];
   }
 
-  loudness(): { source: Loudness; treated: Loudness } {
-    return { source: this.source.finish(), treated: this.treated.finish() };
+  loudness(): { source: Loudness; treated: Loudness; levels: number[] } {
+    return { source: this.source.finish(), treated: this.treated.finish(), levels: this.treated.levels() };
   }
 
   private rest(sound: Float32Array[]): Float32Array[] {
@@ -190,6 +203,46 @@ const join = (a: Float32Array, b: Float32Array) => {
   both.set(b, a.length);
   return both;
 };
+
+const TENTH = 0.1;
+/** How far around a moment its level is taken from, in tenths of a second: longer than a word, shorter than a thought. */
+const AROUND = 15;
+
+/** Decibels for every tenth of a second that bring a voice that comes nearer, or goes away, back to one level. */
+export function steadyGains(levels: number[], lufs: number): number[] {
+  const wanted = levels.map((_, i): number | null => {
+    const near = levels.slice(Math.max(0, i - AROUND), i + AROUND + 1);
+    const top = near.reduce((most, level) => Math.max(most, level), -Infinity);
+    // Nobody speaks here. Raising it would only raise the noise.
+    if (top < lufs - 24) return null;
+    const spoken = near.filter((level) => level > top - 12);
+    const level = 10 * Math.log10(spoken.reduce((sum, item) => sum + 10 ** (item / 10), 0) / spoken.length);
+    return Math.max(-6, Math.min(11, 0.75 * (lufs - level)));
+  });
+  let last = wanted.find((gain) => gain !== null) ?? 0;
+  const held = wanted.map((gain) => (last = gain ?? last));
+  const REST = 5;
+  return held.map((_, i) => {
+    const near = held.slice(Math.max(0, i - REST), i + REST + 1);
+    return near.reduce((sum, gain) => sum + gain, 0) / near.length;
+  });
+}
+
+function steadied(pull: Pull, rate: number, gains: number[]): Pull {
+  let at = 0;
+  return async (count) => {
+    const sound = await pull(count);
+    for (let i = 0; i < count; i++, at++) {
+      const place = Math.max(0, at / rate / TENTH - 0.5);
+      const before = Math.floor(place);
+      const a = gains[Math.min(before, gains.length - 1)] ?? 0;
+      const b = gains[Math.min(before + 1, gains.length - 1)] ?? 0;
+      const gain = 10 ** ((a + (b - a) * (place - before)) / 20);
+      for (const channel of sound) channel[i]! *= gain;
+    }
+    return sound;
+  };
+}
 
 /** Brings loud and quiet words closer together. Levels are measured from the loudness of the whole. */
 function compressed(pull: Pull, rate: number, lufs: number): Pull {
@@ -293,7 +346,7 @@ function robotic(pull: Pull, channels: number, rate: number): Pull {
 /** Repeats that get quieter and duller. */
 function echoing(pull: Pull, channels: number, rate: number): Pull {
   const length = Math.round(rate * 0.24);
-  const lines = Array.from({ length: channels }, () => ({ held: new Float32Array(length), dull: new Filter(filter('low-pass', rate, 3500, 0.7071)) }));
+  const lines = Array.from({ length: channels }, () => ({ held: new Float32Array(length), dull: new SoundFilter(filter('low-pass', rate, 3500, 0.7071)) }));
   let at = 0;
   return async (count) => {
     const sound = await pull(count);
@@ -365,7 +418,7 @@ export async function finishVoice({
   rate,
   channels,
   frames,
-  loudness: { source, treated },
+  loudness: { source, treated, levels },
   open,
   write,
   signal,
@@ -380,9 +433,10 @@ export async function finishVoice({
   signal?: AbortSignal;
 }): Promise<void> {
   const lufs = treated.lufs ?? TARGET_LUFS;
+  const gains = clear ? steadyGains(levels, lufs) : [];
   const made = (): Pull => {
     let pull = open();
-    if (clear) pull = compressed(pull, rate, lufs);
+    if (clear) pull = compressed(steadied(pull, rate, gains), rate, lufs);
     if (voice === 'deep') pull = pitched(pull, channels, 2 ** (-4 / 12));
     if (voice === 'high') pull = pitched(pull, channels, 2 ** (5 / 12));
     if (voice === 'robot') pull = robotic(pull, channels, rate);
@@ -406,10 +460,11 @@ export async function finishVoice({
   if (target !== null && treated.lufs !== null) {
     const now = await measured(made());
     gainDb = now.lufs === null ? 0 : Math.min(MAX_BOOST_DB, target - now.lufs);
-    // Holding back peaks takes some loudness with it, which is given back once.
-    if (now.peakDb + gainDb > PEAK_DB) {
-      const limited = await measured(levelled(made(), rate, gainDb));
-      if (limited.lufs !== null) gainDb = Math.min(MAX_BOOST_DB, gainDb + Math.min(4, target - limited.lufs));
+    // Holding back peaks takes some loudness with it, which is given back.
+    for (let round = 0; round < 2 && now.peakDb + gainDb > PEAK_DB; round++) {
+      const { lufs: limited } = await measured(levelled(made(), rate, gainDb));
+      if (limited === null || Math.abs(target - limited) < 0.3) break;
+      gainDb = Math.min(MAX_BOOST_DB, gainDb + Math.max(-4, Math.min(4, target - limited)));
     }
   }
   await run(levelled(made(), rate, gainDb), write);

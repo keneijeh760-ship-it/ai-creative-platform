@@ -1,9 +1,9 @@
-import { ClipEffects, ClipSpeed, type CompositionView, type LocalCut, TextTitles, TimelineMarkers } from '@acp/contracts';
+import { ClipEffects, ClipRetimed, ClipSpeed, type CompositionView, type LocalCut, TextTitles, TimelineMarkers } from '@acp/contracts';
 import { applyCut, parseCut } from './local-cutting';
 import { applyFill, type LocalFill, parseFill } from './local-fill';
 import type { LocalProjectContent } from './local-project-content';
 import { LocalProjectError } from './local-projects';
-import { applyFreeze, applySpeed } from './local-speed';
+import { applyFreeze, applyRetimed, applySpeed } from './local-speed';
 import { applySetClipEffects, compactEffects, restoreInverse, withMarkers, withTitles } from './local-timeline-ops';
 
 export interface LocalSetVisualsPayload {
@@ -14,8 +14,8 @@ export interface LocalSetVisualsPayload {
   markers?: NonNullable<CompositionView['markers']>;
   /** New effects of these clips, such as one filter for all of them. */
   clips?: { clipId: string; effects: ClipEffects | null }[];
-  /** A new speed of a clip and the clips linked to it, or a held frame put in at a moment of the timeline. */
-  timing?: { clipId: string; speed: number } | { clipId: string; freezeAtSeconds: number; seconds: number };
+  /** A new speed of a clip and the clips linked to it, a copy with a speed of its own in its place, or a held frame put in at a moment of the timeline. */
+  timing?: { clipId: string; speed: number } | { clipId: string; copyId: string; retimed: ClipRetimed } | { clipId: string; copyId: null } | { clipId: string; freezeAtSeconds: number; seconds: number };
   /** Copying, replacing, removing and the like. */
   cut?: LocalCut;
   /** The clips of a filled-in template. */
@@ -52,12 +52,18 @@ export function parseSetVisualsPayload(value: unknown): LocalSetVisualsPayload {
     });
   }
   if (timing !== undefined) {
-    const { clipId, speed, freezeAtSeconds, seconds } = (timing ?? {}) as Record<string, unknown>;
+    const { clipId, speed, copyId, retimed, freezeAtSeconds, seconds } = (timing ?? {}) as Record<string, unknown>;
     if (typeof clipId !== 'string') return invalid();
     if (speed !== undefined) {
       const parsed = ClipSpeed.safeParse(speed);
       if (!parsed.success || parsed.data === 0) return invalid();
       payload.timing = { clipId, speed: Math.round(parsed.data * 1000) / 1000 };
+    } else if (copyId === null) {
+      payload.timing = { clipId, copyId };
+    } else if (copyId !== undefined) {
+      const parsed = ClipRetimed.safeParse(retimed);
+      if (typeof copyId !== 'string' || !parsed.success) return invalid();
+      payload.timing = { clipId, copyId, retimed: parsed.data };
     } else {
       if (typeof freezeAtSeconds !== 'number' || !(freezeAtSeconds >= 0 && freezeAtSeconds <= 86_400) || typeof seconds !== 'number' || !(seconds >= 0.1 && seconds <= 60)) return invalid();
       payload.timing = { clipId, freezeAtSeconds, seconds };
@@ -70,7 +76,7 @@ export function applySetVisuals(current: LocalProjectContent, payload: LocalSetV
   let content = current;
   for (const clip of payload.clips ?? []) content = applySetClipEffects(content, clip).content;
   const { timing } = payload;
-  if (timing) content = 'speed' in timing ? applySpeed(content, timing) : applyFreeze(content, timing, createId);
+  if (timing) content = 'speed' in timing ? applySpeed(content, timing) : 'copyId' in timing ? applyRetimed(content, timing) : applyFreeze(content, timing, createId);
   if (payload.cut) content = applyCut(content, payload.cut, createId);
   if (payload.fill) content = applyFill(content, payload.fill, createId);
   if (payload.titles) content = withTitles(content, payload.titles);

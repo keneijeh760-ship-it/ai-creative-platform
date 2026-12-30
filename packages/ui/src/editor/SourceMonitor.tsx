@@ -12,9 +12,16 @@ export interface SourceRange {
   outSeconds: number;
 }
 
+/** A moment of a file to show, such as where something was said. A new object goes there again. */
+export interface SourceMoment {
+  assetId: string;
+  seconds: number;
+}
+
 /** Previews one imported file on its own, with in and out marks for adding only part of it. */
 export function SourceMonitor({
   asset,
+  moment,
   fps,
   volume,
   onAppend,
@@ -22,6 +29,7 @@ export function SourceMonitor({
   onRelink,
 }: {
   asset: LocalMediaAsset | null;
+  moment?: SourceMoment | null | undefined;
   fps: number;
   volume: number;
   onAppend: (asset: LocalMediaAsset, range: SourceRange | null) => void;
@@ -53,6 +61,7 @@ export function SourceMonitor({
     <SourcePlayer
       key={asset.id}
       asset={asset}
+      moment={moment?.assetId === asset.id ? moment : null}
       fps={fps}
       volume={volume}
       onAppend={onAppend}
@@ -63,12 +72,14 @@ export function SourceMonitor({
 
 function SourcePlayer({
   asset,
+  moment,
   fps,
   volume,
   onAppend,
   onInsertAtPlayhead,
 }: {
   asset: LocalMediaAsset;
+  moment: SourceMoment | null;
   fps: number;
   volume: number;
   onAppend: (asset: LocalMediaAsset, range: SourceRange | null) => void;
@@ -110,6 +121,11 @@ function SourcePlayer({
     });
     return () => cancelAnimationFrame(handle);
   }, [playing, writeTime]);
+
+  // Before the file is loaded this sets where it starts.
+  useEffect(() => {
+    if (moment && media.current) media.current.currentTime = moment.seconds;
+  }, [moment]);
 
   const seek = (seconds: number) => {
     if (!media.current) return;

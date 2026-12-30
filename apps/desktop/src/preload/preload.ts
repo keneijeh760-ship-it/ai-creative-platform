@@ -19,6 +19,7 @@ import {
 import { cleanIpcErrorMessage } from '../shared/ipc-error';
 import { createAgentBridge } from './agent-bridge';
 import { createCaptionBridge } from './caption-bridge';
+import { createRecordingBridge } from './recording-bridge';
 import { createAppInfoBridge, createSpeechBridge } from './setup-bridge';
 import { createLicenceBridge } from './licence-bridge';
 import { createProjectBridge } from './project-bridge';
@@ -40,6 +41,7 @@ const bridge: DesktopBridge = {
   config,
   agents: createAgentBridge(invoke),
   captions: createCaptionBridge(invoke),
+  recording: createRecordingBridge(invoke),
   speech: process.platform === 'win32' ? createSpeechBridge(invoke) : null,
   appInfo: createAppInfoBridge(invoke),
   licence: createLicenceBridge(invoke),
@@ -171,7 +173,11 @@ const bridge: DesktopBridge = {
   cancelLocalEditAgent: (projectId) => invoke(IPC.localEditCancel, projectId) as Promise<void>,
   getLocalWaveform: (projectId, assetId) =>
     invoke(IPC.localMediaWaveform, projectId, assetId) as Promise<LocalWaveformView | null>,
-  cleanLocalSound: (projectId, assetId) => invoke(IPC.localMediaClean, projectId, assetId) as Promise<LocalMediaAsset>,
+  retimeLocalMedia: (projectId, input) => invoke(IPC.localMediaRetime, projectId, input) as Promise<LocalMediaAsset>,
+  cleanLocalSound: (projectId, assetId, settings) => invoke(IPC.localMediaClean, projectId, assetId, settings) as Promise<LocalMediaAsset>,
+  measureLocalSound: (projectId, parts) => invoke(IPC.localMediaMeasure, projectId, parts) as ReturnType<DesktopBridge['measureLocalSound']>,
+  matchLocalSound: (projectId, assetId, otherId, near) => invoke(IPC.localMediaMatch, projectId, assetId, otherId, near) as Promise<number | null>,
+  findLocalPauses: (projectId, assetId) => invoke(IPC.localMediaPauses, projectId, assetId) as ReturnType<DesktopBridge['findLocalPauses']>,
   findLocalBeats: (projectId, assetId) =>
     invoke(IPC.localMediaBeats, projectId, assetId) as Promise<{ times: number[]; perMinute: number } | null>,
 };

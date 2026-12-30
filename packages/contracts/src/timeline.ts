@@ -163,9 +163,28 @@ export const ClipAudioEffects = z
   .object({
     /** When set, renderer lowers this clip while any B-roll video is on-screen. */
     duckUnderBrollDb: z.number().min(-40).max(-1).optional(),
+    /** Lowers this clip, with soft fades, while somebody speaks in another one. */
+    duckUnderVoiceDb: z.number().min(-40).max(-1).optional(),
     gainDb: z.number().min(-40).max(12).optional(),
+    /** Changes the volume over time, on top of `gainDb`. Seconds since the start of the clip, with straight lines between them. */
+    points: z
+      .array(z.object({ at: z.number().nonnegative().max(86_400), db: z.number().min(-40).max(12) }).strict())
+      .min(1)
+      .max(200)
+      .refine((points) => points.every((point, i) => i === 0 || point.at > points[i - 1]!.at), 'Volume points must be in order')
+      .optional(),
     /** Media that plays instead of the sound of the clip: a copy of it without noise, with the same times. */
     cleanAssetId: z.uuid().optional(),
+    /** What was done to that copy. Left out by versions that only took out noise. */
+    cleanWith: z
+      .object({
+        noise: z.literal(true).optional(),
+        clear: z.literal(true).optional(),
+        even: z.literal(true).optional(),
+        voice: z.enum(['deep', 'high', 'echo', 'robot', 'phone']).optional(),
+      })
+      .strict()
+      .optional(),
     fadeInSeconds: z.number().positive().max(30).optional(),
     fadeOutSeconds: z.number().positive().max(30).optional(),
   })
@@ -223,6 +242,25 @@ export type ClipVideoEffect = z.infer<typeof ClipVideoEffect>;
 /** 0 holds one frame. Anything else is how fast the source runs, with the pitch of its sound kept. */
 export const ClipSpeed = z.union([z.literal(0), z.number().min(0.25).max(4)]);
 
+/** Says that the file of the clip is a copy with a speed of its own, and what it was made from, so that it can be changed again. */
+export const ClipRetimed = z
+  .object({
+    assetId: z.uuid(),
+    /** The piece of that file which the whole copy shows. */
+    fromSeconds: z.number().nonnegative().max(86_400),
+    seconds: z.number().positive().max(300.001),
+    /** Speed along the piece, in the order it is seen. `at` goes from 0 to 1. */
+    points: z
+      .array(z.object({ at: z.number().min(0).max(1), speed: z.number().min(0.2).max(8) }).strict())
+      .min(2)
+      .max(12)
+      .refine((points) => points[0]!.at === 0 && points[points.length - 1]!.at === 1 && points.every((point, i) => i === 0 || point.at > points[i - 1]!.at), 'Points must be in order')
+      .optional(),
+    backwards: z.boolean().optional(),
+  })
+  .strict();
+export type ClipRetimed = z.infer<typeof ClipRetimed>;
+
 /** Place, size and opacity of a picture on top at a moment since the start of the clip. In between it is a straight line. */
 export const ClipKeyframe = z
   .object({
@@ -265,6 +303,7 @@ export const ClipEffects = z
   .object({
     /** Changing it also changes the length of the clip, so it is only set together with that. */
     speed: ClipSpeed.optional(),
+    retimed: ClipRetimed.optional(),
     transform: ClipTransform.optional(),
     captions: ClipCaptions.optional(),
     audio: ClipAudioEffects.optional(),

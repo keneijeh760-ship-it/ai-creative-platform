@@ -4,6 +4,7 @@ import { MAX_CLEAN_SECONDS } from './denoise';
 import { runBinary } from './ffmpeg';
 import { type Loudness, LoudnessMeter } from './loudness';
 import { probeMedia } from './probe';
+import { MATCH_RATE, SoundPrint } from './sound-match';
 import { finishVoice, needsFinish, type Pull, type SoundSettings, VoiceStart } from './voice';
 import { RECORDING_RATE, toPcm16, wavHeader } from './wav';
 
@@ -97,6 +98,13 @@ export async function writeCleanSound(source: string, target: string, opts: { si
   }
   closeSync(file);
   await rename(part, target);
+}
+
+/** The sound of a file as `matchSounds` wants it. */
+export async function listenTo(source: string, opts: { signal?: AbortSignal } = {}): Promise<Int16Array> {
+  const print = new SoundPrint();
+  await readSound(source, { channels: 1, rate: MATCH_RATE, ...opts }, ([sound]) => print.add(sound!));
+  return print.samples();
 }
 
 /** How loud a part of a file is, the way both apps measure it. Null when the file has no sound. */

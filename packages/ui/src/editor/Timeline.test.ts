@@ -1,4 +1,5 @@
 import type { ClipView, CompositionView } from '@acp/contracts';
+import type { Markers } from './markers';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, createRef } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -101,6 +102,9 @@ function render(selectedIds: string[]): string {
     onSelect: vi.fn(),
     onDropAsset: vi.fn(),
     onNotice: vi.fn(),
+    onReplace: vi.fn(),
+    onGroup: vi.fn(),
+    markers: { list: [], fps: 30, snapTargets: [] } as unknown as Markers,
     visuals: { titles: [], title: null } as unknown as Visuals,
   });
   const session = createElement(SessionProvider, {

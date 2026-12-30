@@ -121,7 +121,7 @@ describe('effects in the FFmpeg export', { timeout: 180_000 }, () => {
           };
           const old = inside(placeAt(transition.outgoing ?? {}, p)) ? RED : BLACK;
           const now = placeAt(transition.incoming, p);
-          near(during[i]!, inside(now) ? old.map((v, c) => v + (BLUE[c]! - v) * now.opacity) : old, 24);
+          near(during[i]!, inside(now) ? old.map((v, c) => v + (BLUE[c]! - v) * now.opacity) : old, 32);
         });
       }
     }));

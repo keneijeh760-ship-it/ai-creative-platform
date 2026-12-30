@@ -102,7 +102,7 @@ describe('making captions from speech', () => {
     const { id } = await jobs.start(PROJECT, ALL);
     while (!jobs.get(id)!.progress) await new Promise((resolve) => setTimeout(resolve, 5));
     assert.deepEqual([jobs.get(id)!.progress, jobs.get(id)!.fileName], [50, 'talk.mp4']);
-    await assert.rejects(() => jobs.start(PROJECT, ALL), /already being made/);
+    await assert.rejects(() => jobs.start(PROJECT, ALL), /already being/);
     jobs.cancel(id);
     assert.deepEqual([(await finish(id)).status, jobs.get(id)!.error], ['CANCELLED', null]);
     assert.equal((await content.open(PROJECT)).revision, revision);

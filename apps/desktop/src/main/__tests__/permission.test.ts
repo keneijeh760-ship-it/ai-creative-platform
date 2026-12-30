@@ -48,16 +48,24 @@ describe('hardenSessions permission handler', () => {
     assert.equal(triggerRequest('media', { mediaTypes: ['audio'], requestingUrl: UNTRUSTED_URL, isMainFrame: true }), false);
   });
 
-  it('denies camera (video) media permission even for trusted origin', () => {
+  it('allows the camera for our own page only, and never in a frame', () => {
     const { session, triggerRequest } = makeMockSession();
     hardenSessions(session);
-    assert.equal(triggerRequest('media', { mediaTypes: ['video'], requestingUrl: TRUSTED_URL, isMainFrame: true }), false);
+    assert.equal(triggerRequest('media', { mediaTypes: ['video'], requestingUrl: TRUSTED_URL, isMainFrame: true }), true);
+    assert.equal(triggerRequest('media', { mediaTypes: ['video'], requestingUrl: TRUSTED_URL, isMainFrame: false }), false);
+    assert.equal(triggerRequest('media', { mediaTypes: ['video'], requestingUrl: UNTRUSTED_URL, isMainFrame: true }), false);
   });
 
-  it('denies combined audio+video media permission for trusted origin', () => {
-    const { session, triggerRequest } = makeMockSession();
-    hardenSessions(session);
-    assert.equal(triggerRequest('media', { mediaTypes: ['audio', 'video'], requestingUrl: TRUSTED_URL, isMainFrame: true }), false);
+  it('gives the screen only right after one was chosen in the app', () => {
+    const { session, triggerRequest, triggerCheck } = makeMockSession();
+    let chosen = false;
+    harden(session, { rendererOrigin: TRUSTED_ORIGIN, rendererDevUrl: null, csp: '', screenChosen: () => chosen });
+    const request = { mediaTypes: ['video'], requestingUrl: TRUSTED_URL, isMainFrame: true };
+    assert.equal(triggerRequest('display-capture', request), false);
+    chosen = true;
+    assert.equal(triggerRequest('display-capture', request), true);
+    assert.equal(triggerRequest('display-capture', { ...request, requestingUrl: UNTRUSTED_URL }), false);
+    assert.equal(triggerCheck('display-capture', UNTRUSTED_ORIGIN, {}), false);
   });
 
   it('denies geolocation permission for trusted origin', () => {
@@ -93,10 +101,11 @@ describe('hardenSessions permission handler', () => {
     assert.equal(triggerCheck('media', UNTRUSTED_ORIGIN, { mediaType: 'audio' }), false);
   });
 
-  it('permission check handler denies video from trusted origin', () => {
+  it('permission check handler allows video from the trusted origin only', () => {
     const { session, triggerCheck } = makeMockSession();
     hardenSessions(session);
-    assert.equal(triggerCheck('media', TRUSTED_ORIGIN, { mediaType: 'video' }), false);
+    assert.equal(triggerCheck('media', TRUSTED_ORIGIN, { mediaType: 'video' }), true);
+    assert.equal(triggerCheck('media', UNTRUSTED_ORIGIN, { mediaType: 'video' }), false);
   });
 
   it('permission check handler denies non-media permissions', () => {

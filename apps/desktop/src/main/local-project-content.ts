@@ -61,6 +61,7 @@ import {
 import { applyEditActions, parseEditBatchPayload } from './local-edit-batch';
 import { applySetVisuals, parseSetVisualsPayload } from './local-visuals';
 import { applySetFrame, parseProjectFormat, parseSetFramePayload, withFormat, withFrameSize } from './local-frame-shape';
+import { applyLogo, parseLogoCorner } from './local-logo';
 import { type LocalVersions, MAX_VERSIONS, parseVersionName, parseVersions, withVersion } from './local-versions';
 import { ZERO, addRational, compareRational, subtractRational, toSourceTime, toTimelineTime } from './local-rational';
 
@@ -569,20 +570,38 @@ export class LocalProjectContentStore {
       if (!version) throw new LocalProjectError('That version is no longer there.', 'NOT_FOUND');
       const content = withVersion(current, version);
       if (JSON.stringify(content.composition) === JSON.stringify(current.composition)) return current;
-      const inverse = restoreInverse(current);
-      await this.commit(
-        projectId,
-        current,
-        content,
-        {
-          commandType: 'ApplyEditBatch',
-          payload: { baseRevision: current.revision, actions: [] },
-          inverse: { ...inverse, payload: { ...(inverse.payload as object), titles: current.composition.titles ?? [] } },
-        },
-        { kind: 'edit' },
-      );
-      return this.readValidContent(projectId);
+      return this.replace(projectId, current, content);
     });
+  }
+
+  /** The logo in a corner over the whole video, as one undo step. */
+  async placeLogo(projectIdInput: unknown, assetId: string, cornerInput: unknown): Promise<LocalProjectContent> {
+    const projectId = assertLocalProjectId(projectIdInput);
+    const corner = parseLogoCorner(cornerInput);
+    return this.serial(projectId, async () => {
+      await this.projects.get(projectId);
+      await this.recover(projectId);
+      const current = await this.readOrBootstrap(projectId);
+      return this.replace(projectId, current, { ...applyLogo(current, assetId, corner, this.createId), revision: current.revision + 1 });
+    });
+  }
+
+  /** Stored like a change of shape, because the journal format has no record type for it. */
+  private async replace(projectId: string, current: LocalProjectContent, content: LocalProjectContent): Promise<LocalProjectContent> {
+    const inverse = restoreInverse(current);
+    const { titles = [], markers = [] } = current.composition;
+    await this.commit(
+      projectId,
+      current,
+      content,
+      {
+        commandType: 'ApplyEditBatch',
+        payload: { baseRevision: current.revision, actions: [] },
+        inverse: { ...inverse, payload: { ...(inverse.payload as object), titles, markers } },
+      },
+      { kind: 'edit' },
+    );
+    return this.readValidContent(projectId);
   }
 
   /**

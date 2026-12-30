@@ -1,7 +1,8 @@
 import type { ClipEffects, CompositionView, TextTitle } from '@acp/contracts';
 import type { Placement } from '../../../../packages/media-local/src/visual-effects';
 import type { LocalMediaAsset } from '../../../../packages/ui/src/platform';
-import { dbToGain, framesPerSecond, type Layer, planPlayback, textFamilies, visibleLayers } from '../../../../packages/ui/src/editor/composition';
+import { dbToGain, framesPerSecond, type Layer, type Pauses, planPlayback, shapeOf, textFamilies, visibleLayers } from '../../../../packages/ui/src/editor/composition';
+import { hasShape, type VolumeShape } from '../../../../packages/media-local/src/volume-shape';
 import { OUTPUT_RATE } from './audio-dsp';
 
 /** Frames in a row that show one clip. Several can overlap: while a clip comes in, or with a picture on top. */
@@ -30,6 +31,8 @@ export interface SoundRun {
   /** Output samples during which `duckGain` also applies. */
   ducks: { from: number; to: number }[];
   duckGain: number;
+  /** How the volume moves on top of that. */
+  shape: VolumeShape | null;
   fadeIn: number;
   fadeOut: number;
 }
@@ -52,8 +55,8 @@ export interface RenderPlan {
 /**
  * Built from the preview's own rules, not a copy of them: what the monitor shows at a frame is what is encoded there.
  */
-export function planRender(composition: CompositionView, assets: LocalMediaAsset[]): RenderPlan {
-  const plan = planPlayback(composition, assets);
+export function planRender(composition: CompositionView, assets: LocalMediaAsset[], pauses?: Pauses): RenderPlan {
+  const plan = planPlayback(composition, assets, pauses);
   const fps = framesPerSecond(composition);
   const totalFrames = Math.max(1, Math.round(plan.duration * fps));
   const totalSamples = Math.round((totalFrames / fps) * OUTPUT_RATE);
@@ -82,7 +85,9 @@ export function planRender(composition: CompositionView, assets: LocalMediaAsset
     .map((entry): SoundRun => {
       const audio = entry.clip.effects?.audio;
       const ducked = audio?.duckUnderBrollDb != null && entry.track.kind === 'AUDIO';
+      const shape = shapeOf(entry, entry.clip.effects, plan);
       return {
+        shape: hasShape(shape) ? shape : null,
         assetId: entry.clip.assetId,
         startSample: sample(entry.start),
         endSample: sample(entry.end),

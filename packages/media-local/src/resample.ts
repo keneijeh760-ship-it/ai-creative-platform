@@ -90,11 +90,17 @@ export class TimeStretch {
   private from = -HOP;
   private ready: Stereo = [new Float32Array(0), new Float32Array(0)];
 
+  /** Source sample that belongs to an output sample. */
+  private readonly place: (sample: number) => number;
+
   constructor(
-    private readonly speed: number,
+    /** One speed, or the source sample that belongs to every output sample. */
+    speed: number | ((sample: number) => number),
     /** Source samples in order, at the output rate. Called with each start where the call before it ended. */
     private readonly read: (from: number, count: number) => Promise<Stereo>,
-  ) {}
+  ) {
+    this.place = typeof speed === 'number' ? (sample) => sample * speed : speed;
+  }
 
   async next(count: number): Promise<Stereo> {
     const parts: Stereo[] = [this.ready];
@@ -118,7 +124,7 @@ export class TimeStretch {
 
   /** The end of one piece, fading into the start of the next. */
   private async advance(): Promise<Stereo> {
-    const goal = Math.round((this.piece + 1) * HOP * this.speed) - HOP;
+    const goal = Math.round(this.place((this.piece + 1) * HOP)) - HOP;
     const natural = this.from + HOP;
     await this.fill(Math.max(goal + SEEK, natural) + 2 * HOP + 4);
     const next = this.best(natural, goal);
@@ -130,7 +136,7 @@ export class TimeStretch {
       }
     this.piece += 1;
     this.from = next;
-    const spent = Math.min(next + HOP, Math.round((this.piece + 1) * HOP * this.speed) - HOP - SEEK) - this.base;
+    const spent = Math.min(next + HOP, Math.round(this.place((this.piece + 1) * HOP)) - HOP - SEEK) - this.base;
     if (spent > 0) {
       this.left = this.left.slice(spent);
       this.right = this.right.slice(spent);

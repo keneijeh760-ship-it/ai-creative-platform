@@ -11,6 +11,7 @@ import {
   useState,
 } from 'react';
 import { Icon } from '../components/icons';
+import { settingsOf, soundSettings } from '../../../media-local/src/voice';
 import { fillScale } from '../../../media-local/src/frame-layout';
 import { Button, formatDate } from '../components/primitives';
 import type { LocalMediaAsset } from '../platform';
@@ -38,6 +39,8 @@ import { IconButton, Tabs } from './controls';
 import { EffectFields, LayoutFields, LookFields } from './ClipEffectFields';
 import { SpeedSection } from './SpeedSection';
 import { CleanSound } from './CleanSound';
+import { EvenOut } from './EvenOut';
+import { VolumePointFields } from './VolumePoints';
 import type { Visuals } from './useVisuals';
 import { LookPicker } from './LookPicker';
 import type { LiveValue } from './playback';
@@ -45,6 +48,7 @@ import type { LiveEffects } from './ProgramMonitor';
 import { KeepFace } from './KeepFace';
 import type { LocalEditorCommands } from './useLocalEditor';
 
+const DUCK_DB = -12;
 type InspectorTab = 'video' | 'effects' | 'audio' | 'info';
 
 export const Inspector = memo(function Inspector({
@@ -157,6 +161,7 @@ function ClipInspector({
   const draftRef = useRef<ClipEffects | null>(null);
   const effects = draft ?? clip.effects ?? {};
   const locked = track.locked;
+  const { platform } = useSession();
 
   const preview = useCallback(
     (next: ClipEffects) => {
@@ -200,9 +205,18 @@ function ClipInspector({
   const resetSection = (section: 'transform' | 'color' | 'audio') => {
     const next = { ...base() };
     delete next[section];
-    // The copy without noise belongs to the voice, not to the level.
-    const clean = section === 'audio' ? base().audio?.cleanAssetId : undefined;
-    if (clean) next.audio = { cleanAssetId: clean };
+    const { audio } = base();
+    if (section === 'audio' && audio?.cleanAssetId) {
+      const { even, ...rest } = settingsOf(audio)!;
+      if (even) {
+        draftRef.current = null;
+        setDraft(null);
+        live.set(null);
+        return void commands.setSound(clip.id, clip.assetId, soundSettings(rest), true);
+      }
+      // What was done to the voice belongs to the voice, not to the level.
+      next.audio = { cleanAssetId: audio.cleanAssetId, ...(audio.cleanWith ? { cleanWith: audio.cleanWith } : {}) };
+    }
     preview(next);
     void commit(next);
   };
@@ -415,38 +429,48 @@ function ClipInspector({
               ))}
               {track.kind === 'AUDIO' ? (
                 <>
-                  <label className="ed-check">
-                    <input
-                      type="checkbox"
-                      checked={duck !== undefined}
-                      onChange={(e) => {
-                        const current = base();
-                        const audio = { ...current.audio };
-                        if (e.target.checked) audio.duckUnderBrollDb = -12;
-                        else delete audio.duckUnderBrollDb;
-                        const next = { ...current, audio };
+                  {platform.findLocalPauses ? (
+                    <DuckField
+                      label="Lower while someone speaks"
+                      value={effects.audio?.duckUnderVoiceDb}
+                      onSwitch={(value) => {
+                        const { duckUnderVoiceDb: _before, ...audio } = base().audio ?? {};
+                        const next = { ...base(), audio: value === undefined ? audio : { ...audio, duckUnderVoiceDb: value } };
                         preview(next);
                         void commit(next);
                       }}
-                    />
-                    Lower while B-roll is on screen
-                  </label>
-                  {duck !== undefined ? (
-                    <SliderField
-                      label="Lower by"
-                      unit="dB"
-                      min={-40}
-                      max={-1}
-                      step={1}
-                      value={duck}
-                      origin={-1}
-                      onPreview={(value) => setAudio({ duckUnderBrollDb: value })}
+                      onPreview={(value) => setAudio({ duckUnderVoiceDb: value })}
                       onCommit={release}
                     />
                   ) : null}
+                  <DuckField
+                    label="Lower while B-roll is on screen"
+                    value={duck}
+                    onSwitch={(value) => {
+                      const { duckUnderBrollDb: _before, ...audio } = base().audio ?? {};
+                      const next = { ...base(), audio: value === undefined ? audio : { ...audio, duckUnderBrollDb: value } };
+                      preview(next);
+                      void commit(next);
+                    }}
+                    onPreview={(value) => setAudio({ duckUnderBrollDb: value })}
+                    onCommit={release}
+                  />
                 </>
               ) : null}
             </Section>
+            <VolumePointFields
+              clip={clip}
+              points={effects.audio?.points ?? []}
+              fps={framesPerSecond(composition)}
+              clock={visuals.clock}
+              onPreview={(points) => {
+                const { points: _before, ...audio } = base().audio ?? {};
+                preview({ ...base(), audio: points.length > 0 ? { ...audio, points } : audio });
+              }}
+              onCommit={release}
+            />
+            {track.kind === 'AUDIO' ? <LineUpSound key={`line-up-${clip.id}`} composition={composition} assets={assets} clip={clip} linked={linkedCount > 1} commands={commands} /> : null}
+            <EvenOut key={clip.id} clipId={clip.id} commands={commands} />
             <CleanSound clip={clip} asset={asset} commands={commands} />
           </fieldset>
         ) : null}
@@ -458,7 +482,7 @@ function ClipInspector({
           )
         ) : (
           <>
-            {asset?.kind === 'IMAGE' ? null : <SpeedSection clip={clip} picture={picture} locked={locked} visuals={visuals} />}
+            {asset?.kind === 'IMAGE' ? null : <SpeedSection clip={clip} picture={picture} locked={locked} visuals={visuals} commands={commands} />}
             <TimingSection
               composition={composition}
               clip={clip}
@@ -470,6 +494,33 @@ function ClipInspector({
           </>
         )}
       </div>
+    </>
+  );
+}
+
+/** A tick that turns it on, and how much quieter once it is. */
+function DuckField({
+  label,
+  value,
+  onSwitch,
+  onPreview,
+  onCommit,
+}: {
+  label: string;
+  value: number | undefined;
+  onSwitch: (value: number | undefined) => void;
+  onPreview: (value: number) => void;
+  onCommit: () => void;
+}) {
+  return (
+    <>
+      <label className="ed-check">
+        <input type="checkbox" checked={value !== undefined} onChange={(e) => onSwitch(e.target.checked ? DUCK_DB : undefined)} />
+        {label}
+      </label>
+      {value !== undefined ? (
+        <SliderField label="Lower by" unit="dB" min={-40} max={-1} step={1} value={value} origin={-1} onPreview={onPreview} onCommit={onCommit} />
+      ) : null}
     </>
   );
 }

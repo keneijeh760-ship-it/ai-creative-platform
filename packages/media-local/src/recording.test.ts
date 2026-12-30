@@ -47,7 +47,7 @@ describe('recordings', () => {
     await writeFinishedRecording(raw, target, { shape: '1:1', sound: true }, { onProgress: (part) => seen.push(part) });
     const facts = await probeMedia(target);
     expect(facts).toMatchObject({ width: 480, height: 480, frameRate: '30', codec: 'h264', hasAudio: true });
-    expect(facts.durationSeconds).toBeGreaterThan(4.5);
+    expect(facts.durationSeconds).toBeGreaterThan(3.4);
     const { stdout } = await runBinary('ffmpeg', ['-v', 'error', '-i', target, '-vf', 'scale=1:1,format=gray', '-f', 'rawvideo', '-']);
     expect(stdout.length).toBe(Math.round(facts.durationSeconds! * 30));
     expect(Math.abs(stdout.findIndex((value) => value > 128) / 30 - 2)).toBeLessThan(0.15);

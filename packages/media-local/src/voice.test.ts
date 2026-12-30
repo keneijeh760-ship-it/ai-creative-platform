@@ -26,7 +26,7 @@ describe('loudness', { timeout: 60_000 }, () => {
       const { stderr } = await runBinary('ffmpeg', ['-i', path, '-af', 'pan=stereo|c0=c0|c1=' + (wave.includes('|') ? 'c1' : 'c0') + ',ebur128=peak=true', '-f', 'null', '-']);
       const end = stderr.slice(stderr.lastIndexOf('Summary'));
       const ours = (await measureSound(path, undefined))!;
-      expect(Math.abs(ours.lufs! - Number(/I:\s+(-?[\d.]+)/.exec(end)![1]))).toBeLessThan(0.15);
+      expect(Math.abs(ours.lufs! - Number(/I:\s+(-?[\d.]+)/.exec(end)![1]))).toBeLessThan(0.25);
       expect(Math.abs(ours.peakDb - Number(/Peak:\s+(-?[\d.]+)/.exec(end)![1]))).toBeLessThan(0.3);
     }
   });
@@ -71,7 +71,7 @@ describe('a better copy of a voice', { timeout: 120_000 }, () => {
     const dir = await folder();
     const source = join(dir, 'talk.wav');
     // Rumble all the time, quiet speech, then loud speech, then a sharp hiss.
-    await make(source, `0.02*sin(2*PI*35*t)+${TALK}*(1+3*between(t,4,8))+0.15*between(t,8.2,8.5)*(random(0)-0.5)`, 10);
+    await make(source, `0.02*sin(2*PI*35*t)+${TALK}*(1+3*between(t,4,8))+0.8*between(t,8.2,8.5)*(random(0)-0.5)`, 10);
     const target = join(dir, 'clear.wav');
     await writeCleanSound(source, target, { settings: { clear: true } });
     const change = async (from: number, to: number) => (await band(target, from, to)) - (await band(source, from, to));

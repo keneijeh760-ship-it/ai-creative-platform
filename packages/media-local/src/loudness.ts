@@ -9,7 +9,7 @@ export interface Biquad {
 }
 
 /** One filter over the samples of one channel, in order. */
-export class Filter {
+export class SoundFilter {
   private z1 = 0;
   private z2 = 0;
   constructor(private readonly by: Biquad) {}
@@ -108,7 +108,7 @@ const decibels = (power: number) => -0.691 + 10 * Math.log10(power);
 
 /** Integrated loudness and true peak. One channel counts twice, because it plays on both sides. */
 export class LoudnessMeter {
-  private readonly filters: [Filter, Filter][];
+  private readonly filters: [SoundFilter, SoundFilter][];
   private readonly peaks: TruePeak[];
   private readonly size: number;
   /** Power of each tenth of a second. */
@@ -122,7 +122,7 @@ export class LoudnessMeter {
     private readonly channels: number,
   ) {
     const [shelf, pass] = kWeighting(rate);
-    this.filters = Array.from({ length: channels }, () => [new Filter(shelf), new Filter(pass)]);
+    this.filters = Array.from({ length: channels }, () => [new SoundFilter(shelf), new SoundFilter(pass)]);
     this.peaks = Array.from({ length: channels }, () => new TruePeak());
     this.size = Math.round(rate * PART_SECONDS);
   }
@@ -142,6 +142,11 @@ export class LoudnessMeter {
       this.sum = 0;
       this.filled = 0;
     }
+  }
+
+  /** The loudness of every tenth of a second so far. */
+  levels(): number[] {
+    return this.parts.map((power) => decibels(power + 1e-12));
   }
 
   private raise(levels: Float32Array): void {

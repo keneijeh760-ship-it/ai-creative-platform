@@ -1,12 +1,18 @@
+import { Resampler } from '../../../../packages/media-local/src/resample';
+import { MATCH_RATE, matchSounds, SoundPrint } from '../../../../packages/media-local/src/sound-match';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { AudioSampleSink, CanvasSink, type InputAudioTrack } from 'mediabunny';
+import { CanvasSink } from 'mediabunny';
 import { BeatFinder, type Beats, MAX_BEAT_SECONDS } from '../../../../packages/media-local/src/beats';
-import { Denoiser, MAX_CLEAN_SECONDS } from '../../../../packages/media-local/src/denoise';
+import { MAX_CLEAN_SECONDS } from '../../../../packages/media-local/src/denoise';
+import { type Loudness, LoudnessMeter } from '../../../../packages/media-local/src/loudness';
+import { finishVoice, needsFinish, type Pull, VoiceStart } from '../../../../packages/media-local/src/voice';
 import { toPcm16, wavHeader } from '../../../../packages/media-local/src/wav';
-import { toStereo } from './audio-dsp';
+import { finishRecording } from './finish-recording';
 import { openMedia, pictureTrack, probeFile } from './media-file';
 import type { FrameSamples, Task, TaskResults, WorkerReply } from './protocol';
-import { render } from './render';
+import { played, sound } from './read-sound';
+import { render, renderStill } from './render';
+import { writeRetimed } from './retime-copy';
 import { type AudioAnalysis, AudioAnalyser } from './silence';
 import { openForWriting, writeFully } from './storage';
 
@@ -55,26 +61,12 @@ async function frames({ file, durationSeconds }: Extract<Task, { type: 'frames' 
   return samples;
 }
 
-/** Every block of a soundtrack in order, with the time of its first frame. */
-async function* sound(track: InputAudioTrack, until = Infinity): AsyncGenerator<[Float32Array[], number]> {
-  for await (const sample of new AudioSampleSink(track).samples(undefined, until)) {
-    const channels = Array.from({ length: sample.numberOfChannels }, (_, planeIndex) => {
-      const data = new Float32Array(sample.numberOfFrames);
-      sample.copyTo(data, { planeIndex, format: 'f32-planar' });
-      return data;
-    });
-    const { timestamp } = sample;
-    sample.close();
-    yield [channels, timestamp];
-  }
-}
-
-async function analyse({ file }: Extract<Task, { type: 'analyse' }>): Promise<AudioAnalysis | null> {
+async function analyse({ file, quietDb }: Extract<Task, { type: 'analyse' }>): Promise<AudioAnalysis | null> {
   using input = openMedia(file);
   const track = await input.getPrimaryAudioTrack();
   if (!track) return null;
   const [duration, rate] = await Promise.all([input.computeDuration(), track.getSampleRate()]);
-  const analyser = new AudioAnalyser(rate);
+  const analyser = new AudioAnalyser(rate, quietDb);
   for await (const [channels, time] of sound(track)) analyser.add(channels, time);
   return analyser.finish(duration);
 }
@@ -88,37 +80,112 @@ async function beats({ file }: Extract<Task, { type: 'beats' }>): Promise<Beats 
   return finder.finish();
 }
 
+/** Reads samples that were put aside, from the start. They lie one second after the other, each channel on its own. */
+function blobReader(parts: Blob[], channels: number): Pull {
+  let next = 0;
+  let held = Array.from({ length: channels }, () => new Float32Array(0));
+  return async (count) => {
+    while (held[0]!.length < count && next < parts.length) {
+      const all = new Float32Array(await parts[next++]!.arrayBuffer());
+      const length = all.length / channels;
+      held = held.map((channel, c) => {
+        const both = new Float32Array(channel.length + length);
+        both.set(channel);
+        both.set(all.subarray(c * length, (c + 1) * length), channel.length);
+        return both;
+      });
+    }
+    const out = held.map((channel) => {
+      const part = new Float32Array(count);
+      part.set(channel.subarray(0, count));
+      return part;
+    });
+    held = held.map((channel) => channel.slice(count));
+    return out;
+  };
+}
+
 /** Same length and times as the source, at its own sample rate. */
-async function clean({ file }: Extract<Task, { type: 'clean' }>): Promise<Blob | null> {
+async function clean({ file, settings }: Extract<Task, { type: 'clean' }>): Promise<Blob | null> {
   using input = openMedia(file);
   const track = await input.getPrimaryAudioTrack();
   if (!track) return null;
   const [duration, rate, count] = await Promise.all([input.computeDuration(), track.getSampleRate(), track.getNumberOfChannels()]);
-  if (duration > MAX_CLEAN_SECONDS) throw new Error('Noise can be removed from files of up to one hour. Split the file first.');
+  if (duration > MAX_CLEAN_SECONDS) throw new Error('This works for files of up to one hour. Split the file first.');
   const channels = count === 1 ? 1 : 2;
-  const denoiser = new Denoiser(rate, channels);
+  const start = new VoiceStart(rate, channels, settings);
+  const twice = needsFinish(settings);
   const parts: Blob[] = [];
   let frames = 0;
-  const keep = (sound: Float32Array[]) => {
-    frames += sound[0]!.length;
-    parts.push(new Blob([toPcm16(sound)]));
+  const keep = (block: Float32Array[]) => {
+    if (!block[0]?.length) return;
+    frames += block[0].length;
+    parts.push(twice ? new Blob(block as Float32Array<ArrayBuffer>[]) : new Blob([toPcm16(block)]));
   };
-  let received = 0;
-  for await (const [block, time] of sound(track)) {
-    const first = Math.round(time * rate);
-    if (first > received + 1) {
-      keep(denoiser.process(Array.from({ length: channels }, () => new Float32Array(first - received))));
-      received = first;
-    }
-    // Encoders put a little sound before the start, which no player plays.
-    const early = first < 0 ? Math.min(-first, block[0]!.length) : 0;
-    const pair = (channels === 1 ? [block[0]!] : toStereo(block)).map((channel) => channel.subarray(early));
-    keep(denoiser.process(pair));
-    received += pair[0]!.length;
-    progress(Math.min(99, Math.floor((time / duration) * 100)));
+  for await (const block of played(track, channels, rate)) {
+    keep(start.process(block));
+    progress(Math.min(99, Math.floor((frames / rate / duration) * 100)));
   }
-  keep(denoiser.flush());
-  return frames === 0 ? null : new Blob([wavHeader(channels, rate, frames), ...parts]);
+  keep(start.flush());
+  if (frames === 0) return null;
+  if (!twice) return new Blob([wavHeader(channels, rate, frames), ...parts]);
+  const done: Blob[] = [];
+  await finishVoice({ settings, rate, channels, frames, loudness: start.loudness(), open: () => blobReader(parts, channels), write: (block) => void done.push(new Blob([toPcm16(block)])) });
+  return new Blob([wavHeader(channels, rate, frames), ...done]);
+}
+
+async function measure({ file, parts }: Extract<Task, { type: 'measure' }>): Promise<(Loudness | null)[]> {
+  using input = openMedia(file);
+  const track = await input.getPrimaryAudioTrack();
+  if (!track) return parts.map(() => null);
+  const [rate, count] = await Promise.all([track.getSampleRate(), track.getNumberOfChannels()]);
+  const channels = count === 1 ? 1 : 2;
+  const measured: Loudness[] = [];
+  for (const { from, seconds } of parts) {
+    const meter = new LoudnessMeter(rate, channels);
+    for await (const block of played(track, channels, rate, from, from + seconds)) meter.add(block);
+    measured.push(meter.finish());
+  }
+  return measured;
+}
+
+/** The sound of a file as `matchSounds` wants it. */
+async function listenTo(file: File): Promise<Int16Array | null> {
+  using input = openMedia(file);
+  const track = await input.getPrimaryAudioTrack();
+  if (!track) return null;
+  const rate = await track.getSampleRate();
+  const resampler = new Resampler(rate, MATCH_RATE);
+  const print = new SoundPrint();
+  const step = rate / MATCH_RATE;
+  let held = new Float32Array(resampler.margin);
+  /** The source frame that `held` starts with. */
+  let base = -resampler.margin;
+  const take = (margin: number) => {
+    const count = Math.ceil((base + held.length - margin) / step) - print.length;
+    if (count <= 0) return;
+    const out = new Float32Array(count);
+    resampler.mix(held, base, print.length * step, out, 0, count, () => 1);
+    print.add(out);
+    const keep = Math.max(0, Math.floor(print.length * step) - resampler.margin - base);
+    held = held.slice(keep);
+    base += keep;
+  };
+  for await (const [left, right] of played(track, 2, rate)) {
+    const next = new Float32Array(held.length + left!.length);
+    next.set(held);
+    for (let i = 0; i < left!.length; i++) next[held.length + i] = (left![i]! + right![i]!) / 2;
+    held = next;
+    if (held.length > rate) take(resampler.margin);
+  }
+  take(0);
+  return print.samples();
+}
+
+async function match({ file, other, near }: Extract<Task, { type: 'match' }>): Promise<number | null> {
+  const first = await listenTo(file);
+  const second = first && (await listenTo(other));
+  return second ? ((await matchSounds(first, second, near))?.offset ?? null) : null;
 }
 
 const run = (task: Task): Promise<TaskResults[Task['type']]> => {
@@ -135,8 +202,18 @@ const run = (task: Task): Promise<TaskResults[Task['type']]> => {
       return beats(task);
     case 'clean':
       return clean(task);
+    case 'recording':
+      return finishRecording(task, progress);
+    case 'retime':
+      return writeRetimed(task, progress);
+    case 'match':
+      return match(task);
+    case 'measure':
+      return measure(task);
     case 'render':
       return render(task, progress);
+    case 'still':
+      return renderStill(task);
   }
 };
 

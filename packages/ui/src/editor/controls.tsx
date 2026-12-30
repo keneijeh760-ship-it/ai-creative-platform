@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon, type IconName } from '../components/icons';
+import { shownKey } from './keys';
 
 /** Icon-only button. The label is its accessible name and its tooltip, so the two can never disagree. */
 export function IconButton({
@@ -82,7 +83,7 @@ export function TooltipLayer() {
         const below = box.top < 64;
         setTip({
           text: owner.getAttribute('data-tip')!,
-          shortcut: owner.getAttribute('data-shortcut') ?? undefined,
+          shortcut: shownKey(owner.getAttribute('data-shortcut') ?? undefined),
           x: box.left + box.width / 2,
           y: below ? box.bottom + 6 : box.top - 6,
           below,
@@ -199,7 +200,7 @@ export function MenuButton({
   );
 }
 
-function MenuPopover({
+export function MenuPopover({
   label,
   items,
   anchor,
@@ -209,7 +210,7 @@ function MenuPopover({
 }: {
   label: string;
   items: MenuItem[];
-  anchor: HTMLElement;
+  anchor: Pick<HTMLElement, 'getBoundingClientRect' | 'contains'>;
   align: 'start' | 'end';
   onClose: () => void;
   onDismiss: () => void;
@@ -288,7 +289,7 @@ function MenuPopover({
             {item.label}
             {item.hint ? <small>{item.hint}</small> : null}
           </span>
-          {item.shortcut ? <kbd>{item.shortcut}</kbd> : null}
+          {shownKey(item.shortcut) ? <kbd>{shownKey(item.shortcut)}</kbd> : null}
         </button>
       ))}
     </div>,

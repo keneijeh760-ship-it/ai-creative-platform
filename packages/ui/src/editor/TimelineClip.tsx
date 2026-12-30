@@ -59,7 +59,7 @@ export const TimelineClip = memo(function TimelineClip({
       data-clip={clip.id}
       aria-pressed={selected}
       aria-disabled={locked || undefined}
-      aria-label={`${name}${groupSize > 1 ? ` linked group of ${groupSize}` : ''}${offline ? ' offline' : ''}, starts at ${timecode(start, fps)}`}
+      aria-label={`${name}${groupSize > 1 ? ` linked group of ${groupSize}` : ''}${offline ? ' offline' : ''}, starts at ${timecode(start, fps)}${clip.group ? `, in ${clip.group.name}` : ''}`}
     >
       {to > from && !offline ? (
         <span className="tl-art" style={{ left: from, width: to - from }}>
@@ -90,7 +90,9 @@ export const TimelineClip = memo(function TimelineClip({
             <span className="sr-only">Linked</span>
           </>
         ) : null}
+        {clip.group ? <span className="tl-group">{clip.group.name}</span> : null}
         <span>{name}</span>
+        {clip.effects?.retimed ? <span className="tl-speed">{clip.effects.retimed.backwards ? 'Backwards' : 'Curve'}</span> : null}
         {speed === 1 ? null : <span className="tl-speed">{speed === 0 ? 'Still' : `${speed}x`}</span>}
         {clip.effects ? <span className="tl-adjusted" title="Adjusted in the inspector" /> : null}
       </span>

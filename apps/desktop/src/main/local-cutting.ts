@@ -3,6 +3,7 @@ import { DETACHED_PICTURE_GAIN_DB } from './local-edit-batch';
 import { applyMoveClip, applyRemoveClip, applySplitClip, type LocalLinkGroup, type LocalProjectContent } from './local-project-content';
 import { LocalProjectError } from './local-projects';
 import { ZERO, addRational, compareRational, subtractRational, toSourceTime, toTimelineTime } from './local-rational';
+import { applyRemoveTimes } from './local-speech-cuts';
 import { applyAddTrack, applyLinkedMove, assertSourceBounds, compactEffects, findClip, replaceClipInContent, sourceEndOf, splitTimed, withLinks, withMarkers, withTitles } from './local-timeline-ops';
 
 /** Clips closer than this touch: times from the editor are rounded to its own small steps. */
@@ -40,6 +41,8 @@ export function applyCut(content: LocalProjectContent, cut: LocalCut, createId: 
       return cut.clipIds.reduce((now, id) => detachSound(now, id, createId), content);
     case 'Group':
       return group(content, cut.clipIds, cut.name, createId);
+    case 'RemoveTimes':
+      return applyRemoveTimes(content, cut, createId);
     case 'Move':
       return cut.moves.reduce((now, move) => (move.start.numerator < 0 ? refuse('Invalid timeline position') : applyLinkedMove(now, move, applyMoveClip).content), content);
   }
@@ -263,10 +266,10 @@ function replace(content: LocalProjectContent, clipId: string, assetId: string):
   if (asset.kind !== 'IMAGE' && !(asset.durationSeconds && asset.durationSeconds > 0)) refuse('The length of that file is not known.');
 
   const swap = (old: ClipView, start: RationalTime, inPoint: RationalTime): ClipView => {
-    const { captions: _captions, speed: before, ...look } = old.effects ?? {};
+    const { captions: _captions, speed: before, retimed: _retimed, ...look } = old.effects ?? {};
     const effects: ClipEffects = { ...look, ...(before !== undefined && asset.kind !== 'IMAGE' ? { speed: before } : {}) };
     if (effects.audio) {
-      const { cleanAssetId: _clean, ...audio } = effects.audio;
+      const { cleanAssetId: _clean, cleanWith: _with, points: _points, ...audio } = effects.audio;
       if (Object.keys(audio).length > 0) effects.audio = audio;
       else delete effects.audio;
     }

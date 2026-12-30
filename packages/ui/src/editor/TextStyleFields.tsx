@@ -1,7 +1,8 @@
 import type { TextStyle } from '@acp/contracts';
 import { type CSSProperties, useEffect, useId, useRef } from 'react';
-import { captionLayout, type CaptionStyle, drawnLook, TEXT_ANIMATIONS, TEXT_FONTS, textFont } from '../../../media-local/src/frame-layout';
+import { captionLayout, type CaptionStyle, drawnLook, TEXT_ANIMATIONS, textFont } from '../../../media-local/src/frame-layout';
 import { loadCaptionFonts } from '../captionFonts';
+import { useBrandColors, useBrandFonts } from '../project/useStyle';
 import { SliderField } from './Inspector';
 import { SWATCHES } from './textPresets';
 
@@ -23,6 +24,7 @@ const COMMIT_DELAY = 400;
 
 export function ColorField({ label, value, onPreview, onCommit }: { label: string; value: string; onPreview: (color: string) => void; onCommit: () => void }) {
   const id = useId();
+  const swatches = useBrandColors(SWATCHES);
   const timer = useRef<number | null>(null);
   const commit = useRef(onCommit);
   commit.current = onCommit;
@@ -51,7 +53,7 @@ export function ColorField({ label, value, onPreview, onCommit }: { label: strin
         onBlur={flush}
       />
       <span role="group" aria-label={`${label} choices`}>
-        {SWATCHES.map((color) => (
+        {swatches.map((color) => (
           <button
             key={color}
             type="button"
@@ -89,6 +91,7 @@ export function TextStyleFields({
   children?: React.ReactNode;
 }) {
   const fonts = useFontsInView<HTMLDivElement>();
+  const choices = useBrandFonts();
   const id = useId();
   const layout = captionLayout(preset, FRAME, style);
   /** A control for something that is not drawn together with the rest is not shown. */
@@ -106,7 +109,7 @@ export function TextStyleFields({
   return (
     <>
       <div ref={fonts} className="ed-fonts" role="group" aria-label="Font">
-        {TEXT_FONTS.map((font) => (
+        {choices.map((font) => (
           <button
             key={font.id}
             type="button"

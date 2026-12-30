@@ -43,14 +43,17 @@ export async function writeFinishedRecording(
     ? `scale=${size}:force_original_aspect_ratio=increase:out_color_matrix=bt709:out_range=tv,crop=${size}`
     : `scale=${size}:force_original_aspect_ratio=decrease:out_color_matrix=bt709:out_range=tv,pad=${size}:(ow-iw)/2:(oh-ih)/2`;
   const sound = part.sound && facts.hasAudio;
+  // The default coder of FFmpeg 9.1 never ends on some quiet mono sound at a high bit rate.
+  const encode = ['-c:a', 'aac', '-aac_coder', 'fast', '-b:a', '192k'];
   const partial = `${target}.part.mp4`;
+  const length = facts.seconds.toFixed(3);
   try {
     await runFfmpeg(
       [
         ...['-y', '-i', raw, '-map', '0:v:0', ...(sound ? ['-map', '0:a:0'] : [])],
-        ...['-vf', `fps=${RECORDING_FPS}:start_time=0,${fit},setsar=1,format=yuv420p,tpad=stop=-1:stop_mode=clone`],
-        ...(sound ? ['-af', 'aresample=48000:async=1:first_pts=0,apad', '-c:a', 'aac', '-b:a', '192k'] : []),
-        ...['-t', facts.seconds.toFixed(3), ...(await softwareH264Args('export', 'high')), '-g', String(RECORDING_FPS)],
+        ...['-vf', `fps=${RECORDING_FPS}:start_time=0,${fit},setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=${length}`],
+        ...(sound ? ['-af', `aresample=48000:async=1:first_pts=0,apad=whole_dur=${length}`, ...encode] : []),
+        ...['-t', length, ...(await softwareH264Args('export', 'high')), '-g', String(RECORDING_FPS)],
         ...['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-movflags', '+faststart', partial],
       ],
       { signal: opts.signal, onProgress: (seconds) => opts.onProgress?.(Math.min(1, seconds / facts.seconds)) },

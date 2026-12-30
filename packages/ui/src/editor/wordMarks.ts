@@ -1,5 +1,6 @@
 import type { TextMark } from '@acp/contracts';
 import { markOf, wordsOf } from '../../../media-local/src/frame-layout';
+import { capitalsAreNames, ENDS, keyWords } from '../../../media-local/src/key-words';
 
 /** Pure logic for words with a look of their own. The stored marks cover ranges of words; here every word has its own look. */
 export type WordLook = Omit<TextMark, 'from' | 'to'>;
@@ -46,3 +47,43 @@ export function joinMarks(firstWords: number, first: readonly TextMark[] | undef
   const marks = [...(first ?? []), ...(second ?? []).map((mark) => ({ ...mark, from: mark.from + firstWords, to: mark.to + firstWords }))];
   return marks.length > 0 && marks.length <= MAX_MARKS ? { marks } : {};
 }
+
+interface Marked {
+  text: string;
+  marks?: TextMark[];
+}
+
+/** Has a color and nothing else, as key words get it. */
+const onlyColored = (look: WordLook) => look.color !== undefined && look.font === undefined && look.size === undefined;
+
+function mapLooks<T extends Marked>(cues: readonly T[], change: (looks: WordLook[], cue: T, index: number) => WordLook[]): T[] {
+  return cues.map((cue, index) => {
+    const { marks: _marks, ...rest } = cue;
+    const marks = toMarks(change(looksOf(cue.text, cue.marks), cue, index));
+    return { ...rest, ...(marks ? { marks } : {}) } as T;
+  });
+}
+
+/** Colors the key words of every caption. Words that already have a look of their own keep it. */
+export function colorKeyWords<T extends Marked>(cues: readonly T[], color: string): T[] {
+  const names = capitalsAreNames(cues.flatMap((cue) => wordsOf(cue.text)));
+  return mapLooks(cues, (looks, cue, index) => {
+    const before = cues[index - 1]?.text;
+    const keys = new Set(keyWords(wordsOf(cue.text), { opens: before === undefined || ENDS.test(before.trim()), names }));
+    return looks.map((look, i) => (keys.has(i) && isPlain(look) ? { color } : look));
+  });
+}
+
+/** The color that key words have now: the one most single words are colored with. */
+export function keyColorOf(cues: readonly Marked[]): string | null {
+  const counts = new Map<string, number>();
+  for (const { text, marks } of cues) {
+    if (!marks) continue;
+    for (const look of looksOf(text, marks)) if (onlyColored(look)) counts.set(look.color!, (counts.get(look.color!) ?? 0) + 1);
+  }
+  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+
+/** Gives the words in one color another one. Null makes them plain. */
+export const recolorWords = <T extends Marked>(cues: readonly T[], from: string, to: string | null): T[] =>
+  mapLooks(cues, (looks) => looks.map((look) => (onlyColored(look) && look.color === from ? (to ? { color: to } : {}) : look)));

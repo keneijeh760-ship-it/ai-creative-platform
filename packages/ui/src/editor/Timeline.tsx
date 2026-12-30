@@ -1,4 +1,4 @@
-import type { ClipView, TimelineEditAction } from '@acp/contracts';
+import type { ClipView } from '@acp/contracts';
 import { clipSpeed, DEFAULT_STILL_DURATION, rationalToSeconds } from '@acp/contracts';
 import {
   type CSSProperties,
@@ -44,15 +44,17 @@ import {
   toTime,
   trackSpans,
 } from './composition';
-import { IconButton, LiveText, MenuButton } from './controls';
+import { IconButton, LiveText, MenuButton, type MenuItem, MenuPopover } from './controls';
+import { MarkerFlags, type Markers } from './markers';
 import { ASSET_DRAG_TYPE } from './MediaPool';
 import { type PlaybackClock, useAtPlayhead } from './playback';
 import { TimelineClip } from './TimelineClip';
+import { VolumeLine } from './VolumePoints';
 import { type BeatMarks, BeatTicks, useBeatMarks } from './beatMarks';
 import { TextLane } from './TextLane';
 import { TrackHeader } from './TrackHeader';
 import type { Visuals } from './useVisuals';
-import type { TimelineActions } from './useTimelineActions';
+import { type TimelineActions, withGroups } from './useTimelineActions';
 import type { LocalEditorCommands } from './useLocalEditor';
 
 export type TimelineTool = 'select' | 'blade';
@@ -99,6 +101,9 @@ export function Timeline({
   onSelect,
   onDropAsset,
   onNotice,
+  onReplace,
+  onGroup,
+  markers,
   visuals,
 }: {
   content: LocalProjectContentView;
@@ -116,6 +121,9 @@ export function Timeline({
   onSelect: (ids: string[]) => void;
   onDropAsset: (asset: LocalMediaAsset, trackId: string, start: number) => void;
   onNotice: (text: string) => void;
+  onReplace: () => void;
+  onGroup: () => void;
+  markers: Markers;
   visuals: Visuals;
 }) {
   const { composition } = content;
@@ -149,6 +157,7 @@ export function Timeline({
   const [guide, setGuide] = useState<number | null>(null);
   const [ghost, setGhost] = useState<Ghost | null>(null);
   const [marquee, setMarquee] = useState<Box | null>(null);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const pendingScroll = useRef<number | null>(null);
   const fitted = useRef(false);
@@ -346,7 +355,7 @@ export function Timeline({
       onSelect(wasSelected ? selectedIds.filter((id) => id !== clip.id) : [...selectedIds, clip.id]);
       return;
     }
-    if (!wasSelected) onSelect([clip.id]);
+    if (!wasSelected) onSelect(withGroups([clip.id], allClips));
     if (track.locked) return;
 
     const box = target.getBoundingClientRect();
@@ -358,7 +367,7 @@ export function Timeline({
     const originSeconds = secondsAt(origin);
     const start = clipStart(clip);
     const end = clipEnd(clip);
-    const moving = mode === 'move' && wasSelected ? selectedIds : [clip.id];
+    const moving = mode === 'move' ? withGroups(wasSelected ? selectedIds : [clip.id], allClips) : [clip.id];
     // Trims reach only the partners that share the dragged edge; moves carry every partner.
     const ids = new Set(
       moving.flatMap(membersOf).filter((id) => {
@@ -372,7 +381,7 @@ export function Timeline({
     );
     if ([...ids].some((id) => clips.get(id)!.track.locked)) return;
     const ignored = new Set([...ids, ...membersOf(clip.id)]);
-    const targets = [...collectSnapTargets(composition, clock.getTime(), ignored), ...beats.snapTargets(ignored)];
+    const targets = [...collectSnapTargets(composition, clock.getTime(), ignored), ...beats.snapTargets(ignored), ...markers.snapTargets];
     let previous: SnapTarget | null = null;
     let current: Draft | null = null;
 
@@ -488,13 +497,9 @@ export function Timeline({
           toTime(start + shift, fps),
           trackId === clip.trackId ? undefined : trackId,
         );
-      return commands.batch(
-        heads.map((id): TimelineEditAction => ({
-          type: 'MoveClip',
-          clipId: id,
-          start: toTime(clipStart(clips.get(id)!.clip) + shift, fps),
-        })),
-      );
+      return commands.setVisuals(() => ({
+        cut: { type: 'Move', moves: heads.map((id) => ({ clipId: id, start: toTime(clipStart(clips.get(id)!.clip) + shift, fps) })) },
+      }));
     }
     if (mode === 'trim-out')
       return commands.trimClip({ clipId: clip.id, duration: toTime(end + shift - start, fps) });
@@ -575,7 +580,7 @@ export function Timeline({
     const track = tracks.find((item) => item.id === trackId);
     if (!track) return null;
     const length = asset.kind === 'IMAGE' ? STILL_SECONDS : (asset.durationSeconds ?? STILL_SECONDS);
-    const targets = [...collectSnapTargets(composition, clock.getTime()), ...beats.snapTargets(new Set())];
+    const targets = [...collectSnapTargets(composition, clock.getTime()), ...beats.snapTargets(new Set()), ...markers.snapTargets];
     const at = snapTimelineSeconds({
       seconds: secondsAt(e.clientX),
       pxPerSec,
@@ -634,6 +639,22 @@ export function Timeline({
     [commands, tracks],
   );
 
+  /** Everything that can be done with the selection, for the menu of the toolbar and the one at the pointer. */
+  const clipMenu = (): MenuItem[] => [
+    { label: 'Cut', shortcut: 'Ctrl+X', disabled: !actions.canEdit, onSelect: actions.cut },
+    { label: 'Copy', icon: 'copy', shortcut: 'Ctrl+C', disabled: !actions.canCopy, onSelect: actions.copy },
+    { label: 'Paste at playhead', shortcut: 'Ctrl+V', disabled: !actions.canPaste, onSelect: () => void actions.paste() },
+    { label: 'Duplicate', shortcut: 'Ctrl+D', disabled: !actions.canEdit, onSelect: () => void actions.duplicate() },
+    { label: 'Replace with another file', shortcut: 'R', disabled: !actions.replaceable, onSelect: onReplace },
+    { label: 'Take the sound out', icon: 'audio', separated: true, disabled: !actions.canDetachSound, onSelect: () => void actions.detachSound() },
+    { label: 'Group clips', shortcut: 'Ctrl+G', disabled: !actions.canGroup, onSelect: onGroup },
+    { label: 'Ungroup clips', shortcut: 'Ctrl+Shift+G', disabled: !actions.canUngroup, onSelect: actions.ungroup },
+    { label: 'Split every track at playhead', icon: 'split', shortcut: 'Ctrl+Shift+B', separated: true, disabled: clips.size === 0, onSelect: actions.splitAll },
+    { label: 'Select everything after playhead', shortcut: 'A', disabled: clips.size === 0, onSelect: actions.selectAfter },
+    { label: 'Go to next marker', icon: 'marker', shortcut: 'Shift+M', separated: true, disabled: markers.list.length === 0, onSelect: () => markers.jump(1) },
+    { label: 'Go to previous marker', shortcut: 'Shift+N', disabled: markers.list.length === 0, onSelect: () => markers.jump(-1) },
+  ];
+
   const partners = new Set(selectedIds.flatMap(membersOf));
   const clipCount = clips.size;
   const removingTrack = removing ? tracks.find((track) => track.id === removing) : undefined;
@@ -650,6 +671,8 @@ export function Timeline({
         selectedIds={selectedIds}
         actions={actions}
         beats={beats}
+        markers={markers}
+        menu={clipMenu()}
         onTool={onTool}
         onSnap={onSnap}
         onZoom={zoomTo}
@@ -687,11 +710,22 @@ export function Timeline({
             </div>
             <div className="tl-ruler" onPointerDown={scrub}>
               <Ruler pxPerSec={pxPerSec} fps={fps} from={windowFrom} to={Math.min(windowTo, laneWidth)} />
+              <MarkerFlags markers={markers} clock={clock} pxPerSec={pxPerSec} from={windowFrom} to={windowTo} />
               <div ref={playheadGrip} className="tl-playhead-grip" />
             </div>
           </div>
           {visuals.titles.length > 0 ? <TextLane visuals={visuals} pxPerSec={pxPerSec} fps={fps} /> : null}
-          <div className="tl-lanes" onPointerDown={onLanesPointerDown}>
+          <div
+            className="tl-lanes"
+            onPointerDown={onLanesPointerDown}
+            onContextMenu={(e) => {
+              const id = (e.target as HTMLElement).closest<HTMLElement>('[data-clip]')?.dataset.clip;
+              if ((e.target as HTMLElement).closest('.tl-head')) return;
+              e.preventDefault();
+              if (id && !selectedIds.includes(id)) onSelect(withGroups([id], allClips));
+              setMenuAt({ x: e.clientX, y: e.clientY });
+            }}
+          >
             {tracks.map((track, index) => {
               const height = heightOf(track.kind);
               return (
@@ -763,6 +797,11 @@ export function Timeline({
                       .map((clip) => (
                         <BeatTicks key={`beats-${clip.id}`} times={beats.timesOf(clip)} start={clipStart(clip)} pxPerSec={pxPerSec} from={windowFrom} to={windowTo} />
                       ))}
+                    {track.clips
+                      .filter((clip) => selectedIds.includes(clip.id) && !draft?.ids.has(clip.id))
+                      .map((clip) => (
+                        <VolumeLine key={`volume-${clip.id}`} clip={clip} pxPerSec={pxPerSec} locked={track.locked} commands={commands} />
+                      ))}
                     {ghost?.trackId === track.id ? (
                       <div
                         className="tl-ghost"
@@ -785,6 +824,21 @@ export function Timeline({
         </div>
       </div>
       {draft ? <DragReadout draft={draft} clip={clips.get(draft.clipId)?.clip} fps={fps} /> : null}
+      {menuAt ? (
+        <MenuPopover
+          key={`${menuAt.x} ${menuAt.y}`}
+          label="Clip"
+          items={[
+            ...clipMenu().slice(0, 8),
+            { label: 'Delete', icon: 'trash', shortcut: 'Delete', separated: true, disabled: !actions.canEdit, onSelect: actions.remove },
+            { label: 'Delete and close the gap', icon: 'deleteGap', shortcut: 'Shift+Delete', disabled: !actions.canEdit, onSelect: actions.removeGap },
+          ]}
+          anchor={{ getBoundingClientRect: () => new DOMRect(menuAt.x, menuAt.y, 0, 0), contains: () => false }}
+          align="start"
+          onClose={() => setMenuAt(null)}
+          onDismiss={() => setMenuAt(null)}
+        />
+      ) : null}
       {removingTrack ? (
         <RemoveTrackDialog
           name={removingTrack.name}
@@ -856,6 +910,8 @@ function TimelineToolbar({
   selectedIds,
   actions,
   beats,
+  markers,
+  menu,
   onTool,
   onSnap,
   onZoom,
@@ -870,6 +926,8 @@ function TimelineToolbar({
   selectedIds: string[];
   actions: TimelineActions;
   beats: BeatMarks;
+  markers: Markers;
+  menu: MenuItem[];
   onTool: (tool: TimelineTool) => void;
   onSnap: (on: boolean) => void;
   onZoom: (pxPerSec: number) => void;
@@ -910,9 +968,16 @@ function TimelineToolbar({
         <IconButton
           icon="trash"
           label="Delete"
-          shortcut="Del"
+          shortcut="Delete"
           disabled={selectedIds.length === 0}
           onClick={actions.remove}
+        />
+        <IconButton
+          icon="deleteGap"
+          label="Delete and close the gap"
+          shortcut="Shift+Delete"
+          disabled={!actions.canEdit}
+          onClick={actions.removeGap}
         />
         <IconButton
           icon={linkState === 'linked' ? 'unlink' : 'link'}
@@ -942,6 +1007,7 @@ function TimelineToolbar({
           disabled={beats.state === null}
           onClick={beats.toggle}
         />
+        <IconButton icon="marker" label="Add a marker" tip="Mark this place, so that clips snap to it" shortcut="M" onClick={markers.add} />
         <IconButton
           icon="magnet"
           label="Snap"
@@ -950,6 +1016,9 @@ function TimelineToolbar({
           pressed={snap}
           onClick={() => onSnap(!snap)}
         />
+        <MenuButton label="More for clips" items={menu}>
+          <Icon name="more" />
+        </MenuButton>
       </div>
       <LiveText
         className="ed-timecode tl-time"

@@ -12,7 +12,9 @@ import { Exporter } from './exports';
 import { exportName, saveFile } from './files';
 import { MediaStore } from './media-store';
 import { RulePlanner } from './planner';
+import { createProjectTools } from './project-tools';
 import { projectFs } from './project-fs';
+import { Recordings } from './recordings';
 
 const ROOT = '/projects';
 
@@ -45,6 +47,13 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
   const record = (projectId: string, asset: Parameters<typeof contentAsset>[0]) =>
     locked(projectId, () => contents.recordImportedAssets(projectId, [contentAsset(asset)]));
 
+  const recording = new Recordings(async (projectId, file) => {
+    const asset = await media.adoptRecording(projectId, file);
+    await locked(projectId, () => contents.recordImportedAssets(projectId, [contentAsset(asset)]));
+    return asset;
+  });
+  recording.usedNames = async (projectId) => (await open(projectId)).assets.map((asset) => asset.fileName);
+
   const addSound = async (projectId: string, soundId: string) => {
     const sound = soundEffect(soundId);
     const sticker = stickerOf(soundId);
@@ -69,11 +78,12 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
     saveFile: () => Promise.reject(new Error('Cloud files are not available in the browser version.')),
 
     listLocalProjects: () => projects.list(),
-    async createLocalProject(name, shape) {
+    async createLocalProject(name, format) {
       const project = await projects.create(name);
-      if (shape) await locked(project.projectId, () => contents.startWithShape(project.projectId, shape));
+      if (format) await locked(project.projectId, () => contents.startWithFormat(project.projectId, format));
       return project;
     },
+    projectTools: createProjectTools({ projects, contents, media, exporter, locked }),
     renameLocalProject: (projectId, name) => locked(projectId, () => projects.updateName(projectId, name)),
     getLocalProject: (projectId) => projects.get(projectId),
     deleteLocalProject: (projectId) =>
@@ -81,6 +91,7 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
         // The project goes first: media without a project is only wasted space, the reverse would be lost work.
         await projectFs.rm(`${ROOT}/${projectId}`, { recursive: true });
         await media.deleteProject(projectId);
+        await recording.deleteProject(projectId);
       }),
     getLocalProjectContent: open,
     getLocalProjectHistory: (projectId) => locked(projectId, () => contents.history(projectId)),
@@ -106,6 +117,7 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
       return locked(projectId, () => contents.applyBatch(projectId, batch));
     },
     // No `speech`: this version has no speech recognition, so captions can be corrected here but not made.
+    recording,
     captions: {
       set: edit('setCaptions'),
       saveSrt: async (projectId, text) => {
@@ -148,11 +160,19 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
     indexLocalMedia: (_projectId, assetId) => media.index(assetId),
     getLocalMediaIndex: (assetId) => media.existingIndex(assetId),
     getLocalWaveform: (_projectId, assetId) => media.waveform(assetId),
-    async cleanLocalSound(projectId, assetId) {
-      const asset = await media.cleanSound(projectId, assetId);
+    async cleanLocalSound(projectId, assetId, settings) {
+      const asset = await media.cleanSound(projectId, assetId, settings);
       await locked(projectId, () => contents.recordImportedAssets(projectId, [contentAsset(asset)]));
       return asset;
     },
+    async retimeLocalMedia(projectId, input) {
+      const asset = await media.retime(projectId, input);
+      await locked(projectId, () => contents.recordImportedAssets(projectId, [contentAsset(asset)]));
+      return asset;
+    },
+    matchLocalSound: (_projectId, assetId, otherId, near) => media.matchSound(assetId, otherId, near),
+    findLocalPauses: (_projectId, assetId) => media.pauses(assetId),
+    measureLocalSound: (_projectId, parts) => media.measureSound(parts),
     findLocalBeats: (_projectId, assetId) => media.beats(assetId),
 
     async renderLocalComposition(projectId, _revision, composition, options) {

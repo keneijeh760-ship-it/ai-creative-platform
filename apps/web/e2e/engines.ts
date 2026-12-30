@@ -55,7 +55,6 @@ export async function compareEngines(
     const { x, y, width, height } = (await stage.boundingBox())!;
     const crop = [width, height, x % 1, y % 1].map((side) => Math.round(side * 8)).join(':');
     await ffmpeg('-i', join(dir, `screen-${frame}.png`), '-vf', `scale=iw*8:ih*8:flags=neighbor,crop=${crop}:exact=1`, join(dir, `preview-${frame}.png`));
-    console.warn('ZZ', frame, x, y, width, height); // zz
   }
   await exportVideo(page, join(dir, 'browser.mp4'));
   const snapshot = (list: TestClip[]): CompositionClipSnapshot[] =>
@@ -86,7 +85,6 @@ export async function compareEngines(
     const [preview, browser, desktop] = await Promise.all(inputs.map((path) => readPixels(path, whole)));
     const off = (a: Buffer, b: Buffer) => a.reduce((sum, value, i) => sum + Math.abs(value - b[i]!), 0) / a.length;
     const [one, two] = [off(preview!, browser!), off(browser!, desktop!)];
-    console.warn('ZZ old', frame, off(await readPixels(join(dir, `screen-${frame}.png`), whole), browser!).toFixed(2)); // zz
     report.push(`${name} frame ${frame}: preview to browser ${one.toFixed(2)}, browser to desktop ${two.toFixed(2)}`);
     expect.soft(one, `preview and browser, frame ${frame}`).toBeLessThan(most);
     expect.soft(two, `browser and desktop, frame ${frame}`).toBeLessThan(most);

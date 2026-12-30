@@ -115,6 +115,12 @@ interface Pen {
 
 const edgeOf = (layout: CaptionLayout) => `\\bord${num(layout.box ? layout.box.padding : layout.outline)}\\shad${num(layout.shadow)}`;
 
+/** libass moves a turned text with a shadow away from its place. This is the way back, for a turn clockwise in degrees. */
+function shadowShift({ shadow }: CaptionLayout, angle: number): { x: number; y: number } {
+  const [sin, cos] = [Math.sin((angle * Math.PI) / 180), Math.cos((angle * Math.PI) / 180)];
+  return { x: shadow * (1 - cos + sin), y: shadow * (1 - cos - sin) };
+}
+
 /** An emoji as filled shapes inside the line. libass has no colour fonts, and this moves, turns and fades with the text. */
 function drawEmoji(text: string, font: TextFont, size: number, layout: CaptionLayout, pen: Pen): string {
   const file = pen.measure?.file?.(font);
@@ -123,6 +129,9 @@ function drawEmoji(text: string, font: TextFont, size: number, layout: CaptionLa
   const tall = size * (font.ascent + font.descent);
   const gap = pen.measure!('\u00a0', layout.font) * layout.fontSize;
   const jump = (width: number) => `{\\p0\\fsp${num(width - gap)}}\\h`;
+  // In a tilted line it keeps a shadow that is not seen, because that moves the letters beside it too.
+  const tilted = layout.angle !== 0 && layout.shadow > 0 && pen.edge === undefined;
+  const bare = tilted ? '\\bord0\\4a&HFF&' : '\\bord0\\shad0';
   let out = '';
   for (const { advance, layers } of file.emoji(text)) {
     const wide = advance * size;
@@ -131,13 +140,13 @@ function drawEmoji(text: string, font: TextFont, size: number, layout: CaptionLa
     const shapes = pen.color ? layers.map((layer) => ({ ...layer, path: file.outline(layer.glyph, ([x, y]) => [x * size, up - y * size]) })) : [];
     const start = `\\pbo${num(size * font.descent)}\\p1`;
     const pieces = [
-      ...(pen.boxed || shapes.length === 0 ? [`{${pen.boxed ? '' : '\\bord0\\shad0'}${start}}${frame}`] : []),
-      ...shapes.map(({ color, opacity, path }) => `{\\bord0\\shad0${pen.boxed ? '\\3a&HFF&' : ''}\\1c&H${bgr(color)}&\\1a&H${hex((1 - opacity) * 255)}&${start}}${frame} ${path}`),
+      ...(pen.boxed || shapes.length === 0 ? [`{${pen.boxed ? '' : bare}${start}}${frame}`] : []),
+      ...shapes.map(({ color, opacity, path }) => `{${bare}${pen.boxed ? '\\3a&HFF&' : ''}\\1c&H${bgr(color)}&\\1a&H${hex((1 - opacity) * 255)}&${start}}${frame} ${path}`),
     ];
     out += pieces.join(jump(-wide));
     if (layout.spacing !== 0) out += jump(layout.spacing);
     const alpha = pen.boxed && layout.box ? `\\3a&H${hex((1 - layout.box.opacity) * 255)}&` : '';
-    out += `{\\p0\\pbo0\\fsp${num(layout.spacing)}${pen.edge ?? edgeOf(layout)}${alpha}${pen.color ? `\\1c&H${bgr(pen.color)}&\\1a&H00&` : ''}}`;
+    out += `{\\p0\\pbo0\\fsp${num(layout.spacing)}${pen.edge ?? edgeOf(layout)}${tilted ? `\\4a&H${hex((1 - layout.shadowOpacity) * 255)}&` : ''}${alpha}${pen.color ? `\\1c&H${bgr(pen.color)}&\\1a&H00&` : ''}}`;
   }
   return out;
 }
@@ -322,7 +331,7 @@ function events(cue: AssCaptionCue, layout: CaptionLayout, stored: TextLook | un
   const cuts = [...new Set([from, ...moments.filter((at) => at > from && at < to), to])].sort((a, b) => a - b);
 
   // Text without a place of its own hangs from the lower edge.
-  const x = layout.middle?.x ?? layout.frameWidth / 2;
+  const middle = layout.middle?.x ?? layout.frameWidth / 2;
   const y = layout.middle?.y ?? layout.frameHeight - layout.bottom;
   const hide = layout.box && !styles.box ? '\\1a&HFF&' : '\\alpha&HFF&';
   return cuts.slice(0, -1).flatMap((start, index) => {
@@ -331,7 +340,7 @@ function events(cue: AssCaptionCue, layout: CaptionLayout, stored: TextLook | un
     if (move?.off?.some(([a, b]) => local > a && local < b)) return [];
     /** Milliseconds since this event began, for a moment of the whole text. */
     const ms = (seconds: number) => Math.round((whole.startSeconds + seconds) * 1000) - start * 10;
-    const placed = (at: number) =>
+    const placed = (at: number, x = middle) =>
       move?.from && ms(move.arrive!) > 0
         ? `\\move(${num(x + move.from.x * layout.frameWidth)},${num(at + move.from.y * layout.lineHeight)},${num(x)},${num(at)},${ms(0)},${ms(move.arrive!)})`
         : layout.middle || move?.size || layout.angle || drawnBox
@@ -389,10 +398,11 @@ function events(cue: AssCaptionCue, layout: CaptionLayout, stored: TextLook | un
       const bent = bend(layout, own.widest, own.bases, own.height);
       return ['', '\\bord0\\shad0'].flatMap((bare, over) =>
         own.letters.map((letter) => {
-          const { x: px, y: py, angle } = bent.at(letter.left + letter.width / 2 - x, letter.base);
+          const { x: px, y: py, angle } = bent.at(letter.left + letter.width / 2 - middle, letter.base);
           const low = Math.max(letter.size * letter.font.descent, letter.font.id === 'emoji' ? layout.fontSize * layout.font.descent : 0);
           const color = layout.highlight && letter.word === current ? layout.highlight : (markOf(cue.marks, letter.word).color ?? layout.color);
-          const place = `\\an1\\pos(${num(px - letter.width / 2)},${num(py + low)})\\org(${num(px)},${num(py)})\\frz${num(-angle)}\\1c&H${bgr(color)}&${bare}`;
+          const back = over || letter.font.id === 'emoji' ? { x: 0, y: 0 } : shadowShift(layout, angle);
+          const place = `\\an1\\pos(${num(px - letter.width / 2 + back.x)},${num(py + low + back.y)})\\org(${num(px + back.x)},${num(py + back.y)})\\frz${num(-angle)}\\1c&H${bgr(color)}&${bare}`;
           const pen: Pen = { measure, ...(over ? { color } : {}), edge: '' };
           const text =
             letter.font.id === 'emoji'
@@ -406,11 +416,13 @@ function events(cue: AssCaptionCue, layout: CaptionLayout, stored: TextLook | un
     const boxLines: string[] = [];
     if (drawnBox) {
       const { color, opacity, padding } = layout.box!;
-      const low = layout.middle ? '' : `${placed(y + padding)}${move?.from ? '' : `\\org(${num(x)},${num(y)})`}`;
+      const low = layout.middle ? '' : `${placed(y + padding)}${move?.from ? '' : `\\org(${num(middle)},${num(y)})`}`;
       boxLines.push(line(styles.bare!, 0, `\\1c&H${bgr(color)}&\\1a&H${hex((1 - opacity) * 255)}&\\p1`, drawnBox, low ? low + tags.slice(place.length) : tags));
     }
     const edge = styles.box || drawnBox ? '\\bord0\\shad0' : undefined;
-    const letterLines = parts.map(({ color, clip }) => line(drawnBox && !styles.word ? styles.bare! : styles.text, styles.word ? 2 : 0, clip && `${clip}\\1c&H${bgr(color)}&`, letterBody(color, { pen: { color, boxed, edge } })));
+    const back = edge ? { x: 0, y: 0 } : shadowShift(layout, layout.angle);
+    const letterTags = layout.angle ? placed(y + back.y, middle + back.x) + tags.slice(place.length) : tags;
+    const letterLines = parts.map(({ color, clip }) => line(drawnBox && !styles.word ? styles.bare! : styles.text, styles.word ? 2 : 0, clip && `${clip}\\1c&H${bgr(color)}&`, letterBody(color, { pen: { color, boxed, edge } }), letterTags));
     if (styles.glow) {
       const pen = { edge: `\\bord${num(layout.glow!.reach)}\\shad0` };
       letterLines.unshift(line(styles.glow, 0, `\\blur${num(layout.glow!.blur / BLUR)}`, letterBody(layout.glow!.color, { flat: true, off: '\\alpha&HFF&', pen })));

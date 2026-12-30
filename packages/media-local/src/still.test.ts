@@ -52,7 +52,7 @@ async function pixels(file: string, filter: string): Promise<Buffer> {
 }
 const off = (a: Buffer, b: Buffer) => a.reduce((sum, value, i) => sum + Math.abs(value - b[i]!), 0) / a.length;
 
-describe('a picture of one moment', { timeout: 180_000 }, () => {
+describe('a picture of one moment', { timeout: 300_000 }, () => {
   beforeAll(async () => {
     root = await fs.mkdtemp(join(tmpdir(), 'acp-still-'));
     for (const [name, rate] of [['film', 24], ['slow', 30]] as const) {
@@ -66,12 +66,13 @@ describe('a picture of one moment', { timeout: 180_000 }, () => {
     const video = join(root, 'video', 'out.mp4');
     await compileComposition({ snapshot: snapshot(), paths, outFile: video, quality: 'high' });
     // In a fade, text coming in, plain, in a transition, a changed speed, fading out, the last frame.
+    // Small, because the video loses fine grain and keeps color in blocks. What is left is the picture itself.
+    const small = 'scale=160:90:flags=area,';
     for (const frame of [4, 17, 60, 95, 130, 170, 179]) {
       const still = join(root, `still-${frame}`, 'out.png');
       await compileComposition({ snapshot: snapshot(), paths, outFile: still, still: { seconds: frame / 30, format: 'png' } });
-      const exported = (n: number) => pixels(video, `select=eq(n\\,${n}),scale=in_color_matrix=bt601,`);
-      const picture = await pixels(still, '');
-      expect(picture.length).toBe(WIDTH * HEIGHT * 3);
+      const exported = (n: number) => pixels(video, `select=eq(n\\,${n}),scale=in_color_matrix=bt601,format=rgb24,${small}`);
+      const picture = await pixels(still, small);
       const same = off(picture, await exported(frame));
       expect(same, `frame ${frame}`).toBeLessThan(3);
       if (frame < 179) expect(same, `frame ${frame} and not the next one`).toBeLessThan(off(picture, await exported(frame + 1)));
@@ -87,6 +88,7 @@ describe('a picture of one moment', { timeout: 180_000 }, () => {
     const [png, jpg] = [await make('png'), await make('jpg')];
     const probe = (await runFfprobeJson(jpg)) as { streams: { codec_name: string; width: number }[] };
     expect(probe.streams[0]).toMatchObject({ codec_name: 'mjpeg', width: WIDTH });
+    expect((await pixels(png, '')).length).toBe(WIDTH * HEIGHT * 3);
     expect(off(await pixels(png, ''), await pixels(jpg, ''))).toBeLessThan(3);
     expect((await fs.readdir(join(root, 'kinds'))).filter((name) => name.startsWith('.render'))).toEqual([]);
   });

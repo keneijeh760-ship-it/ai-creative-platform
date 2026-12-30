@@ -16,6 +16,7 @@ export const TEXT_FONTS = [
   { id: 'unbounded', label: 'Unbounded', family: 'Unbounded ExtraBold', file: 'Unbounded-ExtraBold.ttf', weight: 800, ascent: 1.262, descent: 0.286, size: 0.85, like: 'montserrat' },
   { id: 'bangers', label: 'Bangers', family: 'Bangers', file: 'Bangers-Regular.ttf', weight: 400, ascent: 1.401, descent: 0.356, size: 1.2, like: 'agbalumo' },
   { id: 'agbalumo', label: 'Agbalumo', family: 'Agbalumo', file: 'Agbalumo-Regular.ttf', weight: 400, ascent: 1.2, descent: 0.6, size: 1.1, like: 'andika' },
+  // In Pacifico and Playpen the rule that changes letters by their neighbours (calt) is switched off, because spaced and bent text is drawn letter by letter.
   { id: 'pacifico', label: 'Pacifico', family: 'Pacifico', file: 'Pacifico-Regular.ttf', weight: 400, ascent: 1.478, descent: 0.457, size: 1.1, like: 'agbalumo' },
   { id: 'marker', label: 'Permanent Marker', family: 'Permanent Marker', file: 'PermanentMarker-Regular.ttf', weight: 400, ascent: 1.109, descent: 0.317, size: 1, like: 'playpen' },
   { id: 'playpen', label: 'Playpen', family: 'Playpen Sans Bold', file: 'PlaypenSans-Bold.ttf', weight: 700, ascent: 1.294, descent: 0.502, size: 1, like: 'andika' },

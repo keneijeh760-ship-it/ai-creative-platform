@@ -1,8 +1,10 @@
 import type { CompositionView } from '@acp/contracts';
 import type { LocalMediaAsset, LocalRenderJobView } from '../../../../packages/ui/src/platform';
 import { type ExportOptions, exportExtension, forExport } from '../../../../packages/media-local/src/export-options';
+import { filesToListenTo } from '../../../../packages/media-local/src/volume-shape';
 import { CANCELLED, runTask } from '../engine/client';
 import { planRender } from '../engine/render-plan';
+import type { FrameRequest } from '../../../../packages/ui/src/project/types';
 import { openFolder, readStored, removeStored } from '../engine/storage';
 import { exportName, saveFile } from './files';
 import type { MediaStore } from './media-store';
@@ -70,7 +72,18 @@ export class Exporter {
     return job.options.kind === 'SOUND' ? saveFile(job.file, job.name, { description: 'M4A sound', accept: { 'audio/mp4': ['.m4a'] } }) : saveFile(job.file, job.name);
   }
 
-  private async run(job: Job, composition: CompositionView, assets: LocalMediaAsset[]): Promise<void> {
+  /** The picture of one moment, drawn by the same steps as the export. */
+  async saveFrame(projectName: string, composition: CompositionView, assets: LocalMediaAsset[], { seconds, format }: FrameRequest): Promise<boolean> {
+    const { plan, files } = await this.prepare(composition, assets);
+    const frame = Math.max(0, Math.min(plan.totalFrames - 1, Math.floor(seconds * plan.fps + 0.001)));
+    const picture = await runTask({ type: 'still', plan, files, frame, format });
+    const name = exportName(projectName, format);
+    const type = format === 'jpg' ? { description: 'JPG picture', accept: { 'image/jpeg': ['.jpg'] } } : { description: 'PNG picture', accept: { 'image/png': ['.png'] } };
+    return saveFile(new File([picture], name, { type: picture.type }), name, type);
+  }
+
+  /** What a worker needs to draw the timeline. Refuses when a file is missing. */
+  private async prepare(composition: CompositionView, assets: LocalMediaAsset[]) {
     const used = new Set(composition.tracks.flatMap((track) => track.clips.flatMap((clip) => [clip.assetId, clip.effects?.audio?.cleanAssetId ?? []].flat())));
     if (used.size === 0) throw new Error('The timeline has no clips to export.');
     const offline = [...used].filter((id) => assets.find((asset) => asset.id === id)?.bindingStatus !== 'available');
@@ -79,7 +92,9 @@ export class Exporter {
       throw new Error(`Media is offline: ${names.join(', ')}. Locate it, or remove its clips.`);
     }
     const files: Record<string, { file: File; kind: LocalMediaAsset['kind'] }> = {};
-    const plan = planRender(composition, assets);
+    const pauses = new Map<string, Awaited<ReturnType<MediaStore['pauses']>>>();
+    for (const id of filesToListenTo(composition.tracks)) pauses.set(id, await this.media.pauses(id));
+    const plan = planRender(composition, assets, pauses);
     const silent = new Set<string>();
     for (const id of used) {
       const { file, kind, hasAudio } = await this.media.fileFor(id);
@@ -87,6 +102,11 @@ export class Exporter {
       if (!hasAudio) silent.add(id);
     }
     plan.sounds = plan.sounds.filter((sound) => !silent.has(sound.assetId));
+    return { plan, files };
+  }
+
+  private async run(job: Job, composition: CompositionView, assets: LocalMediaAsset[]): Promise<void> {
+    const { plan, files } = await this.prepare(composition, assets);
     if (job.options.kind === 'SOUND' && plan.sounds.length === 0) throw new Error('There is no sound in this timeline to export.');
     const { signal } = job.controller;
     await runTask(

@@ -14,7 +14,7 @@ import {
   type TrackRole,
   type TrackView,
 } from '@acp/contracts';
-import { cutPart, keyframeAt, retimePart } from '@acp/media-local';
+import { cutPart, keyframeAt, retimePart, splitPoints } from '@acp/media-local';
 import { LocalProjectError } from './local-projects';
 import type { LocalLinkGroup, LocalProjectContent } from './local-project-content';
 import { ZERO, addRational, compareRational, subtractRational, toSourceTime, toTimelineTime } from './local-rational';
@@ -191,10 +191,10 @@ export function parseSetTrackStatePayload(value: unknown): LocalSetTrackStatePay
   return payload;
 }
 
-/** The speed belongs to the length of the clip, so other settings never change it. */
-function keepSpeed(effects: ClipEffects | null, speed: number | undefined): ClipEffects | null {
-  const { speed: _speed, ...rest } = effects ?? {};
-  return compactEffects(speed === undefined ? rest : { ...rest, speed });
+/** The speed belongs to the length and the file of the clip, so other settings never change it. */
+function keepSpeed(effects: ClipEffects | null, { speed, retimed }: Pick<ClipEffects, 'speed' | 'retimed'> = {}): ClipEffects | null {
+  const { speed: _speed, retimed: _retimed, ...rest } = effects ?? {};
+  return compactEffects({ ...rest, ...(speed === undefined ? {} : { speed }), ...(retimed ? { retimed } : {}) });
 }
 
 /** Applies to this clip only. Linked partners keep their own look and level. */
@@ -206,7 +206,7 @@ export function applySetClipEffects(
   if (!found) throw new LocalProjectError('That clip was not found.', 'NOT_FOUND');
   if (found.track.locked) throw new LocalProjectError('That track is locked', 'INVALID_INPUT');
   return {
-    content: { ...replaceClipInContent(current, { ...found.clip, effects: keepSpeed(payload.effects, found.clip.effects?.speed) }), revision: current.revision + 1 },
+    content: { ...replaceClipInContent(current, { ...found.clip, effects: keepSpeed(payload.effects, found.clip.effects ?? undefined) }), revision: current.revision + 1 },
     inverse: { type: 'SetClipEffects', payload: { clipId: found.clip.id, effects: found.clip.effects } },
   };
 }
@@ -276,8 +276,15 @@ export function splitEffects(effects: ClipEffects | null, leftDuration: Rational
 
 /** Captions and keyframes are relative to the clip start, so a split divides them. See `cutPart` for a caption across the cut. */
 export function splitTimed(effects: ClipEffects | null, leftDuration: RationalTime): { left: ClipEffects | null; right: ClipEffects | null } {
-  if (!effects?.captions && !effects?.keyframes) return { left: effects, right: effects };
+  if (!effects?.captions && !effects?.keyframes && !effects?.audio?.points) return { left: effects, right: effects };
   const at = leftDuration.numerator / leftDuration.denominator;
+  if (effects.audio?.points) {
+    const { points, ...audio } = effects.audio;
+    const volume = splitPoints(points, at);
+    const { audio: _audio, ...others } = effects;
+    const halves = splitTimed(compactEffects(others), leftDuration);
+    return { left: { ...halves.left, audio: { ...audio, points: volume.left } }, right: { ...halves.right, audio: { ...audio, points: volume.right } } };
+  }
   const { captions, keyframes, ...rest } = effects;
   type Cues = NonNullable<typeof captions>['cues'];
   const half = (cues: Cues, keys: ClipKeyframe[]): ClipEffects | null =>
@@ -304,11 +311,12 @@ const MAX_KEYFRAMES = 60;
 /** Stretches what is timed inside a clip along with the clip. */
 export function retimeEffects(effects: ClipEffects | null, by: number): ClipEffects | null {
   if (!effects) return null;
-  const { captions, keyframes } = effects;
+  const { captions, keyframes, audio } = effects;
   return {
     ...effects,
     ...(captions ? { captions: { ...captions, cues: captions.cues.map((cue) => retimePart(cue, by)) } } : {}),
     ...(keyframes ? { keyframes: keyframes.map((key) => ({ ...key, at: key.at * by })) } : {}),
+    ...(audio?.points ? { audio: { ...audio, points: audio.points.map((point) => ({ ...point, at: point.at * by })) } } : {}),
   };
 }
 
@@ -317,7 +325,7 @@ export function shiftTimed(clip: ClipView, inPoint: RationalTime): ClipEffects |
   const by = subtractRational(inPoint, clip.inPoint);
   const speed = clipSpeed(clip);
   const { effects } = clip;
-  if (by.numerator === 0 || speed === 0 || (!effects?.captions && !effects?.keyframes)) return effects;
+  if (by.numerator === 0 || speed === 0 || (!effects?.captions && !effects?.keyframes && !effects?.audio?.points)) return effects;
   return splitTimed(effects, toTimelineTime(by, speed)).right;
 }
 

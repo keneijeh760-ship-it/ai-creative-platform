@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Modal } from '../components/primitives';
+import { commandFor, type CommandId, COMMANDS, DEFAULT_KEYS, isReserved, type Keymap, keymap, keyOf, withKey } from './keys';
 
 export interface ShortcutHandlers {
   toggle: () => void;
@@ -10,7 +11,19 @@ export interface ShortcutHandlers {
   start: () => void;
   end: () => void;
   split: () => void;
+  splitAll: () => void;
+  copy: () => void;
+  cut: () => void;
+  paste: () => void;
+  duplicate: () => void;
+  replace: () => void;
+  group: () => void;
+  ungroup: () => void;
+  selectAfter: () => void;
+  marker: () => void;
+  toMarker: (direction: 1 | -1) => void;
   remove: () => void;
+  removeGap: () => void;
   undo: () => void;
   redo: () => void;
   nudge: (frames: number) => void;
@@ -24,67 +37,8 @@ export interface ShortcutHandlers {
 }
 
 /** Maps one key press to a command, or null when the key is not ours. Pure, so the whole keymap can be tested. */
-export function resolveShortcut(
-  e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>,
-): ((h: ShortcutHandlers) => void) | null {
-  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  if (e.ctrlKey || e.metaKey) {
-    if (e.altKey) return null;
-    if (key === 'z') return e.shiftKey ? (h) => h.redo() : (h) => h.undo();
-    if (key === 'y') return (h) => h.redo();
-    if (key === 'b') return (h) => h.split();
-    return null;
-  }
-  if (e.altKey) {
-    if (key === 'ArrowLeft') return (h) => h.nudge(e.shiftKey ? -10 : -1);
-    if (key === 'ArrowRight') return (h) => h.nudge(e.shiftKey ? 10 : 1);
-    return null;
-  }
-  switch (key) {
-    case ' ':
-      return (h) => h.toggle();
-    case 'l':
-      return (h) => h.faster();
-    case 'k':
-      return (h) => h.pause();
-    case 'ArrowLeft':
-      return e.shiftKey ? (h) => h.jump(-1) : (h) => h.step(-1);
-    case 'ArrowRight':
-      return e.shiftKey ? (h) => h.jump(1) : (h) => h.step(1);
-    case 'Home':
-      return (h) => h.start();
-    case 'End':
-      return (h) => h.end();
-    case 's':
-      return (h) => h.split();
-    case 'Delete':
-    case 'Backspace':
-      return (h) => h.remove();
-    case '[':
-      return (h) => h.trim('in');
-    case ']':
-      return (h) => h.trim('out');
-    case '+':
-    case '=':
-      return (h) => h.zoom(1);
-    case '-':
-    case '_':
-      return (h) => h.zoom(-1);
-    case 'z':
-      return e.shiftKey ? (h) => h.fit() : null;
-    case 'n':
-      return (h) => h.snap();
-    case 'v':
-      return (h) => h.tool('select');
-    case 'b':
-      return (h) => h.tool('blade');
-    case 'Escape':
-      return (h) => h.deselect();
-    case '?':
-      return (h) => h.help();
-    default:
-      return null;
-  }
+export function resolveShortcut(e: Parameters<typeof keyOf>[0], map: Keymap = DEFAULT_KEYS): ((h: ShortcutHandlers) => void) | null {
+  return commandFor(keyOf(e), map)?.run ?? null;
 }
 
 function typing(target: Element | null): boolean {
@@ -124,10 +78,12 @@ export function useShortcuts(handlers: ShortcutHandlers): void {
         ownedByControl(target, e.key, clicked)
       )
         return;
-      const command = resolveShortcut(e);
+      const command = commandFor(keyOf(e), keymap.get());
       if (!command) return;
+      // Words selected on the page, such as an answer of the assistant, are copied as usual.
+      if ((command.id === 'copy' || command.id === 'cut') && window.getSelection()?.toString() && !document.activeElement?.matches('.timeline-clip, .tl-text')) return;
       e.preventDefault();
-      command(latest.current);
+      if (!e.repeat || command.repeats) command.run(latest.current);
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener('pointerdown', onPointer, true);
@@ -138,69 +94,107 @@ export function useShortcuts(handlers: ShortcutHandlers): void {
   }, []);
 }
 
-const GROUPS: { title: string; keys: [string[], string][] }[] = [
-  {
-    title: 'Playback',
-    keys: [
-      [['Space'], 'Play or pause'],
-      [['L'], 'Play, press again for double speed'],
-      [['K'], 'Pause'],
-      [['Left'], 'Back one frame'],
-      [['Right'], 'Forward one frame'],
-      [['Shift', 'Left'], 'Back one second'],
-      [['Shift', 'Right'], 'Forward one second'],
-      [['Home'], 'Go to start'],
-      [['End'], 'Go to end'],
-    ],
-  },
-  {
-    title: 'Editing',
-    keys: [
-      [['S'], 'Split at playhead'],
-      [['['], 'Trim start to playhead'],
-      [[']'], 'Trim end to playhead'],
-      [['Alt', 'Left'], 'Move clip back one frame'],
-      [['Alt', 'Right'], 'Move clip forward one frame'],
-      [['Delete'], 'Delete selected clips'],
-      [['Ctrl', 'Z'], 'Undo'],
-      [['Ctrl', 'Y'], 'Redo'],
-      [['Escape'], 'Clear selection'],
-    ],
-  },
-  {
-    title: 'Timeline',
-    keys: [
-      [['V'], 'Select tool'],
-      [['B'], 'Blade tool'],
-      [['N'], 'Snapping on or off'],
-      [['+'], 'Zoom in'],
-      [['-'], 'Zoom out'],
-      [['Shift', 'Z'], 'Fit timeline'],
-      [['Ctrl', 'Wheel'], 'Zoom at pointer'],
-      [['Alt', 'Drag'], 'Ignore snapping'],
-      [['?'], 'Show this list'],
-    ],
-  },
+const MOUSE: [string[], string][] = [
+  [['Ctrl', 'Wheel'], 'Zoom at pointer'],
+  [['Alt', 'Drag'], 'Ignore snapping'],
 ];
+const GROUPS = ['Playback', 'Editing', 'Timeline'] as const;
+const parts = (key: string) => (key.endsWith('+') ? [...key.slice(0, -1).split('+').filter(Boolean), '+'] : key.split('+'));
 
+/** The list of keys. Choosing one and pressing another changes it. */
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
+  const map = useSyncExternalStore(keymap.subscribe, keymap.get);
+  const [waiting, setWaiting] = useState<CommandId | null>(null);
+  const [taken, setTaken] = useState<{ id: CommandId; key: string; by: string } | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const changed = COMMANDS.some(({ id, keys }) => map[id].join() !== keys.join());
+
+  const choose = (id: CommandId) => {
+    setTaken(null);
+    setProblem(null);
+    setWaiting(id);
+  };
+  const press = (e: ReactKeyboardEvent, id: CommandId) => {
+    if (waiting !== id || e.key === 'Tab') return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') return setWaiting(null);
+    const key = keyOf(e.nativeEvent);
+    if (!key) return;
+    setWaiting(null);
+    if (isReserved(key)) return setProblem(`${key} is needed for something else. Choose another key.`);
+    const owner = commandFor(key, map);
+    if (owner && owner.id !== id) return setTaken({ id, key, by: owner.label });
+    keymap.set(withKey(map, id, key));
+  };
+
   return (
-    <Modal title="Keyboard shortcuts" onClose={onClose} footer={<Button onClick={onClose}>Close</Button>}>
+    <Modal
+      title="Keyboard shortcuts"
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" disabled={!changed} onClick={() => (setTaken(null), setProblem(null), keymap.set(DEFAULT_KEYS))}>
+            Reset all keys
+          </Button>
+          <Button onClick={onClose}>Close</Button>
+        </>
+      }
+    >
+      <p className="sc-note">Choose a key to change it, then press the new one.</p>
+      {taken ? (
+        <div className="notice notice-warning" role="alert">
+          <div className="notice-body">
+            {taken.key} is already used for "{taken.by}", which would then have no key.
+          </div>
+          <div className="notice-action">
+            <Button autoFocus onClick={() => (keymap.set(withKey(map, taken.id, taken.key)), setTaken(null))}>
+              Use it anyway
+            </Button>
+            <Button variant="ghost" onClick={() => setTaken(null)}>
+              Keep it
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {problem ? <p role="alert">{problem}</p> : null}
       <div className="sc-groups">
         {GROUPS.map((group) => (
-          <section key={group.title}>
-            <h3>{group.title}</h3>
+          <section key={group}>
+            <h3>{group}</h3>
             <dl>
-              {group.keys.map(([keys, label]) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd>
-                    {keys.map((key) => (
-                      <kbd key={key}>{key}</kbd>
-                    ))}
-                  </dd>
-                </div>
-              ))}
+              {COMMANDS.filter((command) => command.group === group).map(({ id, label }) => {
+                const key = map[id][0];
+                return (
+                  <div key={id}>
+                    <dt>{label}</dt>
+                    <dd>
+                      <button
+                        type="button"
+                        className="sc-key"
+                        aria-label={waiting === id ? `Press the new key for ${label}` : `${label}: ${key ?? 'no key'}. Change`}
+                        onClick={() => choose(id)}
+                        onKeyDown={(e) => press(e, id)}
+                        onBlur={() => setWaiting((now) => (now === id ? null : now))}
+                      >
+                        {waiting === id ? 'Press a key' : key ? parts(key).map((part) => <kbd key={part}>{part}</kbd>) : 'None'}
+                      </button>
+                    </dd>
+                  </div>
+                );
+              })}
+              {group === 'Timeline'
+                ? MOUSE.map(([keys, label]) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd>
+                        {keys.map((key) => (
+                          <kbd key={key}>{key}</kbd>
+                        ))}
+                      </dd>
+                    </div>
+                  ))
+                : null}
             </dl>
           </section>
         ))}

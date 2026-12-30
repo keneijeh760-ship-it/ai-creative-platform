@@ -10,4 +10,5 @@ export * from '../../../../packages/media-local/src/export-options';
 export * from '../../../../packages/media-local/src/project-format';
 export * from '../../../../packages/media-local/src/sound-effects';
 export * from '../../../../packages/media-local/src/wav';
+export * from '../../../../packages/media-local/src/volume-shape';
 export { runLocalEditAgentLoop } from '../../../../packages/media-local/src/agent-tools';

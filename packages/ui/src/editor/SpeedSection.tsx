@@ -2,11 +2,13 @@ import { clipSpeed, type ClipView } from '@acp/contracts';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../components/primitives';
 import { Section, SliderField } from './Inspector';
+import { SpeedCurve } from './SpeedCurve';
+import type { LocalEditorCommands } from './useLocalEditor';
 import type { Visuals } from './useVisuals';
 
 const PRESETS = [0.5, 1, 1.5, 2];
 
-export function SpeedSection({ clip, picture, locked, visuals }: { clip: ClipView; picture: boolean; locked: boolean; visuals: Visuals }) {
+export function SpeedSection({ clip, picture, locked, visuals, commands }: { clip: ClipView; picture: boolean; locked: boolean; visuals: Visuals; commands: LocalEditorCommands }) {
   const speed = clipSpeed(clip);
   const [shown, setShown] = useState(speed);
   const latest = useRef(speed);
@@ -52,6 +54,7 @@ export function SpeedSection({ clip, picture, locked, visuals }: { clip: ClipVie
             Hold this frame
           </Button>
         ) : null}
+        <SpeedCurve clip={clip} locked={locked} commands={commands} />
       </fieldset>
     </Section>
   );
