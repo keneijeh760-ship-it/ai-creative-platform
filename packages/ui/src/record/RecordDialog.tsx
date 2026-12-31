@@ -4,7 +4,7 @@ import { Button, Field, Icon, Notice, Select, Spinner, TextArea } from '../compo
 import { shortDuration } from '../editor/composition';
 import { describeError } from '../errors';
 import { deviceLabel, deviceProblem, type Devices, listDevices, openDevices } from './devices';
-import { startTake, stopStream, type Take, type TakeSource, mixSound } from './take';
+import { DEVICE_GONE, startTake, stopStream, type Take, type TakeSource, mixSound } from './take';
 import { type PrompterSettings, Teleprompter } from './Teleprompter';
 import type { RecordingApi, SavedPart, ScreenChoice } from './types';
 
@@ -13,14 +13,16 @@ type Phase = 'ready' | 'counting' | 'recording' | 'paused' | 'stopping' | 'revie
 
 const COUNTDOWNS = [0, 3, 5, 10];
 const SCRIPT = 'clipaide.script.';
+/** A camera needs a moment to warm up. After this long something is wrong. */
+const PICTURE_WAIT_MS = 15_000;
 
 /** Shows a stream. The recording is made from the stream, so nothing done here to the picture ends up in the file. */
-function LiveVideo({ stream, mirrored = false, fit, label, className = '' }: { stream: MediaStream; mirrored?: boolean; fit: 'cover' | 'contain'; label: string; className?: string }) {
+function LiveVideo({ stream, mirrored = false, fit, label, onPicture }: { stream: MediaStream; mirrored?: boolean; fit: 'cover' | 'contain'; label: string; onPicture: (stream: MediaStream) => void }) {
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     video.current!.srcObject = stream;
   }, [stream]);
-  return <video ref={video} className={className} autoPlay muted playsInline aria-label={label} style={{ objectFit: fit, transform: mirrored ? 'scaleX(-1)' : undefined }} />;
+  return <video ref={video} onLoadedData={() => onPicture(stream)} autoPlay muted playsInline aria-label={label} style={{ objectFit: fit, transform: mirrored ? 'scaleX(-1)' : undefined }} />;
 }
 
 /** Follows the loudness of the microphone, so that a dead one is noticed before the recording. */
@@ -126,6 +128,8 @@ export function RecordDialog({
   const [devices, setDevices] = useState<MediaStream | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [screen, setScreen] = useState<MediaStream | null>(null);
+  /** Streams that have given a picture. The browser writes nothing at all, not even sound, before the first one. */
+  const [seen, setSeen] = useState<ReadonlySet<MediaStream>>(new Set());
   const [count, setCount] = useState(0);
   const [take, setTake] = useState<Take | null>(null);
   const [seconds, setSeconds] = useState(0);
@@ -191,6 +195,30 @@ export function RecordDialog({
   const dropped = useRef(false);
   // Closing the editor in the middle ends the recording. What was written is offered when the project opens again.
   useEffect(() => () => running.current?.stop(), []);
+
+  useEffect(() => {
+    if (!devices) return;
+    const gone = () => {
+      if (running.current) return running.current.stop(DEVICE_GONE);
+      setDevices(null);
+      setPhase((now) => (now === 'counting' ? 'ready' : now));
+      setError(`${DEVICE_GONE} Connect it again, then try again.`);
+    };
+    for (const track of devices.getTracks()) track.addEventListener('ended', gone);
+    return () => devices.getTracks().forEach((track) => track.removeEventListener('ended', gone));
+  }, [devices]);
+  const cameraSeen = devices !== null && devices.getVideoTracks().length > 0 && seen.has(devices);
+  const waiting = phase === 'ready' && devices !== null && devices.getVideoTracks().length > 0 && !cameraSeen && (mode === 'camera' || screen !== null);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => {
+      stopStream(devices);
+      setDevices(null);
+      setError('The camera gives no picture. Check that it is not covered or in use by another app, then try again.');
+    }, PICTURE_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [waiting, devices]);
+  const onPicture = useCallback((stream: MediaStream) => setSeen((before) => new Set(before).add(stream)), []);
 
   const chooseScreen = async (id?: string) => {
     setError(null);
@@ -308,7 +336,7 @@ export function RecordDialog({
   };
 
   const busy = phase !== 'ready';
-  const ready = mode === 'camera' ? (devices?.getVideoTracks().length ?? 0) > 0 : screen !== null && (!withCamera || (devices?.getVideoTracks().length ?? 0) > 0);
+  const ready = mode === 'camera' ? cameraSeen : screen !== null && seen.has(screen) && (!withCamera || cameraSeen);
   const active = phase === 'recording' || phase === 'paused';
   const showsWords = mode === 'camera' && script.text.trim() !== '' && phase !== 'review' && phase !== 'saving';
   const stageShape = frameShape(mode === 'camera' ? shape : '16:9')!;
@@ -316,14 +344,14 @@ export function RecordDialog({
 
   let picture: ReactNode;
   if (phase === 'review' || phase === 'saving') picture = review ? <video key={review} src={review} controls playsInline aria-label="Your recording" style={{ objectFit: mode === 'camera' ? 'cover' : 'contain' }} /> : null;
-  else if (mode === 'camera') picture = devices && devices.getVideoTracks().length > 0 ? <LiveVideo stream={devices} mirrored={mirrored} fit="cover" label="Camera view" /> : error ? null : <Spinner label="Opening the camera" />;
+  else if (mode === 'camera') picture = devices && devices.getVideoTracks().length > 0 ? <LiveVideo stream={devices} mirrored={mirrored} fit="cover" label="Camera view" onPicture={onPicture} /> : error ? null : <Spinner label="Opening the camera" />;
   else if (screen)
     picture = (
       <>
-        <LiveVideo stream={screen} fit="contain" label="Screen view" />
+        <LiveVideo stream={screen} fit="contain" label="Screen view" onPicture={onPicture} />
         {withCamera && devices && devices.getVideoTracks().length > 0 ? (
           <span className="rec-corner" style={{ aspectRatio: frameShape(cornerShape)!.width / frameShape(cornerShape)!.height }}>
-            <LiveVideo stream={devices} mirrored={mirrored} fit="cover" label="Camera view" />
+            <LiveVideo stream={devices} mirrored={mirrored} fit="cover" label="Camera view" onPicture={onPicture} />
           </span>
         ) : null}
       </>
@@ -491,7 +519,7 @@ export function RecordDialog({
           ) : phase === 'review' ? (
             'Keep this take, or record it again?'
           ) : (
-            'Recordings stay on this device.'
+            waiting ? 'Waiting for the picture of the camera' : 'Recordings stay on this device.'
           )}
         </span>
         {active ? <span className="ed-voiceover-time">{shortDuration(seconds)}</span> : null}

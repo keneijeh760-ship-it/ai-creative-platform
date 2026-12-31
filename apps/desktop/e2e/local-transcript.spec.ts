@@ -72,28 +72,41 @@ test('words are written down, cut out of the video, found again, and made into s
   const length = (clips: ReturnType<typeof allClips>) => Math.max(...clips.map((clip) => seconds(clip.start) + seconds(clip.duration)));
   expect(length(allClips(cut))).toBeLessThan(70);
 
-  // The words are gone from the exported file too. Listening again is not exact, so most words must agree.
+  // The words are gone from the exported file too, and those next to them are not. Listening again is not exact.
   const heard = async (name: string) => {
     const target = join(dir, `${name}.mp4`);
     await exportTimeline(app, page, projectId, target);
     await chooseFiles(app, [target]);
     const file = (await bridge(page, 'importLocalProjectMedia', projectId)).find((asset) => asset.fileName === `${name}.mp4`)!;
-    return (await listenTo(projectId, file.id)).map((word) => word.text);
+    return (await listenTo(projectId, file.id)).map((word) => plain(word.text));
   };
   const exported = await heard('exported');
-  console.log('cut out:', all.slice(8, 15).join(' '), '| kept:', kept.slice(6, 14).join(' '), '| in the file:', exported.slice(5, 16).join(' '));
-  const missing = [...new Set(kept.map(plain))].filter((word) => word && !exported.map(plain).includes(word));
-  console.log(`words of the text that are missing in the file: ${missing.length} of ${new Set(kept.map(plain)).size}: ${missing.join(' ')}`);
-  expect(missing.length).toBeLessThan(kept.length * 0.12);
+  const around = kept.slice(4, 16).map(plain);
+  const near = exported.slice(0, 22);
+  console.log('cut out:', all.slice(10, 13).join(' '), '| should be there:', around.join(' '), '| in the file:', near.join(' '));
+  expect(around.filter((word) => !near.includes(word)).length).toBeLessThanOrEqual(2);
+  expect(near.join(' ')).not.toContain(all.slice(10, 13).map(plain).join(' '));
 
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(words()).toHaveCount(all.length);
   expect((await content()).composition).toEqual(before.composition);
 
+  // The um and uh can go in one step, except the first.
+  const list = panel().getByRole('list', { name: 'Um, uh and the like' });
+  const fillers = await list.getByRole('listitem').count();
+  expect(fillers).toBeGreaterThan(3);
+  await list.getByRole('checkbox').first().uncheck();
+  await panel().getByRole('button', { name: 'Cut out: Um, uh and the like' }).click();
+  await expect(words()).toHaveCount(all.length - fillers + 1);
+  await expect(list.getByRole('listitem')).toHaveCount(1);
+  await shot('fillers');
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(words()).toHaveCount(all.length);
+
   // A word that is only in the part of the file that is not on the timeline opens the file there.
   const spoken = await listenTo(projectId, assets[0]!.id);
   const onTimeline = new Set(all.map(plain));
-  const later = spoken.find((word) => word.startSeconds > 72 && plain(word.text).length > 4 && !onTimeline.has(plain(word.text)) && !exported.map(plain).includes(plain(word.text)))!;
+  const later = spoken.find((word) => word.startSeconds > 72 && plain(word.text).length > 4 && !onTimeline.has(plain(word.text)) && !exported.includes(plain(word.text)))!;
   const search = panel().getByRole('searchbox', { name: 'Find what was said' });
   await search.fill(all[20]!);
   await panel().getByRole('list', { name: 'Places where it is said' }).getByRole('button').first().click();
@@ -118,4 +131,19 @@ test('words are written down, cut out of the video, found again, and made into s
   expect(length(allClips(short))).toBeLessThanOrEqual(60.1);
   expect(short.composition.height).toBeGreaterThan(short.composition.width);
   expect((await content()).composition).toEqual(before.composition);
+
+  // Captions leave the um out, and their key words get one color in one step.
+  await page.getByRole('button', { name: 'Captions', exact: true }).click();
+  const captions = page.getByRole('region', { name: 'Captions', exact: true });
+  await captions.getByRole('button', { name: 'Make captions' }).click();
+  await expect(captions.getByText(/^Added \d+ captions? to 1 clip\./)).toBeVisible({ timeout: 300_000 });
+  const cues = async () => allClips(await content()).flatMap((clip) => clip.effects?.captions?.cues ?? []);
+  expect((await cues()).map((cue) => cue.text).join(' ')).not.toMatch(/\b(um|uh)\b/i);
+  await captions.getByRole('button', { name: 'Color key words' }).click();
+  await expect(captions.getByText(/^Key words are colored/)).toBeVisible();
+  const colored = (await cues()).filter((cue) => cue.marks);
+  expect(colored.length).toBeGreaterThan(0);
+  await shot('key-words');
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(async () => (await cues()).some((cue) => cue.marks)).toBe(false);
 });

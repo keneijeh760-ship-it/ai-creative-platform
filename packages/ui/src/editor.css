@@ -2882,7 +2882,7 @@ button.as-chip:hover {
   aspect-ratio: 240 / 96;
   overflow: visible;
   border-radius: 6px;
-  background: var(--surface-2, rgb(127 127 127 / 0.12));
+  background: rgb(127 127 127 / 0.12);
   touch-action: none;
   cursor: move;
 }

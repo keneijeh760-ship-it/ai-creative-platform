@@ -279,6 +279,8 @@ export function useLocalEditor(projectId: string) {
             clips: clips.map((clip) => ({ clipId: clip.id, effects: normaliseEffects({ ...clip.effects, audio: { ...clip.effects?.audio, gainDb: -40 } }) })),
           });
         }),
+      /** After something outside of these commands added media. */
+      refreshMedia: refresh,
       addMusicTrack: () => edit(() => platform.addLocalTrack!(projectId, { kind: 'AUDIO', name: 'Music' })),
       addVoiceTrack: () => edit(() => platform.addLocalTrack!(projectId, { kind: 'AUDIO', name: 'Voiceover' })),
       renameTrack: (trackId: string, name: string) =>

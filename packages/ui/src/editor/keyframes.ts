@@ -1,4 +1,5 @@
 import type { ClipEffects, ClipKeyframe, ClipLayout, ClipTransform } from '@acp/contracts';
+import { DEFAULT_MOVE_SECONDS } from '../../../media-local/src/moves';
 import { layoutAt } from '../../../media-local/src/visual-effects';
 
 /** A key this close to the playhead is the one being changed. Half a frame at 30 frames a second. */
@@ -36,4 +37,15 @@ export function withoutKey(effects: ClipEffects, seconds: number): ClipEffects {
 
 export function withoutKeys({ keyframes, ...effects }: ClipEffects, seconds: number): ClipEffects {
   return effects.layout ? { ...effects, layout: layoutAt(effects.layout, keyframes, seconds) } : effects;
+}
+
+/** Gives a clip a way to come in, go out or keep moving, or takes it away. A clip that fills the frame becomes a picture on top that looks the same. */
+export function withMove(effects: ClipEffects, part: 'in' | 'out' | 'loop', id: string | null): ClipEffects {
+  const { [part]: before, ...others } = effects.moves ?? {};
+  if (!id) {
+    const { moves: _moves, ...rest } = effects;
+    return Object.keys(others).length > 0 ? { ...rest, moves: others } : rest;
+  }
+  const seconds = typeof before === 'object' ? before.seconds : DEFAULT_MOVE_SECONDS;
+  return { ...effects, layout: effects.layout ?? fullFrameLayout(effects.transform), moves: { ...others, [part]: part === 'loop' ? id : { id, seconds } } };
 }

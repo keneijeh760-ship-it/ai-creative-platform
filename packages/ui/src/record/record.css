@@ -1,5 +1,5 @@
 /* The window for filming with the camera or recording the screen. */
-.rec-dialog {
+.modal.rec-dialog {
   width: min(1120px, 96vw);
   max-height: 94vh;
 }

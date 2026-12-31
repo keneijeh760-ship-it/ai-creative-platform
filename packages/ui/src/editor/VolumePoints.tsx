@@ -2,13 +2,19 @@ import type { ClipView } from '@acp/contracts';
 import { type PointerEvent, useState } from 'react';
 import { LEAST_POINT_DB, MAX_VOLUME_POINTS, MOST_POINT_DB, pointsDb, type VolumePoint } from '../../../media-local/src/volume-shape';
 import { Button } from '../components/primitives';
-import { clipEnd, clipStart, timecode } from './composition';
+import { clipEnd, clipStart } from './composition';
 import { Section, SliderField } from './Inspector';
 import { type PlaybackClock, useAtPlayhead } from './playback';
 import type { LocalEditorCommands } from './useLocalEditor';
 
 /** Closer than this is the same moment. */
 const APART = 0.05;
+/** Short, so the slider next to it keeps its room. */
+const moment = (seconds: number) => {
+  const minutes = Math.floor(seconds / 60 + 1e-6);
+  const rest = Math.max(0, seconds - minutes * 60).toFixed(2);
+  return minutes > 0 ? `${minutes}:${rest.padStart(5, '0')}` : `${rest} s`;
+};
 const RANGE = MOST_POINT_DB - LEAST_POINT_DB;
 
 /** With a point at this moment. It starts at the volume that was there, so adding it changes nothing. */
@@ -29,14 +35,12 @@ export function movePoint(points: readonly VolumePoint[], index: number, to: Vol
 export function VolumePointFields({
   clip,
   points,
-  fps,
   clock,
   onPreview,
   onCommit,
 }: {
   clip: ClipView;
   points: readonly VolumePoint[];
-  fps: number;
   clock: PlaybackClock;
   onPreview: (points: VolumePoint[]) => void;
   onCommit: () => void;
@@ -60,7 +64,7 @@ export function VolumePointFields({
       {points.map((point, index) => {
         // After a trim, a point can lie outside of what is left.
         if (point.at > length + 1e-3) return null;
-        const at = timecode(start + point.at, fps);
+        const at = moment(start + point.at);
         return (
           <div key={point.at} className="ed-volume-point">
             <SliderField

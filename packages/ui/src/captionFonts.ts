@@ -1,3 +1,5 @@
+import { ownFonts } from '../../media-local/src/text-fonts';
+
 /** The fonts of `frame-layout`, for a page or a worker. FFmpeg reads the same files. Written out, so the build finds each file. */
 const FONTS = [
   { family: 'Montserrat Black', weight: '900', url: () => new URL('../../media-local/fonts/Montserrat-Black.ttf', import.meta.url).href },
@@ -32,6 +34,11 @@ const FONTS = [
   { family: 'ClipAide Emoji', weight: '400', url: () => new URL('../../media-local/fonts/ClipAideEmoji-Regular.ttf', import.meta.url).href },
 ];
 
+let ownFile: ((id: string) => Promise<Uint8Array<ArrayBuffer>>) | null = null;
+/** Where a page or a worker gets the font files of the user. */
+export const setOwnFontFiles = (read: typeof ownFile): void => void (ownFile = read);
+export const ownFontFile = (id: string): Promise<Uint8Array<ArrayBuffer>> => (ownFile ? ownFile(id) : Promise.reject(new Error('This font is not here.')));
+
 const loading = new WeakMap<FontFaceSet, Map<string, Promise<void>>>();
 
 /** Text must be measured with the real font, or lines break in other places. Each font loads once for a page or worker. */
@@ -42,10 +49,12 @@ export async function loadCaptionFonts(fonts: FontFaceSet, families: Iterable<st
   await Promise.all(
     [...new Set(families)].map((wanted) => {
       const font = FONTS.find(({ family }) => family === wanted);
-      if (!font) return undefined;
+      const own = font ? undefined : ownFonts().find(({ family }) => family === wanted);
+      if (!font && !own) return undefined;
       let ready = loads.get(wanted);
       if (!ready) {
-        ready = new FontFace(font.family, `url("${font.url()}")`, { weight: font.weight }).load().then((face) => void fonts.add(face));
+        const face = font ? Promise.resolve(new FontFace(font.family, `url("${font.url()}")`, { weight: font.weight })) : ownFontFile(own!.id).then((data) => new FontFace(own!.family, data, { weight: '400' }));
+        ready = face.then((found) => found.load()).then((found) => void fonts.add(found));
         // A failed download may be tried again.
         ready.catch(() => loads.delete(wanted));
         loads.set(wanted, ready);

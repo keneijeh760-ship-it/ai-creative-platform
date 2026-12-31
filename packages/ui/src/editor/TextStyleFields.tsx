@@ -1,13 +1,13 @@
 import type { TextStyle } from '@acp/contracts';
 import { type CSSProperties, useEffect, useId, useRef } from 'react';
-import { captionLayout, type CaptionStyle, drawnLook, TEXT_ANIMATIONS, textFont } from '../../../media-local/src/frame-layout';
+import { canCutOut,captionLayout, type CaptionStyle, drawnLook, TEXT_ANIMATIONS, textFont } from '../../../media-local/src/frame-layout';
 import { loadCaptionFonts } from '../captionFonts';
 import { useBrandColors, useBrandFonts } from '../project/useStyle';
 import { SliderField } from './Inspector';
 import { SWATCHES } from './textPresets';
 
 /** Loads the font of a sample when the sample comes into view, because all of them together are several megabytes. */
-export function useFontsInView<T extends HTMLElement>(): React.RefObject<T | null> {
+export function useFontsInView<T extends HTMLElement>(count = 0): React.RefObject<T | null> {
   const list = useRef<T>(null);
   useEffect(() => {
     const observer = new IntersectionObserver((entries) => {
@@ -16,7 +16,8 @@ export function useFontsInView<T extends HTMLElement>(): React.RefObject<T | nul
     });
     for (const node of list.current?.querySelectorAll('[data-family]') ?? []) observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+    // A font that is added gets a row of its own.
+  }, [count]);
   return list;
 }
 
@@ -90,13 +91,13 @@ export function TextStyleFields({
   onCommit: () => void;
   children?: React.ReactNode;
 }) {
-  const fonts = useFontsInView<HTMLDivElement>();
   const choices = useBrandFonts();
+  const fonts = useFontsInView<HTMLDivElement>(choices.length);
   const id = useId();
   const layout = captionLayout(preset, FRAME, style);
   /** A control for something that is not drawn together with the rest is not shown. */
   const drawn = drawnLook(style);
-  const plain = !style.cutout && !style.curve;
+  const plain = !drawn.cutout && !style.curve;
   const set = (part: Partial<TextStyle>) => {
     const next: TextStyle = { ...style, ...part };
     for (const key of Object.keys(next) as (keyof TextStyle)[]) if (next[key] === undefined) delete next[key];
@@ -171,14 +172,16 @@ export function TextStyleFields({
       {style.cutout ? null : (
         <SliderField label="Bend" unit="°" min={-180} max={180} step={5} value={Math.round(style.curve ?? 0)} origin={0} onPreview={(value) => set({ curve: value === 0 ? undefined : value })} onCommit={onCommit} />
       )}
-      <label className="ed-check">
-        <input
-          type="checkbox"
-          checked={style.cutout ?? false}
-          onChange={(e) => setNow({ cutout: e.target.checked || undefined, curve: undefined, ...(e.target.checked && !style.box ? { box: { color: '#ffffff', opacity: 1 } } : {}) })}
-        />
-        Show the video through the letters
-      </label>
+      {style.cutout || canCutOut(style.font) ? (
+        <label className="ed-check">
+          <input
+            type="checkbox"
+            checked={style.cutout ?? false}
+            onChange={(e) => setNow({ cutout: e.target.checked || undefined, curve: undefined, ...(e.target.checked && !style.box ? { box: { color: '#ffffff', opacity: 1 } } : {}) })}
+          />
+          Show the video through the letters
+        </label>
+      ) : null}
       {plain ? (
         <label className="ed-check">
           <input type="checkbox" checked={layout.box !== null} onChange={(e) => setNow({ box: e.target.checked ? { color: '#111111', opacity: 0.85 } : undefined })} />

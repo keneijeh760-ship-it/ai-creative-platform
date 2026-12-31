@@ -32,8 +32,8 @@ test('copies, cuts, replaces, marks and groups clips, and the exported file play
     await wait(page, ['00:00:00:00', '00:00:02:00']);
     await page.keyboard.press('Control+c');
     await page.keyboard.press('End');
+    // Twice quickly: the second copy comes after the first.
     await page.keyboard.press('Control+v');
-    await wait(page, ['00:00:00:00', '00:00:02:00', '00:00:04:00']);
     await page.keyboard.press('Control+v');
     await wait(page, ['00:00:00:00', '00:00:02:00', '00:00:04:00', '00:00:06:00']);
     await at(page, '00:00:02:00').click();

@@ -1,4 +1,5 @@
 import type { TextTitle, TrackView } from '@acp/contracts';
+import { musicKey, type MusicTrack } from '../../../media-local/src/music';
 import type { SoundEffect } from '../../../media-local/src/sound-effects';
 import { type Sticker, stickerKey } from '../../../media-local/src/stickers';
 import type { LocalMediaAsset } from '../platform';

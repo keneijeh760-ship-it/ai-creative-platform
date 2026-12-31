@@ -5,6 +5,8 @@ import { cutoutOf } from '../../../../packages/media-local/src/cutout';
 import { type ExportOptions, exportExtension, forExport } from '../../../../packages/media-local/src/export-options';
 import { filesToListenTo } from '../../../../packages/media-local/src/volume-shape';
 import { CANCELLED, runTask } from '../engine/client';
+import { ownFonts } from '../../../../packages/media-local/src/text-fonts';
+import { ownFontFile } from '../../../../packages/ui/src/captionFonts';
 import { planRender } from '../engine/render-plan';
 import type { FrameRequest } from '../../../../packages/ui/src/project/types';
 import { openFolder, readStored, removeStored } from '../engine/storage';
@@ -104,6 +106,8 @@ export class Exporter {
       if (!hasAudio) silent.add(id);
     }
     plan.sounds = plan.sounds.filter((sound) => !silent.has(sound.assetId));
+    const own = ownFonts().filter((font) => plan.fonts.includes(font.family));
+    plan.ownFonts = await Promise.all(own.map(async (font) => ({ font, data: await ownFontFile(font.id) })));
     return { plan, files };
   }
 

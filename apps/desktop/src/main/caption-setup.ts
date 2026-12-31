@@ -17,7 +17,7 @@ export function registerCaptionIpc(
   { media, content, projects }: { media: LocalMediaStore; content: LocalProjectContentStore; projects: LocalProjectStore },
   assertTrusted: (event: IpcMainInvokeEvent) => void,
 ): void {
-  const jobs = new CaptionJobs({ media, content });
+  const jobs = new CaptionJobs({ media, content, isReady: () => speechStatus() });
   const handle = (channel: string, listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown): void =>
     ipcMain.handle(channel, async (event, ...args: unknown[]) => {
       try {

@@ -89,6 +89,15 @@ describe('copies with their own speed on the timeline', () => {
     assert.deepEqual(second.effects!.retimed, curve);
   });
 
+  it('keeps coming in on the first half of a split and going out on the second', async () => {
+    const { store, clipId } = await setup();
+    const move = { id: 'fade', seconds: 0.5 };
+    await store.setClipEffects(PROJECT, { clipId, effects: { layout: { x: 0.5, y: 0.5, scale: 0.5 }, moves: { in: move, out: move, loop: 'float' } } });
+    await store.splitClip(PROJECT, { clipId, at: at(2) });
+    const halves = (await store.open(PROJECT)).composition.tracks.flatMap((track) => track.clips).filter((item) => item.effects?.moves);
+    assert.deepEqual(halves.sort((a, b) => seconds(a.start) - seconds(b.start)).map((item) => item.effects!.moves), [{ in: move, loop: 'float' }, { out: move, loop: 'float' }]);
+  });
+
   it('refuses a copy of another piece, a missing file and broken settings, and other settings never touch it', async () => {
     const { store, time, clipId } = await setup();
     await assert.rejects(time({ clipId, copyId: null }), /no speed curve/);

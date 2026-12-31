@@ -42,6 +42,19 @@ We tried three models on four clips of 5 seconds at 720p: long loose hair, two p
 
 The model runs through MediaPipe's browser files, which were tested in Edge. The Windows app is built on the same browser engine, so the same code should work there, but it was not tried inside the app. Say in the interface that good light gives the best result.
 
+### Later, inside Electron
+
+Measured on 31 December 2026 in Electron 45.6.1, on the same busy laptop, with the large model and a page that had the security rules of the Windows app.
+
+| Rule for scripts | Result |
+| --- | --- |
+| `'self'` | WebAssembly is refused, so the model does not start |
+| `'self' 'wasm-unsafe-eval'`, graphics chip | Works, about 4 s for 1 second of video |
+| `'self' 'wasm-unsafe-eval'`, processor only | Works, about 30 s for 1 second of video |
+
+- MediaPipe sends usage records to Google. That code was removed from the copy in `packages/media-local/models/person`.
+- Long, tightly curled hair is still not tested. The free NASA clips we found show short, tight curls only.
+
 ### Licences
 
 | Part | Version | Licence |

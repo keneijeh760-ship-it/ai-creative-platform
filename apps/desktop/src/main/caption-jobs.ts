@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { clipSpeed, type ClipView, rationalToSeconds, type TrackView } from '@acp/contracts';
-import { isFiller, retimePart, SOUND_EFFECTS, soundFileName, speechStatus, toClipCaptions, TranscriberMissingError, type TranscriptWord } from '@acp/media-local';
+import { isFiller, retimePart, SOUND_EFFECTS, soundFileName, toClipCaptions, TranscriberMissingError, type TranscriptWord } from '@acp/media-local';
 import type { CaptionJobInput, CaptionJobView, SpokenFile } from '@acp/ui';
 import { userFacingError } from './ipc-validation';
 import type { LocalMediaStore } from './local-media';
@@ -17,7 +17,7 @@ interface Job {
 interface Options {
   media: Pick<LocalMediaStore, 'getTranscript'> & Partial<Pick<LocalMediaStore, 'readTranscript'>>;
   content: Pick<LocalProjectContentStore, 'open' | 'setCaptions'>;
-  isReady?: () => Promise<{ ready: boolean }>;
+  isReady: () => Promise<{ ready: boolean }>;
 }
 
 /** Captions belong to clips with a picture, because that is where they are drawn. */
@@ -84,7 +84,7 @@ export class CaptionJobs {
   }
 
   private async hear({ view, controller: { signal } }: Job, projectId: string, files: LocalContentAsset[]): Promise<Map<string, TranscriptWord[]>> {
-    if (!(await (this.options.isReady ?? speechStatus)()).ready) throw new TranscriberMissingError();
+    if (!(await this.options.isReady()).ready) throw new TranscriberMissingError();
     const total = files.reduce((sum, file) => sum + (file.durationSeconds ?? 1), 0) || 1;
     const words = new Map<string, TranscriptWord[]>();
     let heard = 0;
@@ -103,7 +103,7 @@ export class CaptionJobs {
 
   private async run(job: Job, projectId: string, input: CaptionJobInput): Promise<void> {
     const { view, controller: { signal } } = job;
-    if (!(await (this.options.isReady ?? speechStatus)()).ready) throw new TranscriberMissingError();
+    if (!(await this.options.isReady()).ready) throw new TranscriberMissingError();
     const before = await this.options.content.open(projectId);
     const found = spokenClips(before, input.clipIds);
     if (found.length === 0) throw new Error('There are no video clips to listen to.');

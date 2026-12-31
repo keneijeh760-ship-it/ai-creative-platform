@@ -187,7 +187,7 @@ export function applyFreeze(
     if (compareRational(inPoint, last) > 0) inPoint = compareRational(last, ZERO) > 0 ? last : ZERO;
   }
   // The look stays. Sound, words and what belongs to the start or the end of the clip do not.
-  const { captions: _captions, audio: _audio, transitionIn: _transition, fadeInSeconds: _in, fadeOutSeconds: _out, motion: _motion, retimed: _retimed, keyframes, ...look } = clip.effects ?? {};
+  const { captions: _captions, audio: _audio, transitionIn: _transition, fadeInSeconds: _in, fadeOutSeconds: _out, motion: _motion, moves: _moves, retimed: _retimed, keyframes, ...look } = clip.effects ?? {};
   const held = keyframes ? keyframeAt(keyframes, freezeAtSeconds - clip.start.numerator / clip.start.denominator) : null;
   const still: ClipView = {
     ...clip,

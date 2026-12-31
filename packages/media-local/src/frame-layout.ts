@@ -3,9 +3,9 @@
  * browser export must all give the same answer.
  */
 import { FONT_CHARACTERS } from './font-coverage';
-import { EMOJI_FONT, TEXT_FONTS, type TextFont } from './text-fonts';
+import { EMOJI_FONT, fontById, ownFonts, TEXT_FONTS, type TextFont } from './text-fonts';
 
-export { TEXT_FONTS, type TextFont };
+export { fontById, type OwnFont, ownFonts, setOwnFonts, TEXT_FONTS, type TextFont } from './text-fonts';
 
 export interface FrameSize {
   width: number;
@@ -174,11 +174,20 @@ export interface CaptionLayout {
   middle: { x: number; y: number } | null;
 }
 
+/** Some fonts of the user have letters in a form that the export cannot make holes of. */
+export const canCutOut = (id: string | undefined): boolean => {
+  const font = fontById(id);
+  return !font || !('outlines' in font) || font.outlines;
+};
+const withoutCutout = ({ cutout: _cutout, ...look }: TextLook): TextLook => look;
+
 /** Leaves out what cannot be drawn together with holes or with bent lines. */
 export function drawnLook(look: TextLook): TextLook {
   if (!look.cutout && !look.curve) return look;
-  const { cutout, curve, box, highlight, highlightBox: _box, gradient: _gradient, glow: _glow, angle, animation, ...rest } = look;
+  const { cutout: wanted, curve, box, highlight, highlightBox: _box, gradient: _gradient, glow: _glow, angle, animation, ...rest } = look;
   const still = { ...rest, ...(animation === 'fade' ? { animation } : {}) };
+  const cutout = wanted && canCutOut(look.font);
+  if (!cutout && !curve) return withoutCutout(look);
   if (cutout) return { ...still, cutout, ...(angle ? { angle } : {}), box: box ?? { color: '#ffffff', opacity: 1 } };
   return { ...still, curve, ...(highlight ? { highlight } : {}) };
 }
@@ -198,7 +207,7 @@ const VERTICAL_SIDE = 150;
 const NARROW_TEXT = 4 / 3;
 
 export function textFont(id: string | undefined, preset: CaptionStyle = 'hormozi_pop'): TextFont {
-  return TEXT_FONTS.find((font) => font.id === id) ?? TEXT_FONTS.find((font) => font.id === CAPTION_STYLES[preset].font)!;
+  return fontById(id) ?? TEXT_FONTS.find((font) => font.id === CAPTION_STYLES[preset].font)!;
 }
 
 export function captionLayout(preset: CaptionStyle, frame: FrameSize, stored: TextLook = {}): CaptionLayout {
@@ -407,9 +416,11 @@ export function wrapWords<Word>(words: readonly Word[], maxWidth: number, width:
 const covered = new Map<string, Set<number>>();
 function charactersOf(id: string): Set<number> {
   let found = covered.get(id);
+  const packed = FONT_CHARACTERS[id] ?? ownFonts().find((font) => font.id === id)?.characters;
+  if (!packed) return new Set();
   if (!found) {
     covered.set(id, (found = new Set()));
-    const parts = (FONT_CHARACTERS[id] ?? '').split(' ').map((part) => Number.parseInt(part, 36));
+    const parts = packed.split(' ').map((part) => Number.parseInt(part, 36));
     let at = 0;
     for (let i = 0; i + 1 < parts.length; i += 2) {
       at += parts[i]!;
@@ -456,9 +467,10 @@ export const runFontSize = (layout: CaptionLayout, font: TextFont) => (layout.fo
 
 /** One word in pieces that are each drawn with one font at one size. */
 export function wordRuns(layout: CaptionLayout, word: string, look: Omit<WordMark, 'from' | 'to'> = {}): { text: string; font: TextFont; size: number }[] {
-  return fontRuns(word, markedFont(look.font, layout.font)).map((run) => ({ ...run, size: runFontSize(layout, run.font) * (look.size ?? 1) }));
+  const font = layout.cutout && !canCutOut(look.font) ? layout.font : markedFont(look.font, layout.font);
+  return fontRuns(word, font).map((run) => ({ ...run, size: runFontSize(layout, run.font) * (look.size ?? 1) }));
 }
-const markedFont = (id: string | undefined, font: TextFont) => TEXT_FONTS.find((item) => item.id === id) ?? font;
+const markedFont = (id: string | undefined, font: TextFont) => fontById(id) ?? font;
 
 /**
  * Where the colour of a text begins and ends. It stays in place on the frame while the text moves, because FFmpeg cannot

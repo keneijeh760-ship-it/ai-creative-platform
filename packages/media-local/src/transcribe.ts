@@ -34,23 +34,45 @@ export async function speechStatus(env: NodeJS.ProcessEnv = process.env): Promis
   return { ready: (await findTranscriber(env)) !== null };
 }
 
+interface WhisperPiece {
+  text?: string;
+  offsets?: { from?: number; to?: number };
+  tokens?: { t_dtw?: number }[];
+}
+
+/** How late the times come that whisper reads from its attention, measured against speech with known word times. */
+const ALIGNED_LATE_SECONDS = 0.14;
+/** After a comma or a full stop the next word follows at once in fluent speech. Only a longer gap is a pause. */
+const PAUSE_SECONDS = 0.6;
+
+/** When a piece starts, in seconds: from the alignment in hundredths of a second where there is one, else from the guess of whisper. */
+function pieceStart({ offsets, tokens }: WhisperPiece): number {
+  const aligned = tokens?.find((token) => (token.t_dtw ?? -1) >= 0)?.t_dtw;
+  return aligned === undefined ? offsets!.from! / 1000 : Math.max(0, aligned / 100 - ALIGNED_LATE_SECONDS);
+}
+
 /** Pieces that start without a space belong to the word before them. Sounds such as [BLANK_AUDIO] are left out. */
 export function parseWhisperWords(json: unknown): TranscriptWord[] {
-  const pieces = (json as { transcription?: { text?: string; offsets?: { from?: number; to?: number } }[] } | null)?.transcription ?? [];
+  const pieces = ((json as { transcription?: WhisperPiece[] } | null)?.transcription ?? []).filter(
+    ({ text, offsets }) => text?.trim() && Number.isFinite(offsets?.from) && Number.isFinite(offsets?.to),
+  );
   const words: TranscriptWord[] = [];
   let inNote = false;
-  for (const { text = '', offsets } of pieces) {
+  for (const [i, piece] of pieces.entries()) {
+    const text = piece.text!;
     const plain = text.trim();
-    if (!plain || !Number.isFinite(offsets?.from) || !Number.isFinite(offsets?.to)) continue;
     if (/^[[(]/.test(plain)) inNote = true;
     if (inNote) {
       if (/[\])][.,]?$/.test(plain)) inNote = false;
       continue;
     }
-    const startSeconds = offsets!.from! / 1000;
-    const endSeconds = Math.max(startSeconds, offsets!.to! / 1000);
     const last = words.at(-1);
-    if (last && !/^\s/.test(text)) Object.assign(last, { text: last.text + plain, endSeconds });
+    const aligned = piece.tokens?.some((token) => (token.t_dtw ?? -1) >= 0) === true;
+    const startSeconds = Math.max(last?.startSeconds ?? 0, pieceStart(piece));
+    const next = pieces[i + 1];
+    const endSeconds = Math.max(startSeconds, aligned && next ? pieceStart(next) : piece.offsets!.to! / 1000);
+    if (last && aligned && /^\p{P}+$/u.test(text) && endSeconds - startSeconds >= PAUSE_SECONDS) Object.assign(last, { text: last.text + plain, endSeconds: Math.max(last.startSeconds, startSeconds) });
+    else if (last && !/^\s/.test(text)) Object.assign(last, { text: last.text + plain, endSeconds });
     else words.push({ text: plain, startSeconds, endSeconds });
   }
   return words;
@@ -59,6 +81,15 @@ export function parseWhisperWords(json: unknown): TranscriptWord[] {
 /** Whisper always listens to 30 seconds, which are 1500 steps. Skipping the empty rest makes a short request about twice as fast. */
 export function audioContext(seconds: number): number {
   return Math.min(1500, Math.max(512, Math.ceil(seconds * 50) + 200));
+}
+
+/** Without it whisper leaves these sounds out: of 135 in test speech it wrote none, and with it 110. */
+const FILLER_WORDS = 'Um, so, uh, I was, um, thinking, uh, you know. Er, hmm.';
+
+/** Measures when each word is said. Whisper needs to know its own size for that, which only the name of the file tells. */
+export function wordTimeOptions(model: string): string[] {
+  const size = /ggml-((?:tiny|base|small|medium)(?:\.en)?)(?:-q\w+)?\.bin$/.exec(model)?.[1];
+  return size ? ['-dtw', size, '-nfa', '-ojf'] : [];
 }
 
 /** Writes down what is said, on this computer. Nothing is uploaded. */
@@ -71,7 +102,7 @@ export async function transcribe(absolutePath: string, workDir: string, opts: { 
     const wav = join(dir, 'sound.wav');
     await runFfmpeg(['-y', '-i', absolutePath, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav], { signal: opts.signal });
     const out = join(dir, 'words');
-    const request = opts.prompt ? ['--prompt', opts.prompt, '-ac', String(audioContext((await fs.stat(wav)).size / 32_000))] : [];
+    const request = opts.prompt ? ['--prompt', opts.prompt, '-ac', String(audioContext((await fs.stat(wav)).size / 32_000))] : ['--prompt', FILLER_WORDS, '--carry-initial-prompt', ...wordTimeOptions(found.model)];
     await new Promise<void>((resolve, reject) => {
       const child = execFile(found.program, ['-m', found.model, '-f', wav, '-oj', '-of', out, '-ml', '1', '-np', '-pp', '-t', '4', ...request], { windowsHide: true, signal: opts.signal, maxBuffer: 16 * 1024 * 1024 }, (error) =>
         error ? reject(opts.signal?.aborted ? new Error('Cancelled') : new Error('The speech in this file could not be written down.')) : resolve(),

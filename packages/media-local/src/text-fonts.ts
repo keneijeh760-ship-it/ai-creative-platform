@@ -36,4 +36,28 @@ export const TEXT_FONTS = [
 ] as const;
 /** Draws emoji inside other text, so it is not in the list to choose from. Made by `scripts/make-emoji-font.py`. */
 export const EMOJI_FONT = { id: 'emoji', label: 'Emoji', family: 'ClipAide Emoji', file: 'ClipAideEmoji-Regular.ttf', weight: 400, ascent: 475 / 512, descent: 125 / 512, size: 0.85, like: 'andika' } as const;
-export type TextFont = (typeof TEXT_FONTS)[number] | typeof EMOJI_FONT;
+/** A font file of the user, checked by `own-font.ts`. */
+export interface OwnFont {
+  id: string;
+  label: string;
+  family: string;
+  /** Where the exporter finds it. */
+  file: string;
+  weight: 400;
+  ascent: number;
+  descent: number;
+  size: number;
+  like: 'montserrat';
+  /** Whether its letters can be cut out of a box. */
+  outlines: boolean;
+  /** Packed like `font-coverage.ts`. */
+  characters: string;
+}
+export type TextFont = (typeof TEXT_FONTS)[number] | typeof EMOJI_FONT | OwnFont;
+
+let own: readonly OwnFont[] = [];
+/** Every process that draws or measures text is told the fonts of the user once. An unknown font is drawn as the usual one. */
+export const setOwnFonts = (fonts: readonly OwnFont[]): void => void (own = fonts);
+export const ownFonts = (): readonly OwnFont[] => own;
+/** A font of the app or of the user. */
+export const fontById = (id: string | undefined): TextFont | undefined => TEXT_FONTS.find((font) => font.id === id) ?? own.find((font) => font.id === id);

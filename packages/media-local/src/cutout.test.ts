@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { cleanMask, CUTOUT_FRAME_BYTES, maskCovers, maskRate, maskSecond, timeLeft } from './cutout';
+import { cleanMask, CUTOUT_FRAME_BYTES, MASK_VALUES, maskCovers, maskRate, maskSecond, timeLeft } from './cutout';
 import { CutoutJob } from './cutout-file';
 import { runBinary, runFfmpeg } from './ffmpeg';
 
@@ -48,7 +48,7 @@ describe('the mask of a person', () => {
     }
     expect(seen).toEqual(Array.from({ length: 18 }, (_, i) => i + 10));
     await job.finish();
-    const { stdout } = await runBinary('ffmpeg', ['-v', 'error', '-i', target, '-vf', 'scale=1:1:in_range=tv:out_range=pc,format=gray', '-f', 'rawvideo', '-']);
+    const { stdout } = await runBinary('ffmpeg', ['-v', 'error', '-i', target, '-vf', `${MASK_VALUES},crop=1:1:128:128`, '-f', 'rawvideo', '-']);
     expect([...stdout].map((value) => Math.round(value / 8))).toEqual(seen);
   });
   it('leaves nothing behind when stopped', async () => {

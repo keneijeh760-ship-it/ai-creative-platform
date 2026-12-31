@@ -13,8 +13,8 @@ export interface Take {
   roles: RecordingRole[];
   pause(): void;
   resume(): void;
-  /** Ends the recording. `ended` settles when the last piece is written. */
-  stop(): void;
+  /** Ends the recording, with the reason when the person did not ask for it. `ended` settles when the last piece is written. */
+  stop(why?: string): void;
   /** What went wrong, or null. Whatever was written until then is kept. */
   ended: Promise<string | null>;
   seconds(): number;
@@ -22,6 +22,7 @@ export interface Take {
 
 /** VP8 goes first: it takes any size, and a window may change size while it is recorded. */
 const TYPES = ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
+export const DEVICE_GONE = 'The camera or microphone was disconnected.';
 /** What can be lost when the app or the computer stops. */
 const PIECE_MS = 1000;
 
@@ -35,6 +36,7 @@ export async function startTake(api: RecordingApi, projectId: string, sources: T
   await api.begin(projectId, id, parts);
 
   let problem: string | null = null;
+  let cut: string | null = null;
   let queue: Promise<unknown> = Promise.resolve();
   const recorders = sources.map(({ role, stream }) => {
     const { width = 1280, height = 720 } = stream.getVideoTracks()[0]!.getSettings();
@@ -62,13 +64,14 @@ export async function startTake(api: RecordingApi, projectId: string, sources: T
     if (since !== null) counted += performance.now() - since;
     since = null;
   };
-  function stop(): void {
+  function stop(why?: string): void {
+    if (why && since !== null) cut ??= why;
     hold();
     for (const recorder of recorders) if (recorder.state !== 'inactive') recorder.stop();
   }
   const ended = Promise.all(recorders.map((recorder) => new Promise<void>((done) => recorder.addEventListener('stop', () => done())))).then(async () => {
     await queue;
-    return problem;
+    return problem ?? cut;
   });
   try {
     for (const recorder of recorders) recorder.start(PIECE_MS);
@@ -79,7 +82,8 @@ export async function startTake(api: RecordingApi, projectId: string, sources: T
   }
   since = performance.now();
   // Unplugging the camera, or "Stop sharing" in the browser, ends the recording and keeps it.
-  for (const { stream } of sources) for (const track of stream.getTracks()) track.addEventListener('ended', stop);
+  for (const { role, stream } of sources)
+    for (const track of stream.getTracks()) track.addEventListener('ended', () => stop(role === 'camera' ? DEVICE_GONE : 'The screen or window is no longer shared.'));
   return {
     id,
     roles: sources.map(({ role }) => role),

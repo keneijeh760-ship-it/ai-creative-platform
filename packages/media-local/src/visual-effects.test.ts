@@ -314,6 +314,22 @@ describe('effects in the FFmpeg export', { timeout: 180_000 }, () => {
     near(middle!, BLUE);
   });
 
+  it('keeps a picture moving through a long clip, and brings it in and out', async () => {
+    const layout = { x: 0.5, y: 0.5, scale: 0.6 };
+    const file = await render('long-loop', [
+      { kind: 'VIDEO', clips: [clip('half', 0, 18, { layout, moves: { in: { id: 'left', seconds: 1 }, out: { id: 'fade', seconds: 1 }, loop: 'heartbeat' } })] },
+    ]);
+    const all = await framesOf(file);
+    const size = WIDTH * HEIGHT * 3;
+    const white = (frame: number) => all.subarray(frame * size, (frame + 1) * size).filter((value) => value > 128).length;
+    expect(all.length).toBe(540 * size);
+    // A beat is at 0.15 s of every round of 1.2 s.
+    const rest = white(36 * 5 + 30);
+    for (const round of [5, 13]) expect(white(36 * round + 4) / rest).toBeGreaterThan(1.12);
+    expect(white(36 * 13 + 30)).toBe(rest);
+    expect([white(0), white(539)]).toEqual([0, 0]);
+  });
+
   it('moves, resizes and fades a picture between its keyframes', async () => {
     const keys = [
       { at: 0.1, x: 0.2, y: 0.3, scale: 0.2, opacity: 0.2 },

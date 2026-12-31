@@ -87,6 +87,7 @@
   margin-bottom: 8px;
 }
 .style-colors,
+.style-fonts,
 .style-looks {
   margin: 0;
   padding: 0;
@@ -113,6 +114,18 @@
 }
 .style-colors span {
   flex: 1;
+}
+.style-fonts li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.style-fonts span {
+  flex: 1;
+  overflow: hidden;
+  font-size: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .style-add {
   display: flex;

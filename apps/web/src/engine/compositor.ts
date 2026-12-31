@@ -31,6 +31,7 @@ import {
   splitShift,
   vignetteStops,
 } from '../../../../packages/media-local/src/visual-effects';
+import { shownKeys } from '../../../../packages/media-local/src/moves';
 import { TONE_STEPS, toneTables, type ToneTables } from '../../../../packages/media-local/src/tone';
 import { colorMatrix, isNeutralColor } from '../../../../packages/ui/src/editor/composition';
 
@@ -243,7 +244,7 @@ export class Compositor {
   private layer({ cutout, picture, behind, effects, seconds, length, moves }: DrawnLayer): void {
     const { width, height } = this;
     let from = (this.own ??= surface(width, height, true));
-    const layout = effects?.layout && layoutAt(effects.layout, effects.keyframes, seconds);
+    const layout = effects?.layout && layoutAt(effects.layout, shownKeys(effects, length), seconds);
     from.clearRect(0, 0, width, height);
     if (!layout) {
       const { background } = effects ?? {};

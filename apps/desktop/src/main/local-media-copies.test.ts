@@ -56,6 +56,8 @@ it('makes small copies of large videos only while that is on, and leaves the ori
   await store.init();
   const [large] = await store.importPaths(PROJECT, files);
   assert.deepEqual(await store.smoothCopies(PROJECT, false), { ready: [], waiting: 0 });
+  await store.indexAsset(PROJECT, large!.id);
+  assert.equal(store.get(large!.id)!.indexStatus, 'ready');
   await assert.rejects(access(store.getCopyPath(large!.id)!), 'nothing is made while it is off');
 
   let state = await store.smoothCopies(PROJECT, true);

@@ -183,6 +183,9 @@ export async function changeSaved(
                 // `clip:2` is the file of the third clip.
                 const around = /^clip:(\d+)$/.exec(moved.effects?.background?.assetId ?? '');
                 if (around) moved.effects.background.assetId = sources[Number(around[1])];
+                // `file:mask.mp4` is media of the project that is on no track.
+                const mask = /^file:(.+)$/.exec(moved.effects?.cutout?.maskAssetId ?? '')?.[1];
+                if (mask) moved.effects.cutout.maskAssetId = content.assets.find((asset: { fileName: string }) => asset.fileName === mask).id;
                 pictures[wanted.track ?? 0].clips.push(moved);
               });
             }

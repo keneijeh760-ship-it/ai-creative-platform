@@ -3,6 +3,7 @@ import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
+import { textFont } from '@acp/media-local';
 import { LocalStyleStore, MAX_LOGO_BYTES, type StyleFiles } from './local-style';
 
 /** The kit in memory, as a host would keep it. */
@@ -15,8 +16,9 @@ function memory(first: string | null = null) {
       kept.aside.push(kept.kit!);
       kept.kit = null;
     },
-    writeLogo: async (key, data) => void kept.logos.set(key, data),
-    readLogo: async (key) => kept.logos.get(key)!,
+    writeFile: async (key, data) => void kept.logos.set(key, data),
+    readFile: async (key) => kept.logos.get(key)!,
+    pathOf: (key) => key,
   };
   return { kept, store: new LocalStyleStore(files) };
 }
@@ -102,5 +104,35 @@ describe('the brand', () => {
     assert.equal((await store.get()).logo, null);
     const aside = (await readdir(folder)).find((name) => name.includes('damaged'))!;
     assert.equal(await readFile(join(folder, aside), 'utf8'), 'broken');
+  });
+});
+
+describe('own fonts', () => {
+  const anton = async () => new Uint8Array(await readFile(new URL('../../../../packages/media-local/fonts/Anton-Regular.ttf', import.meta.url)));
+
+  it('are checked, kept, used and still there for projects after they are removed', async () => {
+    const { kept, store } = memory();
+    const { ownFonts } = await store.change({ type: 'addFont', data: await anton() });
+    const id = ownFonts[0]!.id;
+    assert.match(ownFonts[0]!.label, /Anton/);
+    assert.equal(textFont(id).family, id);
+    assert.ok((await store.font(id)).length > 10_000);
+    assert.deepEqual((await store.change({ type: 'setBrand', colors: [], fonts: [id] })).fonts, [id]);
+
+    const again = memory(kept.kit).store;
+    assert.equal((await again.get()).ownFonts[0]!.id, id);
+    const after = await store.change({ type: 'removeFont', id });
+    assert.deepEqual([after.fonts, after.ownFonts[0]!.removed], [[], true]);
+    assert.equal(textFont(id).family, id);
+    await assert.rejects(store.change({ type: 'setBrand', colors: [], fonts: [id] }), /from the list/);
+  });
+
+  it('are refused in plain words, and a wrong id reads no file', async () => {
+    const { store } = memory();
+    await assert.rejects(store.change({ type: 'addFont', data: png }), /TTF or OTF/);
+    await assert.rejects(store.change({ type: 'addFont', data: 'C:/font.ttf' }), /TTF or OTF/);
+    await assert.rejects(store.font('../my-style.json'), /not here/);
+    const odd = memory(JSON.stringify({ looks: [], colors: [], fonts: [], logo: null, ownFonts: [{ id: '../../x', label: 'x', characters: '' }] }));
+    assert.deepEqual((await odd.store.get()).ownFonts, []);
   });
 });

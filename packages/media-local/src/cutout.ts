@@ -1,4 +1,9 @@
-import type { ClipCutout, ClipEffects } from '@acp/contracts';
+/** Where the mask of a clip is, and which seconds of the source it covers. The stored format is in the contracts. */
+export interface ClipCutout {
+  maskAssetId: string;
+  startSeconds: number;
+  seconds: number;
+}
 
 /** The model sees and answers with squares of this size, whatever the shape of the video. */
 export const CUTOUT_SIZE = 256;
@@ -15,9 +20,12 @@ export interface CutoutPiece {
 }
 
 /** The cut-out that is really drawn. A clip that fills its track has nothing below it to show. */
-export function cutoutOf(effects: Pick<ClipEffects, 'cutout' | 'layout'> | null | undefined): ClipCutout | null {
+export function cutoutOf(effects: { cutout?: ClipCutout | undefined; layout?: object | undefined } | null | undefined): ClipCutout | null {
   return (effects?.layout && effects.cutout) || null;
 }
+
+/** Reads the stored brightness itself. Left to FFmpeg, the range is sometimes stretched twice, which hardens soft edges. */
+export const MASK_VALUES = "extractplanes=y,lut=y='clip((val-16)*255/219,0,255)'";
 
 /** Where to look in the mask. Before and after it, the nearest frame stays. */
 export function maskSecond({ startSeconds, seconds }: ClipCutout, sourceSecond: number): number {

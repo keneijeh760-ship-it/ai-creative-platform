@@ -15,6 +15,7 @@ export function createProjectBridge(invoke: (channel: string, ...args: unknown[]
     style: () => invoke(PROJECT_IPC.style) as Promise<StyleKit>,
     changeStyle: (change) => invoke(PROJECT_IPC.changeStyle, change) as Promise<StyleKit>,
     logo: () => invoke(PROJECT_IPC.logo) as Promise<Uint8Array<ArrayBuffer> | null>,
+    font: (id) => invoke(PROJECT_IPC.font, id) as Promise<Uint8Array<ArrayBuffer>>,
     placeLogo: async (projectId, corner) => parseLocalProjectContentView(await invoke(PROJECT_IPC.placeLogo, parseLocalProjectId(projectId), corner)),
   };
 }

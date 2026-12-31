@@ -19,6 +19,8 @@ export function registerProjectIpc(
 ): void {
   const folder = join(userData, 'style');
   const style = new LocalStyleStore(styleFiles(folder));
+  // An export by the assistant needs the fonts of the user before any window asks for them.
+  void style.get().catch(() => undefined);
   const handle = (channel: string, listener: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown): void =>
     ipcMain.handle(channel, async (event, ...args: unknown[]) => {
       try {
@@ -41,6 +43,7 @@ export function registerProjectIpc(
   );
   handle(PROJECT_IPC.style, () => style.get());
   handle(PROJECT_IPC.changeStyle, (_event, change) => style.change(change));
+  handle(PROJECT_IPC.font, (_event, id) => style.font(id));
   handle(PROJECT_IPC.logo, async () => (await style.logo())?.data ?? null);
   handle(PROJECT_IPC.placeLogo, async (_event, projectId, corner) => {
     const id = parseLocalProjectId(projectId);

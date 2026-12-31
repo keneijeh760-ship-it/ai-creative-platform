@@ -10,9 +10,10 @@ import { addToTimeline, createProject, exportVideo, ffmpeg, importFiles, openEdi
 const PICTURE = ['-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=20'];
 const FILM = ['-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-shortest'];
 const clipNamed = (page: Page, name: string) => timeline(page).locator(`.timeline-clip[aria-label^="${name}"]`);
+const openAudioTab = (page: Page) => page.getByRole('tab', { name: 'Audio', exact: true }).last().click();
 const openAudio = async (page: Page, name: string) => {
   await clipNamed(page, name).click();
-  await page.getByRole('tab', { name: 'Audio', exact: true }).last().click();
+  await openAudioTab(page);
 };
 
 /** How loud the 3 kHz tone is every tenth of a second, in dB. */
@@ -49,13 +50,14 @@ test('music gets quieter while somebody speaks and follows its volume points, th
 
   // Two points, set with the keyboard: level until second 1, 6 dB louder from second 2.
   const add = page.getByRole('button', { name: 'Add a point at the playhead' });
-  await seek(page, 30);
-  await add.click();
-  await page.locator('body').click({ position: { x: 2, y: 2 } });
-  await openAudio(page, 'music.wav');
-  await seek(page, 60);
-  await add.click();
-  const second = page.getByLabel(/^At 0?0:?.*02.*value in dB$/);
+  for (const frame of [30, 60]) {
+    // The arrow keys move the playhead while the clip has the focus, not one of the tabs.
+    await clipNamed(page, 'music.wav').click();
+    await seek(page, frame);
+    await openAudioTab(page);
+    await add.click();
+  }
+  const second = page.getByLabel('At 2.00 s value in dB');
   await second.fill('6');
   await second.press('Enter');
   await expect(timeline(page).locator('.tl-volume-point')).toHaveCount(2);
@@ -100,8 +102,8 @@ test('a separate recording is lined up with the video by its sound, and an unrel
   test.setTimeout(400_000);
   const dir = await workFolder();
   const scene = (seed: number) => `anoisesrc=d=30:c=pink:a=0.5:seed=${seed}:r=48000,volume='pow(abs(sin(3.1*t+${seed})*sin(0.13*t*t+t)),2)':eval=frame`;
-  // The camera starts at 2 s of the scene, further away and with noise. The recorder starts 3.3217 s later.
-  await ffmpeg(...PICTURE, '-f', 'lavfi', '-i', `${scene(4)},atrim=start=2:end=22,asetpts=PTS-STARTPTS,highpass=f=300,aecho=0.8:0.7:23|41|67:0.5|0.3|0.2,volume=0.3[a];anoisesrc=d=20:a=0.01:seed=9:r=48000[b];[a][b]amix=normalize=0`, ...FILM, join(dir, 'camera.mp4'));
+  // The camera starts at 2 s of the scene, further away and with noise (no amix here: it would shift the sound by itself). The recorder starts 3.3217 s later.
+  await ffmpeg(...PICTURE, '-f', 'lavfi', '-i', `${scene(4)},atrim=start=2:end=22,asetpts=PTS-STARTPTS,highpass=f=300,aecho=0.8:0.7:23|41|67:0.5|0.3|0.2,volume=0.3,aeval='val(0)+0.01*(random(0)-0.5)'`, ...FILM, join(dir, 'camera.mp4'));
   await ffmpeg('-f', 'lavfi', '-i', `${scene(4)},atrim=start=5.3217:end=17,asetpts=PTS-STARTPTS`, '-ar', '44100', join(dir, 'recorder.wav'));
   await ffmpeg('-f', 'lavfi', '-i', `${scene(21)},atrim=end=12`, join(dir, 'other.wav'));
   await openEditor(page);

@@ -35,8 +35,10 @@ test('a clip is corrected with one press, matched to another, and given a curve'
   await importFiles(page, [join(dir, 'dark.mp4'), join(dir, 'good.mp4')]);
   await addToTimeline(page, 'dark.mp4');
   await addToTimeline(page, 'good.mp4');
-  await timeline(page).getByRole('button', { name: /^dark\.mp4, starts at/ }).click();
+  await expect(page.getByText(/Saved in this browser/)).toBeVisible();
   await page.keyboard.press('Home');
+  await timeline(page).getByRole('button', { name: /^dark\.mp4, starts at/ }).click();
+  await expect(page.locator('.ed-inspector-title')).toContainText('dark.mp4');
   const exposure = page.getByRole('textbox', { name: /^Exposure value/ });
   const undo = page.getByRole('button', { name: 'Undo', exact: true });
   const shot = async (name: string) => {
@@ -46,10 +48,12 @@ test('a clip is corrected with one press, matched to another, and given a curve'
     await page.getByRole('button', { name: 'Correct automatically' }).click();
     await expect(page.getByText('Corrected. Fine-tune it below.')).toBeVisible({ timeout: 2000 });
   }).toPass({ timeout: 30_000 });
-  expect(Number(await exposure.inputValue())).toBeGreaterThan(0);
+  const contrast = page.getByRole('textbox', { name: 'Contrast value in percent', exact: true });
+  const lighter = async () => Number(await exposure.inputValue()) + Number(await contrast.inputValue()) - 100;
+  expect(await lighter()).toBeGreaterThan(5);
   await shot('corrected');
   await undo.click();
-  await expect(exposure).toHaveValue('0');
+  await expect.poll(lighter).toBe(0);
 
   await page.getByLabel('Clip to match').selectOption({ index: 1 });
   await page.getByRole('button', { name: 'Match its color' }).click();

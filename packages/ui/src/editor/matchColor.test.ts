@@ -26,6 +26,18 @@ describe('color correction', () => {
     expect(corrected(Array.from({ length: 300 }, () => 0.5))).toEqual({});
   });
 
+  it('does not take the warmth out of a warm scene that is lit well', () => {
+    const stops = [[16, 20, 24], [154, 122, 92], [232, 238, 244]];
+    const pixels = Array.from({ length: 144 }, (_, i) => {
+      const at = (i / 143) * 2;
+      const [from, to] = at < 1 ? [stops[0]!, stops[1]!] : [stops[1]!, stops[2]!];
+      return from.map((value, channel) => (value + (to[channel]! - value) * (at % 1)) / 255);
+    }).flat();
+    const { color, look } = corrected(pixels);
+    expect(Math.abs(look?.temperature ?? 0)).toBeLessThan(0.25);
+    expect(Math.abs((color?.saturation ?? 1) - 1)).toBeLessThan(0.2);
+  });
+
   it('brings two shots of one scene close together', () => {
     const [cold, warm] = [shot(0.7, 0.8, 1, 0.6), shot(1, 0.93, 0.8, 0.95)];
     const [far, near] = [cold, graded(cold, matched(cold, warm))].map((pixels) => pixels.reduce((sum, value, i) => sum + Math.abs(value - warm[i]!), 0) / pixels.length);

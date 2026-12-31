@@ -1,6 +1,7 @@
 import type { CompositionView, TextStyle, TextTitle } from '@acp/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/primitives';
+import { cutoutOf } from '../../../media-local/src/cutout';
 import { framesPerSecond } from './composition';
 import { IconButton } from './controls';
 import { SaveLook } from '../project/SaveLook';
@@ -55,6 +56,7 @@ export function TextInspector({
     live.set(null);
   }, [live, title, updateTitle]);
   const style = (next: TextStyle) => preview({ style: next });
+  const person = composition.tracks.some((track) => track.kind === 'VIDEO' && !track.muted && track.clips.some((clip) => cutoutOf(clip.effects)));
 
   return (
     <section className="ed-panel ed-inspector" aria-label="Text">
@@ -80,6 +82,12 @@ export function TextInspector({
         </Section>
         <Section title="Position">
           <PositionFields style={now.style ?? {}} onPreview={style} onCommit={() => void commit()} />
+          {person || title.behind ? (
+            <label className="ed-check">
+              <input type="checkbox" checked={title.behind ?? false} onChange={(e) => void updateTitle(title.id, { behind: e.target.checked || undefined })} />
+              Behind the person
+            </label>
+          ) : null}
         </Section>
         <Section title="Timing">
           <TimeField

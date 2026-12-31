@@ -1,16 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
-import { TEXT_FONTS } from '../../../media-local/src/text-fonts';
+import { fontById, setOwnFonts, TEXT_FONTS, type TextFont } from '../../../media-local/src/text-fonts';
+import { setOwnFontFiles } from '../captionFonts';
 import { useSession } from '../session';
 import type { StyleChange, StyleKit } from './types';
 
-const NOTHING: StyleKit = { looks: [], colors: [], fonts: [], logo: null };
+const NOTHING: StyleKit = { looks: [], colors: [], fonts: [], ownFonts: [], logo: null };
+
+/** The preview draws text with the fonts of the user from here on. */
+function known(kit: StyleKit): StyleKit {
+  setOwnFonts(kit.ownFonts.map(({ removed: _removed, ...font }) => ({ ...font, family: font.id, file: font.id, weight: 400, like: 'montserrat' })));
+  return kit;
+}
 const KEY = ['style-kit'];
 
 /** What the user keeps for all projects. Empty on a host that cannot keep it. */
 export function useStyleKit(): StyleKit {
   const { projectTools } = useSession().platform;
-  return useQuery({ queryKey: KEY, queryFn: () => projectTools!.style(), enabled: Boolean(projectTools) }).data ?? NOTHING;
+  return useQuery({ queryKey: KEY, queryFn: async () => {
+    setOwnFontFiles((id) => projectTools!.font(id));
+    return known(await projectTools!.style());
+  }, enabled: Boolean(projectTools) }).data ?? NOTHING;
 }
 
 export function useStyleChange() {
@@ -18,7 +28,7 @@ export function useStyleChange() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (change: StyleChange) => projectTools!.changeStyle(change),
-    onSuccess: (kit) => queryClient.setQueryData(KEY, kit),
+    onSuccess: (kit) => queryClient.setQueryData(KEY, known(kit)),
   });
 }
 
@@ -28,11 +38,11 @@ export function useBrandColors(others: readonly string[]): readonly string[] {
   return useMemo(() => [...colors, ...others.filter((color) => !colors.includes(color))], [colors, others]);
 }
 
-/** The fonts of the app, those of the brand first. */
-export function useBrandFonts(): readonly (typeof TEXT_FONTS)[number][] {
-  const { fonts } = useStyleKit();
+/** The fonts of the brand, those of the user, and then those of the app. */
+export function useBrandFonts(): readonly TextFont[] {
+  const { fonts, ownFonts } = useStyleKit();
   return useMemo(() => {
-    const own = fonts.flatMap((id) => TEXT_FONTS.filter((font) => font.id === id));
-    return [...own, ...TEXT_FONTS.filter((font) => !own.includes(font))];
-  }, [fonts]);
+    const ids = [...fonts, ...ownFonts.filter((font) => !font.removed).map((font) => font.id), ...TEXT_FONTS.map((font) => font.id)];
+    return [...new Set(ids)].flatMap((id) => fontById(id) ?? []);
+  }, [fonts, ownFonts]);
 }

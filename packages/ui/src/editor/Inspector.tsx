@@ -51,9 +51,13 @@ import type { LiveEffects } from './ProgramMonitor';
 import { BackgroundFields, CropFields } from './CropFields';
 import { HideFields } from './HideFields';
 import { KeepFace } from './KeepFace';
+import { PersonFields } from './PersonFields';
 import type { LocalEditorCommands } from './useLocalEditor';
 
 const DUCK_DB = -12;
+/** Stays as it was chosen while other clips are looked at. */
+let changeAll = false;
+
 type InspectorTab = 'video' | 'effects' | 'audio' | 'info';
 
 export const Inspector = memo(function Inspector({
@@ -167,6 +171,9 @@ function ClipInspector({
   const [tab, setTab] = useState<InspectorTab>(tabs[0]!.id);
   const [draft, setDraft] = useState<ClipEffects | null>(null);
   const draftRef = useRef<ClipEffects | null>(null);
+  const [together, setTogether] = useState(changeAll);
+  const togetherRef = useRef(together);
+  togetherRef.current = together;
   const effects = draft ?? clip.effects ?? {};
   const locked = track.locked;
   const { platform } = useSession();
@@ -186,13 +193,13 @@ function ClipInspector({
       if (!next) return;
       const stored = normaliseEffects(next);
       if (JSON.stringify(stored) !== JSON.stringify(normaliseEffects(clip.effects ?? {})))
-        await commands.setEffects(clip.id, stored);
+        await ((togetherRef.current && visuals.changeTogether(clip.id, clip.effects ?? {}, stored ?? {})) || commands.setEffects(clip.id, stored));
       if (draftRef.current !== next && draftRef.current !== null) return;
       draftRef.current = null;
       setDraft(null);
       live.set(null);
     },
-    [clip.effects, clip.id, commands, live],
+    [clip.effects, clip.id, commands, live, visuals],
   );
 
   useEffect(() => () => live.set(null), [live]);
@@ -255,7 +262,13 @@ function ClipInspector({
       >
         <InspectorTitle asset={asset} name={name} />
         {selectedCount > 1 ? (
-          <p className="ed-hint">{selectedCount} clips are selected. Changes here apply to this one only.</p>
+          <>
+            <label className="ed-check">
+              <input type="checkbox" checked={together} onChange={(e) => setTogether((changeAll = e.target.checked))} />
+              Change all {selectedCount} selected clips
+            </label>
+            <p className="ed-hint">{together ? 'Color, effects, fades and movement change on all of them. The rest changes on this one only.' : 'Changes here apply to this one only.'}</p>
+          </>
         ) : null}
         {locked ? (
           <p className="ed-hint">
@@ -338,6 +351,7 @@ function ClipInspector({
             {asset ? <CropFields key={`crop-${clip.id}`} clip={clip} asset={asset} effects={effects} onPreview={previewChange} onCommit={release} /> : null}
             {effects.layout ? null : <BackgroundFields assets={assets} effects={effects} onPreview={previewChange} onCommit={release} />}
             <LayoutFields effects={effects} onPreview={previewChange} onCommit={release} clock={visuals.clock} start={clipStart(clip)} length={clipEnd(clip) - clipStart(clip)} />
+            {asset ? <PersonFields key={`person-${clip.id}`} projectId={visuals.projectId} clip={clip} track={track} tracks={composition.tracks} asset={asset} commands={commands} /> : null}
             {asset ? <HideFields key={`hide-${clip.id}`} clip={clip} asset={asset} effects={effects} onPreview={previewChange} onCommit={release} /> : null}
             <ColorFix composition={composition} assets={assets} clip={clip} asset={asset} effects={effects} onPreview={previewChange} onCommit={release} />
             <LightFields effects={effects} onPreview={previewChange} onCommit={release} />
@@ -475,7 +489,6 @@ function ClipInspector({
             <VolumePointFields
               clip={clip}
               points={effects.audio?.points ?? []}
-              fps={framesPerSecond(composition)}
               clock={visuals.clock}
               onPreview={(points) => {
                 const { points: _before, ...audio } = base().audio ?? {};

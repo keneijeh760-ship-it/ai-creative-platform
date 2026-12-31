@@ -24,8 +24,9 @@ type Look = (region: Region) => Promise<Face[]>;
 /** The faces in these parts, each one once, as shares of the picture. */
 async function searchParts(look: Look, picture: FrameSize, regions: Region[]): Promise<Face[]> {
   const kept: Face[] = [];
-  for (const region of regions) {
-    for (const found of await look(region)) {
+  const answers = await Promise.all(regions.map(look));
+  for (const [i, region] of regions.entries()) {
+    for (const found of answers[i]!) {
       const face: Face = {
         x: (region.x + found.x * region.size) / picture.width,
         y: (region.y + found.y * region.size) / picture.height,
@@ -62,10 +63,10 @@ export async function searchFaces(look: Look, picture: FrameSize, last: Face | n
   return large.length > 0 || !deep ? large : searchParts(look, picture, squares(picture, short / 2));
 }
 
-/** Every face in one picture, for covering them: around the ones of the picture before, and always the whole picture too. */
-export function searchEveryFace(look: Look, picture: FrameSize, last: readonly Face[], deep: boolean): Promise<Face[]> {
+/** Every face in one picture, for covering them: around the ones that were there before, and for `whole` and `deep` also everywhere, the latter for small faces. */
+export function searchEveryFace(look: Look, picture: FrameSize, last: readonly Face[], whole: boolean, deep: boolean): Promise<Face[]> {
   const short = Math.min(picture.width, picture.height);
-  return searchParts(look, picture, [...last.map((face) => around(face, picture)), ...squares(picture, short), ...(deep ? squares(picture, short / 2) : [])]);
+  return searchParts(look, picture, [...last.map((face) => around(face, picture)), ...(whole || deep ? squares(picture, short) : []), ...(deep ? squares(picture, short / 2) : [])]);
 }
 
 export interface FaceMoment {

@@ -10,6 +10,7 @@ const MOST_LOOKS = 90;
 /** Looking for small faces takes long, so it stops after a few pictures without any. */
 const DEEP_LOOKS = 4;
 const OPEN_TIMEOUT_MS = 15_000;
+const MOST_WORKERS = 4;
 
 function when(target: HTMLElement, event: string, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -35,19 +36,21 @@ async function withPictures<T>(asset: LocalMediaAsset, signal: AbortSignal, work
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = FACE_PICTURE;
   const pen = canvas.getContext('2d', { willReadFrequently: true })!;
-  const worker = new Worker(new URL('./faces.worker.ts', import.meta.url), { type: 'module' });
+  const workers = Array.from({ length: Math.max(1, Math.min(MOST_WORKERS, Math.floor((navigator.hardwareConcurrency || 2) / 2))) }, () => new Worker(new URL('./faces.worker.ts', import.meta.url), { type: 'module' }));
   const waiting = new Map<number, { resolve: (faces: Face[]) => void; reject: (error: unknown) => void }>();
   const stop = (error: unknown) => {
     for (const { reject } of waiting.values()) reject(error);
     waiting.clear();
   };
-  worker.onmessage = ({ data }: MessageEvent<FaceAnswer>) => {
-    const ask = waiting.get(data.id);
-    waiting.delete(data.id);
-    if ('error' in data) ask?.reject(new Error(data.error));
-    else ask?.resolve(data.faces);
-  };
-  worker.onerror = () => stop(new Error('The face finder could not be started.'));
+  for (const worker of workers) {
+    worker.onmessage = ({ data }: MessageEvent<FaceAnswer>) => {
+      const ask = waiting.get(data.id);
+      waiting.delete(data.id);
+      if ('error' in data) ask?.reject(new Error(data.error));
+      else ask?.resolve(data.faces);
+    };
+    worker.onerror = () => stop(new Error('The face finder could not be started.'));
+  }
   const onAbort = () => stop(signal.reason);
   signal.addEventListener('abort', onAbort);
   const video = asset.kind === 'IMAGE' ? null : document.createElement('video');
@@ -92,13 +95,13 @@ async function withPictures<T>(asset: LocalMediaAsset, signal: AbortSignal, work
         const { data } = pen.getImageData(0, 0, FACE_PICTURE, FACE_PICTURE);
         return new Promise((resolve, reject) => {
           waiting.set(++asked, { resolve, reject });
-          worker.postMessage({ id: asked, pixels: data });
+          workers[asked % workers.length]!.postMessage({ id: asked, pixels: data });
         });
       },
     });
   } finally {
     signal.removeEventListener('abort', onAbort);
-    worker.terminate();
+    for (const worker of workers) worker.terminate();
     video?.removeAttribute('src');
     video?.load();
   }
@@ -134,8 +137,14 @@ export function findFaces(
 /** Often enough that a face cannot get far between two looks. */
 const COVER_LOOKS_PER_SECOND = 6;
 const MOST_COVER_LOOKS = 1200;
-/** Looking for small faces takes long, so it is done once a second, and whenever a face was just lost. */
-const DEEP_EVERY = 6;
+/**
+ * Every look checks where the faces were. The whole picture is searched twice a second, and for small faces, which takes
+ * long, every two seconds or when a face was just lost. A face that is found later than it came in is covered from the start.
+ */
+const WHOLE_EVERY = 3;
+const DEEP_EVERY = 12;
+/** A lost face is looked for in the same place for two seconds. */
+const MISSED_LOOKS = 12;
 /** Also a little before and after the clip, for transitions and small trims. */
 const SPARE_SECONDS = 1;
 
@@ -148,14 +157,15 @@ export function findEveryFace(asset: LocalMediaAsset, from: number, to: number, 
     const count = still ? 1 : Math.max(2, Math.ceil((end - start) * COVER_LOOKS_PER_SECOND) + 1);
     if (count > MOST_COVER_LOOKS) throw new Error('This clip is too long to look through in one go. Split it into parts of less than three minutes, and cover the faces in each part.');
     const looks: FaceLook[] = [];
-    let last: Face[] = [];
-    let lost = false;
+    let known: { face: Face; missed: number }[] = [];
     for (let i = 0; i < count; i++) {
       const at = count === 1 ? start : start + (i * (end - start)) / (count - 1);
       await seek(at);
-      const faces = await searchEveryFace(look, size, last, lost || i % DEEP_EVERY === 0);
-      lost = faces.length < last.length;
-      last = faces;
+      const missing = known.filter(({ missed }) => missed > 0);
+      const faces = await searchEveryFace(look, size, known.map(({ face }) => face), missing.length > 0 || i % WHOLE_EVERY === 0, i % DEEP_EVERY === 0 || missing.some(({ missed }) => missed === 1));
+      const near = (one: Face, other: Face) => Math.abs(one.x - other.x) < one.width * 1.5 && Math.abs(one.y - other.y) < one.height * 1.5;
+      const gone = known.filter(({ face }) => !faces.some((found) => near(face, found))).map(({ face, missed }) => ({ face, missed: missed + 1 }));
+      known = [...faces.map((face) => ({ face, missed: 0 })), ...gone.filter(({ missed }) => missed <= MISSED_LOOKS)];
       looks.push({ at, faces });
       onProgress((i + 1) / count);
     }

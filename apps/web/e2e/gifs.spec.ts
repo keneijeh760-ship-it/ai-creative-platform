@@ -21,10 +21,10 @@ test('moving GIFs look the same in all three places', async ({ page }) => {
       'grey.mp4': ['-f', 'lavfi', '-i', 'color=0x808080:size=1280x720:rate=30:duration=2', '-vf', 'scale=out_color_matrix=bt709', ...BT709],
     },
     clips: [
-      { file: 'uneven.gif', startSeconds: 0, seconds: 2, effects: { sourceKind: 'IMAGE' } },
-      { file: 'one.gif', startSeconds: 2, seconds: 1, effects: { sourceKind: 'IMAGE' } },
+      { file: 'uneven.gif', startSeconds: 0, seconds: 2 },
+      { file: 'one.gif', startSeconds: 2, seconds: 1 },
       { file: 'grey.mp4', startSeconds: 3, seconds: 2 },
-      { file: 'clear.gif', onTop: true, startSeconds: 3, seconds: 2, effects: { sourceKind: 'IMAGE', layout: { x: 0.5, y: 0.5, scale: 0.8 } } },
+      { file: 'clear.gif', onTop: true, startSeconds: 3, seconds: 2, effects: { layout: { x: 0.5, y: 0.5, scale: 0.8 } } },
     ],
     frames: [1, 4, 16, 19, 24, 27, 40, 75, 92, 100, 112, 116, 130],
     whole: true,

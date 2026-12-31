@@ -50,5 +50,8 @@ test('keeps the size and frame rate of the project by default', async ({ page })
   await importFiles(page, [film]);
   await addToTimeline(page, 'film.mp4');
   await exportVideo(page, join(dir, 'default.mp4'));
-  expect((await probe(join(dir, 'default.mp4'))).video).toMatchObject({ width: 1920, height: 1080, frames: 60 });
+  const { video } = await probe(join(dir, 'default.mp4'));
+  expect(video).toMatchObject({ width: 1920, height: 1080, rate: '30/1' });
+  // The sound of the file ends a moment after its picture, so the last picture may be held for one frame more.
+  expect([60, 61]).toContain(video!.frames);
 });

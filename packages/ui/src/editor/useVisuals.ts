@@ -7,6 +7,8 @@ import { withLook, withTextStyle } from '../project/savedLooks';
 import type { LogoCorner, SavedLook } from '../project/types';
 import { clipEnd, clipStart, framesPerSecond, normaliseEffects, type PlaybackPlan, toTime, visibleLayers } from './composition';
 import type { Filled } from './fillTemplates';
+import { withMove } from './keyframes';
+import { sharedChange } from './manyClips';
 import { gridActions } from './photoGrid';
 import type { PlaybackClock } from './playback';
 import { type Template, templateChange } from './templates';
@@ -104,6 +106,22 @@ export function useVisuals({
   const setMotion = useCallback(
     (id: string | null, scope: Scope) => change(pool(scope), ({ motion: _motion, ...effects }) => (id ? { ...effects, motion: id } : effects)),
     [change, pool],
+  );
+  const setMove = useCallback((part: 'in' | 'out' | 'loop', id: string | null) => change(chosen(), (effects) => withMove(effects, part, id)), [change, chosen]);
+  /** What was changed on one clip, for every selected one, as one undo step. False when it belongs to that clip only. */
+  const changeTogether = useCallback(
+    (clipId: string, before: ClipEffects, after: ClipEffects): false | Promise<unknown> => {
+      const edit = sharedChange(before, after);
+      const ids = new Set(selected.map(({ clip }) => clip.id));
+      if (!edit || ids.size < 2 || !ids.has(clipId)) return false;
+      return commands.setVisuals((now) => ({
+        clips: now.tracks
+          .flatMap((track) => track.clips)
+          .filter((clip) => ids.has(clip.id))
+          .map((clip) => ({ clipId: clip.id, effects: clip.id === clipId ? normaliseEffects(after) : normaliseEffects(edit(clip.effects ?? {})) })),
+      }));
+    },
+    [commands, selected],
   );
   const toggleEffect = useCallback(
     (id: VideoEffectId) => {
@@ -231,7 +249,7 @@ export function useVisuals({
   );
 
   return useMemo(
-    () => ({ projectId, composition, applyFilled, clock, shown: selected[0]?.clip ?? null, setFilter, setTransition, setMotion, toggleEffect, setSpeed, holdFrame, applyTemplate, applyLook, placeLogo, copyEffects, pasteEffects, canPaste: copied !== null, titles, title, selectTitle, addTitle, addGrid, updateTitle, removeTitle, copyTitle }),
-    [projectId, composition, applyFilled, addTitle, addGrid, clock, copied, holdFrame, setSpeed, copyEffects, pasteEffects, copyTitle, removeTitle, selectTitle, selected, setFilter, setMotion, setTransition, title, titles, toggleEffect, updateTitle, applyTemplate, applyLook, placeLogo],
+    () => ({ projectId, composition, applyFilled, clock, shown: selected[0]?.clip ?? null, setFilter, setTransition, setMotion, setMove, changeTogether, toggleEffect, setSpeed, holdFrame, applyTemplate, applyLook, placeLogo, copyEffects, pasteEffects, canPaste: copied !== null, titles, title, selectTitle, addTitle, addGrid, updateTitle, removeTitle, copyTitle }),
+    [projectId, composition, applyFilled, addTitle, addGrid, clock, copied, holdFrame, setSpeed, copyEffects, pasteEffects, copyTitle, removeTitle, selectTitle, selected, setFilter, setMotion, setMove, changeTogether, setTransition, title, titles, toggleEffect, updateTitle, applyTemplate, applyLook, placeLogo],
   );
 }

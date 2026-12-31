@@ -1,5 +1,5 @@
 import { type Background, backgroundFile, type Crop, cropBox } from './crop';
-import { cutoutOf } from './cutout';
+import { cutoutOf, MASK_VALUES } from './cutout';
 import { type Hide, hideSecond } from './hide';
 import { hideChains, hideSettings } from './hide-ffmpeg';
 import { hasShape, type Stretch, shapeSamples, speechWindows, type VolumePoint } from './volume-shape';
@@ -59,6 +59,7 @@ import {
   type Transition,
   transitionOf,
 } from './visual-effects';
+import { type ClipMovesLike, shownKeys } from './moves';
 
 export interface CompositionClipTransform {
   scale: number;
@@ -135,6 +136,8 @@ export interface CompositionClipSnapshot {
   layout?: CompositionClipLayout | null;
   /** These three are for a picture on top. */
   keyframes?: Keyframe[] | null;
+  /** How a picture on top comes in, goes out and keeps moving. */
+  moves?: ClipMovesLike | null;
   blend?: string | null;
   mask?: { id: string; x: number; y: number; size: number; feather?: number; invert?: boolean } | null;
   /** Seconds of the source in one second of the timeline. 1 when left out, and 0 for a held frame. */
@@ -452,12 +455,18 @@ function heldLead(clip: CompositionClipSnapshot, rate: FrameRate): number {
 /** A value of the keyframes as an FFmpeg expression, from `elapsed` frames into the clip. */
 function keyedValue(keys: readonly Keyframe[], value: 'x' | 'y' | 'scale', elapsed: number, rate: FrameRate): string {
   const frame = (key: Keyframe) => (key.at * rate.numerator) / rate.denominator - elapsed;
-  const steps = keys.slice(1).flatMap((key, i) => {
-    const before = keys[i]!;
-    const change = key[value] - before[value];
-    return change === 0 ? [] : [`${change.toFixed(6)}*clip((${frameNow(rate)}-${frame(before).toFixed(4)})/${(frame(key) - frame(before)).toFixed(4)},0,1)`];
-  });
-  return `(${[keys[0]![value].toFixed(6), ...steps].join('+')})`;
+  // Halved again and again, because FFmpeg refuses a sum of about a hundred parts.
+  const between = (first: number, last: number): string => {
+    const before = keys[first]!;
+    const key = keys[last]!;
+    if (keys.slice(first, last + 1).every((other) => other[value] === before[value])) return before[value].toFixed(6);
+    if (last - first > 1) {
+      const middle = (first + last) >> 1;
+      return `if(lt(${frameNow(rate)},${frame(keys[middle]!).toFixed(4)}),${between(first, middle)},${between(middle, last)})`;
+    }
+    return `(${before[value].toFixed(6)}+${(key[value] - before[value]).toFixed(6)}*clip((${frameNow(rate)}-${frame(before).toFixed(4)})/${(frame(key) - frame(before)).toFixed(4)},0,1))`;
+  };
+  return between(0, keys.length - 1);
 }
 
 /** Files with a value for every frame, because the filter that sets opacity takes no expression. */
@@ -678,7 +687,7 @@ function pictureChain(input: number, source: PlannedSource, window: FrameWindow,
       const moments = [
         ...(speed === 1 ? [`setpts=PTS+${wait}/TB`, grid] : [`setpts=PTS/${speed || 1}+(${wait}-0.002)/TB`, `${grid}:round=up`]),
         ...(speed === 0 ? ['tpad=stop_mode=clone:stop=-1', `trim=start_frame=${held}:end_frame=${held + 1}`, 'setpts=0'] : []),
-        ...['tpad=stop_mode=clone:stop=-1', `trim=end_frame=${frames}`, 'scale=in_range=tv:out_range=pc,format=gray'],
+        ...['tpad=stop_mode=clone:stop=-1', `trim=end_frame=${frames}`, MASK_VALUES],
       ];
       if (clip.crop && clip.pictureSize) {
         const { x, y, width: w, height: h } = cropBox(clip.pictureSize, clip.crop);
@@ -1090,6 +1099,8 @@ export async function compileComposition(input: CompileCompositionInput): Promis
   if (clips.length === 0) throw new Error('The composition has no clips to render');
   for (const clip of clips) {
     clip.cutout = clip.sourceKind === 'VIDEO' ? cutoutOf({ cutout: clip.cutout ?? undefined, layout: clip.layout ?? undefined }) : null;
+    // From here on the moves are keyframes like any other.
+    clip.keyframes = [...(shownKeys(clip, clip.durationSeconds) ?? [])];
     // A border or shadow would show where the frame was, and not go round the person.
     if (clip.cutout) clip.frame = null;
     for (const id of [clip.assetId, clip.audio?.cleanAssetId, clip.cutout?.maskAssetId, backgroundFile(clip)]) if (id && !input.paths[id]) throw new Error(`Media is offline for asset ${id}`);

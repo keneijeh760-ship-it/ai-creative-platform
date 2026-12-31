@@ -26,6 +26,9 @@ export class CutoutJob {
   private read = 0;
   private written = 0;
   private stopped = false;
+  /** What was read after the last group. */
+  private rest: Buffer = Buffer.alloc(0);
+  private readonly pictures: AsyncIterator<Buffer>;
 
   private constructor(
     private readonly target: string,
@@ -36,6 +39,7 @@ export class CutoutJob {
   ) {
     this.frames = maskFrames(seconds, fps);
     encoder.child.stdout.resume();
+    this.pictures = source.child.stdout[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
   }
 
   static async open(path: string, target: string, { startSeconds, seconds, fps }: { startSeconds: number; seconds: number; fps: number }): Promise<CutoutJob> {
@@ -63,24 +67,23 @@ export class CutoutJob {
     const count = Math.min(CUTOUT_GROUP, this.frames - this.read);
     if (count <= 0) return null;
     const bytes = count * CUTOUT_FRAME_BYTES * 4;
-    const { stdout } = this.source.child;
-    let data: Buffer | null;
-    while ((data = stdout.read(bytes) as Buffer | null) === null) {
-      if (this.stopped) throw new FfmpegCancelledError();
-      if (stdout.readableEnded || stdout.destroyed) break;
-      await new Promise<void>((go) => {
-        const wake = () => {
-          for (const name of ['readable', 'end', 'close', 'error']) stdout.off(name, wake);
-          go();
-        };
-        for (const name of ['readable', 'end', 'close', 'error']) stdout.on(name, wake);
-      });
+    const parts: Buffer[] = [this.rest];
+    let size = this.rest.length;
+    while (size < bytes) {
+      // Stopping closes the stream in the middle, which is reported as an error.
+      const part = await this.pictures.next().catch(() => null);
+      if (!part || part.done) break;
+      parts.push(part.value);
+      size += part.value.length;
     }
     if (this.stopped) throw new FfmpegCancelledError();
-    if (data?.length !== bytes) {
+    if (size < bytes) {
       await this.source.over;
       throw new Error('A part of this video could not be read.');
     }
+    const all = Buffer.concat(parts);
+    this.rest = all.subarray(bytes);
+    const data = all.subarray(0, bytes);
     this.read += count;
     return data;
   }
@@ -104,13 +107,18 @@ export class CutoutJob {
     }
     if (this.stopped) throw new FfmpegCancelledError();
     this.source.child.kill('SIGKILL');
+    this.source.child.stdout.destroy();
     await fs.rename(`${this.target}.part`, this.target);
     return this.target;
   }
 
   async stop(): Promise<void> {
     this.stopped = true;
-    for (const { child } of [this.source, this.encoder]) child.kill('SIGKILL');
+    for (const { child } of [this.source, this.encoder]) {
+      child.kill('SIGKILL');
+      // Pictures that nobody reads any more would keep the program from being reported as closed.
+      child.stdout.destroy();
+    }
     await Promise.allSettled([this.source.over, this.encoder.over]);
     await fs.rm(`${this.target}.part`, { force: true }).catch(() => undefined);
   }

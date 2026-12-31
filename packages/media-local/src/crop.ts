@@ -9,7 +9,7 @@ export interface Crop {
 export type Background = { color: string } | { assetId: string };
 
 /** The picture around a clip, when it is a file of the project. */
-export const backgroundFile = (effects: { background?: Background; layout?: unknown } | null | undefined): string | undefined =>
+export const backgroundFile = (effects: { background?: Background | null; layout?: unknown } | null | undefined): string | undefined =>
   effects?.background && 'assetId' in effects.background && !effects.layout ? effects.background.assetId : undefined;
 
 interface Size {

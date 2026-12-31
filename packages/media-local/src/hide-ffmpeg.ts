@@ -44,7 +44,8 @@ export function hideChains(from: string, to: string, { hide, assetId, size, stil
   // Holes in the picture, through which the reduced copy below it shows.
   return [
     `[${from}]format=yuv420p,split[${name}a][${name}m]`,
-    `[${name}m]${reduced}[${name}r]`,
+    // At full colour resolution, or the colours would be averaged over parts twice as large as the brightness.
+    `[${name}m]format=yuv444p,${reduced}[${name}r]`,
     `[${name}a]format=yuva420p,sendcmd=f=${file},${boxes.map((box, i) => `drawbox@${name}${i}=${at(box)}:color=black@0:t=fill:replace=1`).join(',')}[${name}h]`,
     `[${name}r][${name}h]overlay=0:0:format=yuv420,format=yuv420p[${to}]`,
   ];

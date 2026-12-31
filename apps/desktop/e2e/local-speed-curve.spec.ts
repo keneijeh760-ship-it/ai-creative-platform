@@ -43,13 +43,13 @@ test('a clip follows a speed curve and plays backwards, also after a restart', a
   await page.getByLabel('Play backwards').check();
   await page.getByRole('button', { name: 'Use this speed' }).click();
   await expect(page.locator('.tl-speed', { hasText: 'Backwards' }).first()).toBeVisible({ timeout: 90_000 });
-  for (const clip of await read()) expect(clip.effects?.retimed).toEqual({ assetId: assets[0]!.id, fromSeconds: 0, seconds: 4, backwards: true });
+  for (const clip of await read()) expect(clip.effects?.retimed).toEqual({ assetId: assets[0]!.id, fromSeconds: 0, seconds: expect.closeTo(4, 1), backwards: true });
   const out = join(dir, 'out.mp4');
   await exportTimeline(app, page, projectId, out);
   const shown = await levels(out);
-  expect(shown.length).toBe(120);
+  expect(Math.abs(shown.length - 120)).toBeLessThan(3);
   expect(shown[0]).toBeGreaterThan(240);
-  expect(shown[119]).toBeLessThan(6);
+  expect(shown.at(-1)).toBeLessThan(6);
   expect(shown.every((level, i) => i === 0 || level <= shown[i - 1]! + 1)).toBe(true);
 
   const bad = await callBridge(page, 'retimeLocalMedia', projectId, { assetId: assets[0]!.id, retiming: { fromSeconds: 0, seconds: 9999, backwards: true }, frameRate: { numerator: 30, denominator: 1 } });

@@ -610,7 +610,6 @@ export class LocalMediaStore {
     try {
       const index = await buildMediaIndex({ assetId: asset.id, absolutePath: asset.absolutePath, cacheDir: this.cacheDir, thumbFps: 1, signal });
       asset.indexStatus = 'ready';
-      this.queueProxy(asset);
       return index;
     } catch (error) {
       const failure = userFacingError(error);
@@ -875,9 +874,14 @@ export class LocalMediaStore {
     return asset.kind === 'IMAGE' || asset.hasAudio === false ? [] : this.cachedTranscript(asset.sha256);
   }
 
+  /** The number goes up when words or times get better, so that older ones are not used again. */
+  private transcriptFile(sha256: string): string {
+    return join(this.cacheDir, 'transcripts', `${sha256}.2.json`);
+  }
+
   private async cachedTranscript(sha256: string): Promise<TranscriptWord[] | null> {
     try {
-      const cached = JSON.parse(await fs.readFile(join(this.cacheDir, 'transcripts', `${sha256}.json`), 'utf8')) as TranscriptWord[];
+      const cached = JSON.parse(await fs.readFile(this.transcriptFile(sha256), 'utf8')) as TranscriptWord[];
       return Array.isArray(cached) && cached.every((word) => typeof word.text === 'string' && Number.isFinite(word.startSeconds) && Number.isFinite(word.endSeconds)) ? cached : null;
     } catch {
       return null;
@@ -900,8 +904,8 @@ export class LocalMediaStore {
   }
 
   private async readOrTranscribe(sha256: string, absolutePath: string, controller: AbortController, onProgress: (fraction: number) => void): Promise<TranscriptWord[]> {
-    const dir = join(this.cacheDir, 'transcripts');
-    const file = join(dir, `${sha256}.json`);
+    const file = this.transcriptFile(sha256);
+    const dir = dirname(file);
     const cached = await this.cachedTranscript(sha256);
     if (cached) return cached;
     if (this.closed) controller.abort();
@@ -1145,6 +1149,7 @@ export class LocalMediaStore {
             layout: clip.effects?.layout ?? null,
             speed: clip.effects?.speed,
             keyframes: clip.effects?.keyframes,
+            moves: clip.effects?.moves ?? null,
             blend: clip.effects?.blend,
             mask: clip.effects?.mask,
             frame: clip.effects?.frame,

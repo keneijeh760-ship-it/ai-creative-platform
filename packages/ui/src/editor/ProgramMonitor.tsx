@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 import { loadCaptionFonts } from '../captionFonts';
+import { useStyleKit } from '../project/useStyle';
 import { Icon } from '../components/icons';
 import { GifPicture } from './GifPicture';
 import { captionAt, captionLayout, titleLayout, titlePart } from '../../../media-local/src/frame-layout';
@@ -42,6 +43,7 @@ import {
   svgMatrix,
   vignetteStops,
 } from '../../../media-local/src/visual-effects';
+import { shownKeys } from '../../../media-local/src/moves';
 import { svgTone, toneTables } from '../../../media-local/src/tone';
 import { connectGain, disconnectGain, setElementGain, wakeAudio } from './audioOutput';
 import {
@@ -339,7 +341,7 @@ export function ProgramMonitor({
           const local = seconds - entry.start;
           const length = entry.end - entry.start;
           const dimmed = fadeAt(local, length, effects?.fadeInSeconds, effects?.fadeOutSeconds);
-          const layout = effects?.layout && layoutAt(effects.layout, effects.keyframes, local);
+          const layout = effects?.layout && layoutAt(effects.layout, shownKeys(effects, length), local);
           if (layout) setStyle(node, { transform: `${layoutStyle(layout)} ${cropOf(node, entry, effects, latest.current.composition)?.transform ?? ''}`, 'transform-origin': '' });
           const [wide, high] = keptSize(node, entry, effects);
           const rim = layout && framedOf(effects!, wide, high)?.rim;
@@ -462,6 +464,8 @@ export function ProgramMonitor({
     }
   }, [clock, effectsOf, live]);
 
+  // Fonts of the user are known once this is read.
+  useStyleKit();
   // A caption drawn before its font arrived has the wrong width and line breaks.
   const families = textFamilies(composition).join('|');
   useEffect(() => {
@@ -499,7 +503,8 @@ export function ProgramMonitor({
       // A picture on top can move, so it is placed with the time.
       if (!layout) setStyle(node, { transform: style?.transform ?? '', 'transform-origin': style?.transformOrigin ?? '' });
       const shape = layout ? framedOf(effects!, ...keptSize(node, entry, effects))?.shape : '';
-      setStyle(node, { ...maskStyle(shape), ...(shape ? crop?.mask : {}), 'clip-path': crop?.clip ?? '' });
+      // The shape also hides what was cut off. Both together leave a thin line at the edge.
+      setStyle(node, { ...maskStyle(shape), ...(shape ? crop?.mask : {}), 'clip-path': shape ? '' : (crop?.clip ?? '') });
       const steps = colourSteps(effects, stage.current?.clientWidth ?? 0);
       const filter = filters.current.get(`look-${entry.clip.id}`);
       if (filter && filter.dataset.steps !== steps) {

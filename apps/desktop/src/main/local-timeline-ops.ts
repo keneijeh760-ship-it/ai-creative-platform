@@ -263,6 +263,11 @@ export function splitEffects(effects: ClipEffects | null, leftDuration: Rational
     const next = { ...half };
     delete next[ends];
     if (ends === 'fadeInSeconds') delete next.transitionIn;
+    if (next.moves) {
+      const { [ends === 'fadeInSeconds' ? 'in' : 'out']: _end, ...moves } = next.moves;
+      if (Object.keys(moves).length > 0) next.moves = moves;
+      else delete next.moves;
+    }
     if (next.audio) {
       const audio = { ...next.audio };
       delete audio[ends];

@@ -19,10 +19,11 @@ const styleFiles: StyleFiles = {
     }),
   write: (data) => projectFs.writeFile(KIT, data, 'utf8'),
   setAside: () => projectFs.rename(KIT, `${FOLDER}/my-style.damaged-${Date.now()}.json`),
-  writeLogo: (key, data) => writeValue('files', `${FOLDER}/${key}`, data),
-  async readLogo(key) {
+  writeFile: (key, data) => writeValue('files', `${FOLDER}/${key}`, data),
+  pathOf: (key) => key,
+  async readFile(key) {
     const data = await readValue<Uint8Array<ArrayBuffer>>('files', `${FOLDER}/${key}`);
-    if (!data) throw new Error('The logo is no longer in this browser. Choose it again.');
+    if (!data) throw new Error('That file is no longer in this browser. Choose it again.');
     return data;
   },
 };
@@ -50,6 +51,7 @@ export function createProjectTools({ projects, contents, media, exporter, locked
     style: () => style.get(),
     changeStyle: (change) => style.change(change),
     logo: async () => (await style.logo())?.data ?? null,
+    font: (id) => style.font(id),
     async placeLogo(projectId, corner) {
       const logo = await style.logo();
       if (!logo) throw new Error('Choose a logo first.');

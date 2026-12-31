@@ -376,6 +376,7 @@ export function normaliseEffects(effects: ClipEffects): ClipEffects | null {
     if (effects.cutout) next.cutout = effects.cutout;
     if (effects.keyframes?.length) next.keyframes = effects.keyframes;
     if (effects.blend) next.blend = effects.blend;
+    if (effects.moves?.in || effects.moves?.out || effects.moves?.loop) next.moves = effects.moves;
     if (effects.mask) next.mask = effects.mask;
     const { corners, border, shadow } = effects.frame ?? {};
     const frame = { ...(corners ? { corners } : {}), ...(border && border.width > 0 ? { border } : {}), ...(shadow ? { shadow } : {}) };

@@ -53,7 +53,9 @@ export class SmallCopies {
   private async url(sha256: string): Promise<string | null> {
     const known = this.urls.get(sha256);
     if (known) return known;
-    const file = await readStored(FOLDER, sha256);
+    const stored = await readStored(FOLDER, sha256);
+    // It is empty until all of it is in place.
+    const file = stored?.size ? stored : null;
     // Two questions at once must not make two addresses.
     const url = this.urls.get(sha256) ?? (file && URL.createObjectURL(new File([file], 'copy.mp4', { type: 'video/mp4' })));
     if (url) this.urls.set(sha256, url);

@@ -75,7 +75,7 @@ test('import, split, trim, delete, undo, reload and export give exactly the fram
   expect(beeps).toHaveLength(4);
   for (const [i, time] of [0, 1, 3, 4].entries()) expect(Math.abs(beeps[i]! - time)).toBeLessThan(0.01);
 
-  expect(requests.filter((url) => !url.startsWith('http://localhost:4311/') && !url.startsWith('blob:'))).toEqual([]);
+  expect(requests.filter((url) => !url.startsWith(`${new URL(page.url()).origin}/`) && !url.startsWith('blob:'))).toEqual([]);
 });
 
 test('a broken file is refused with a reason and the good one beside it still arrives', async ({ page }) => {

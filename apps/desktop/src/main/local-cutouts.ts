@@ -2,11 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { CUTOUT_FRAME_BYTES, CUTOUT_GROUP, CutoutJob, cutoutName, type CutoutPlan, planCutout } from '@acp/media-local';
-import { z } from 'zod';
 import type { LocalMediaAsset } from '../shared/bridge';
+import { assertIpcUuid, assertSeconds } from './ipc-validation';
 
-const Piece = z.object({ assetId: z.uuid(), startSeconds: z.number().nonnegative().max(86_400), seconds: z.number().positive().max(86_400) }).strict();
-const JobId = z.uuid();
+const jobIdOf = (value: unknown): string => assertIpcUuid(value, 'Invalid cut-out id');
+
+function pieceOf(value: unknown): { assetId: string; startSeconds: number; seconds: number } {
+  const { assetId, startSeconds, seconds } = (value ?? {}) as Record<string, unknown>;
+  const length = assertSeconds(seconds);
+  if (length === 0) throw new Error('Invalid moment');
+  return { assetId: assertIpcUuid(assetId, 'Invalid media id'), startSeconds: assertSeconds(startSeconds), seconds: length };
+}
 
 interface Source {
   absolutePath: string;
@@ -34,7 +40,7 @@ export class LocalCutouts {
   ) {}
 
   async begin(projectId: string, input: unknown): Promise<CutoutPlan & { jobId: string }> {
-    const piece = Piece.parse(input);
+    const piece = pieceOf(input);
     const source = await this.source(projectId, piece.assetId);
     if (source.kind !== 'VIDEO') throw new Error('A person can only be cut out of a video.');
     const plan = planCutout(piece, source);
@@ -72,7 +78,7 @@ export class LocalCutouts {
   }
 
   async cancel(jobId: unknown): Promise<void> {
-    if (this.running?.id === JobId.parse(jobId)) await this.stop();
+    if (this.running?.id === jobIdOf(jobId)) await this.stop();
   }
 
   shutdown(): void {
@@ -81,7 +87,7 @@ export class LocalCutouts {
   }
 
   private open(jobId: unknown): Running {
-    if (!this.running || this.running.id !== JobId.parse(jobId)) throw new Error('That cut-out was stopped. Start it again.');
+    if (!this.running || this.running.id !== jobIdOf(jobId)) throw new Error('That cut-out was stopped. Start it again.');
     return this.running;
   }
 

@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { SPEED_CURVES, timeMap } from '../../../packages/media-local/src/speed-curve';
-import { addToTimeline, createProject, exportVideo, importFiles, makeCountedVideo, openEditor, readBeeps, readCounters, timeline, workFolder } from './support';
+import { addToTimeline, createProject, exportVideo, importFiles, makeCountedVideo, openEditor, probe, readBeeps, readCounters, timeline, workFolder } from './support';
 
 test('a clip follows a speed curve, plays backwards, and goes back to normal', async ({ page }) => {
   test.setTimeout(400_000);
@@ -20,11 +20,13 @@ test('a clip follows a speed curve, plays backwards, and goes back to normal', a
   await page.locator('.ed-curve').screenshot({ path: test.info().outputPath('curve.png') });
   await use.click();
   await expect(timeline(page).getByText('Curve', { exact: true })).toBeVisible({ timeout: 90_000 });
-  const map = timeMap({ fromSeconds: 0, seconds: 4, points: preset.points });
+  // The sound ends a little after the last picture, which stays until then.
+  const seconds = (await probe(file)).duration;
+  const map = timeMap({ fromSeconds: 0, seconds, points: preset.points });
   await exportVideo(page, join(dir, 'curve.mp4'));
   const curved = await readCounters(join(dir, 'curve.mp4'));
-  expect(curved.length).toBe(Math.round(map.seconds * 30));
-  curved.forEach((value, frame) => expect(Math.abs(value - map.sourceAt(frame / 30) * 30), `frame ${frame}`).toBeLessThan(1.6));
+  expect(Math.abs(curved.length - map.seconds * 30)).toBeLessThan(1.6);
+  curved.forEach((value, frame) => expect(Math.abs(value - Math.min(119, map.sourceAt(frame / 30) * 30)), `frame ${frame}`).toBeLessThan(1.6));
   const beeps = await readBeeps(join(dir, 'curve.mp4'));
   [1, 2, 3].forEach((second) => expect(Math.min(...beeps.map((beep) => Math.abs(beep - map.copyAt(second)))), `beep ${second}`).toBeLessThan(0.05));
   await page.keyboard.press('Escape');
@@ -36,8 +38,8 @@ test('a clip follows a speed curve, plays backwards, and goes back to normal', a
   await expect(timeline(page).getByText('Backwards', { exact: true })).toBeVisible({ timeout: 90_000 });
   await exportVideo(page, join(dir, 'back.mp4'));
   const back = await readCounters(join(dir, 'back.mp4'));
-  expect(back.length).toBe(120);
-  back.forEach((value, frame) => expect(Math.abs(value - (119 - frame)), `frame ${frame}`).toBeLessThan(1.6));
+  expect(Math.abs(back.length - seconds * 30)).toBeLessThan(1.6);
+  back.forEach((value, frame) => expect(Math.abs(value - Math.min(119, seconds * 30 - 1 - frame)), `frame ${frame}`).toBeLessThan(1.6));
   await page.keyboard.press('Escape');
 
   await timeline(page).getByText('Backwards', { exact: true }).click();

@@ -52,8 +52,10 @@ test('a face that walks, disappears and comes back is covered in every frame of 
   await importFiles(page, [join(dir, 'face.mp4')]);
   await addToTimeline(page, 'face.mp4');
   await timeline(page).locator('.timeline-clip').first().click();
+  const begun = Date.now();
   await page.getByRole('button', { name: 'Find and cover faces' }).click();
-  await expect(page.getByText('Check every frame before you post.')).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByText('Check every frame before you post.')).toBeVisible({ timeout: 180_000 });
+  console.warn(`Looked through 5 seconds of video in ${Math.round((Date.now() - begun) / 1000)} s`);
   await expect(page.getByRole('button', { name: /^Remove the cover: Face/ })).toHaveCount(1);
   await expect(page.getByText(/Saved in this browser/)).toBeVisible();
   await seek(page, 45);

@@ -15,6 +15,7 @@ import {
   TRANSITIONS,
   VIDEO_EFFECTS,
 } from '../../../media-local/src/visual-effects';
+import { LOOPS, MOVES, shownKeys } from '../../../media-local/src/moves';
 import { Button } from '../components/primitives';
 import type { LocalMediaAsset } from '../platform';
 import { frameAt, useFilmFrames } from './mediaArtwork';
@@ -167,8 +168,30 @@ function PictureShelf({ shelf, visuals, assets }: { shelf: Exclude<EffectShelf, 
           </MotionTile>
         ))}
       </Group>
+      {(['in', 'out', 'loop'] as const).map((part) => {
+        const used = part === 'loop' ? effects?.moves?.loop : effects?.moves?.[part]?.id;
+        return (
+          <Group key={part} title={{ in: 'Come in', out: 'Go out', loop: 'Keep moving' }[part]}>
+            <Tile label={part === 'loop' ? 'Stays still' : 'Just there'} pressed={clip !== null && !used} onClick={() => void visuals.setMove(part, null)}>
+              {image}
+            </Tile>
+            {(part === 'loop' ? LOOPS : MOVES).map(({ id, label }) => (
+              <Tile key={id} label={label} pressed={used === id} onClick={() => void visuals.setMove(part, id)} onPlay={(frame) => frame.firstElementChild?.animate(movePreview(part, id), { duration: 2000, easing: 'linear' })}>
+                {image}
+              </Tile>
+            ))}
+          </Group>
+        );
+      })}
+      <p className="ed-hint">Coming in, going out and keeping moving turn a clip into a picture on top.</p>
     </div>
   );
+}
+
+/** The real move over two seconds, for a small picture that fills its tile. */
+function movePreview(part: 'in' | 'out' | 'loop', id: string): Keyframe[] {
+  const keys = shownKeys({ layout: { x: 0.5, y: 0.5, scale: 1 }, moves: part === 'loop' ? { loop: id } : { [part]: { id, seconds: 0.8 } } }, 2) ?? [];
+  return keys.map(({ at, x, y, scale, opacity }) => ({ offset: at / 2, transform: transformOf({ x: x - 0.5, y: y - 0.5, scale }), opacity }));
 }
 
 function Group({ title, children }: { title: string; children: ReactNode }) {

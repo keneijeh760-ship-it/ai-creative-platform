@@ -18,12 +18,12 @@ test('crops and backgrounds look the same in all three places', async ({ page })
     clips: [
       { file: 'wide.mp4', startSeconds: 0, seconds: 2, effects: { crop: { left: 0.5, top: 0, right: 0.1, bottom: 0.2 }, background: { color: '#20a080' } } },
       { file: 'tall.mp4', startSeconds: 2, seconds: 2, effects: { crop: { left: 0, top: 0.3, right: 0.25, bottom: 0.1 }, transform: { scale: 1.2, x: 0.2, y: 0.7 }, background: { assetId: 'clip:2' }, look: { id: 'warm', strength: 1 } } },
-      { file: 'sky.png', startSeconds: 4, seconds: 5, effects: { crop: { left: 0.2, top: 0.2, right: 0.3, bottom: 0.1 }, videoEffects: [{ id: 'backdrop', amount: 0.5 }] } },
-      { file: 'logo.png', startSeconds: 9, seconds: 5, effects: { background: { color: '#f0e040' } } },
+      { file: 'sky.png', startSeconds: 4, seconds: 3, effects: { crop: { left: 0.2, top: 0.2, right: 0.3, bottom: 0.1 }, videoEffects: [{ id: 'backdrop', amount: 0.5 }] } },
+      { file: 'logo.png', startSeconds: 7, seconds: 3, effects: { background: { color: '#f0e040' } } },
       { file: 'wide.mp4', onTop: true, startSeconds: 4, seconds: 2, effects: { crop: { left: 0.1, top: 0.4, right: 0.5, bottom: 0 }, layout: { x: 0.3, y: 0.4, scale: 0.4, rotation: 12, flipX: true }, frame: { corners: 0.4, border: { color: '#ffffff', width: 0.03 }, shadow: 0.6 } } },
       { file: 'tall.mp4', onTop: true, startSeconds: 6, seconds: 2, effects: { crop: { left: 0.2, top: 0, right: 0, bottom: 0.6 }, layout: { x: 0.7, y: 0.6, scale: 0.6 }, mask: { id: 'circle', x: 0.5, y: 0.5, size: 0.9 } } },
     ],
-    frames: [15, 75, 150, 210, 250, 300],
+    frames: [15, 75, 150, 195, 225, 270],
     whole: true,
   });
 });
@@ -49,10 +49,10 @@ test('the crop box, the background and undo work by hand', async ({ page }) => {
     await page.mouse.up();
   };
   await drag('left', before.width / 2, 0);
-  const left = page.getByRole('textbox', { name: 'Cut from the left', exact: true });
+  const left = page.getByRole('textbox', { name: 'Cut from the left value in percent' });
   await expect(left).toHaveValue(/^(49|50|51)/);
   await drag('right-bottom', -before.width / 4, -before.height / 4);
-  const right = page.getByRole('textbox', { name: 'Cut from the right', exact: true });
+  const right = page.getByRole('textbox', { name: 'Cut from the right value in percent' });
   await expect(right).toHaveValue(/^(24|25|26)/);
   await page.getByRole('combobox', { name: 'Around the picture' }).selectOption('picture');
   await seek(page, 10);
@@ -69,6 +69,6 @@ test('the crop box, the background and undo work by hand', async ({ page }) => {
   await page.reload();
   await page.getByText('Crop by hand', { exact: true }).first().click();
   await timeline(page).getByRole('button', { name: /^talk\.mp4, starts at/ }).first().click();
-  await expect(page.getByRole('textbox', { name: 'Cut from the left', exact: true })).toHaveValue(/^(49|50|51)/);
+  await expect(page.getByRole('textbox', { name: 'Cut from the left value in percent' })).toHaveValue(/^(49|50|51)/);
   await expect(media(page)).toBeVisible();
 });

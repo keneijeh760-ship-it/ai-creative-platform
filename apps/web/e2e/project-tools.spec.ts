@@ -119,6 +119,8 @@ test('the size and frame rate change and nothing moves, and a saved picture is t
   await expect(page.getByText('2560 x 1440, 60 fps')).toBeVisible();
   await importFiles(page, [join(dir, 'film.mp4')]);
   await addToTimeline(page, 'film.mp4');
+  await expect(timeline(page).getByRole('button', { name: /^film\.mp4, starts at/ })).toBeVisible();
+  await expect(page.getByText(/Saved in this browser/)).toBeVisible();
   await media(page).getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Text' }).click();
   await page.getByRole('button', { name: 'Add Headline' }).click();
   await expect(page.getByRole('textbox', { name: 'Text on the video' })).toHaveValue('BIG NEWS');

@@ -129,7 +129,7 @@ export function SpeedCurve({ clip, locked, commands }: { clip: ClipView; locked:
         Play backwards
       </label>
       <Button variant="primary" disabled={disabled || same(draft, JSON.parse(stored))} onClick={() => void use()}>
-        {isRetimed(wanted) ? 'Use this speed' : 'Back to normal'}
+        {retimed && !isRetimed(wanted) ? 'Back to normal' : 'Use this speed'}
       </Button>
       {busy ? (
         <p className="ed-hint" role="status">

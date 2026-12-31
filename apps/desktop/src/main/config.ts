@@ -69,8 +69,9 @@ export function contentSecurityPolicy(config: MainConfig): string {
   const devWs = dev ? ` ${dev.replace(/^http/, 'ws')}` : '';
   return [
     "default-src 'self'",
+    // WebAssembly runs the model that cuts a person out. Code made from text stays blocked.
     // Vite injects an inline React Refresh preamble in development only.
-    `script-src 'self'${dev ? " 'unsafe-inline'" : ''}`,
+    `script-src 'self' 'wasm-unsafe-eval'${dev ? " 'unsafe-inline'" : ''}`,
     "style-src 'self' 'unsafe-inline'",
     `img-src 'self' data: blob: acplocal: ${storage}`,
     `media-src 'self' blob: acplocal: ${storage}`,

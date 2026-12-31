@@ -122,8 +122,46 @@ test('picture and sound stay together from the camera to the export', async ({ p
   for (const flash of flashes.slice(0, 3)) expect(Math.min(...beeps.map((beep) => Math.abs(beep - flash)))).toBeLessThan(0.08);
 });
 
+test('says so and keeps the recording when the camera is unplugged, and never starts without a picture', async ({ page }) => {
+  await start(page, 'Unplugged', 'flash');
+  const dialog = recorder(page);
+  const unplug = () =>
+    page.evaluate(() => {
+      const track = (window as unknown as { tracks: MediaStreamTrack[] }).tracks.filter((item) => item.kind === 'video' && item.readyState === 'live').at(-1)!;
+      track.stop();
+      track.dispatchEvent(new Event('ended'));
+    });
+  await dialog.getByLabel('Countdown').selectOption('0');
+  await expect(dialog.getByRole('button', { name: 'Record', exact: true })).toBeEnabled();
+  await unplug();
+  await expect(dialog.getByRole('alert')).toContainText('disconnected');
+  await expect(dialog.getByRole('button', { name: 'Record', exact: true })).toBeDisabled();
+  await press(page, 'Try again');
+  await press(page, 'Record');
+  await page.waitForTimeout(2500);
+  await unplug();
+  await expect(dialog.getByRole('alert')).toContainText('disconnected. What was recorded before that is kept.');
+  expect(await live(page)).toBe(0);
+  await saveClip(page);
+  await added(page);
+
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const context = new AudioContext();
+      const Silent = (window as unknown as { MediaStreamTrackGenerator: new (options: { kind: 'video' }) => MediaStreamTrack }).MediaStreamTrackGenerator;
+      const video = new Silent({ kind: 'video' });
+      return new MediaStream([video, ...context.createMediaStreamDestination().stream.getTracks()]);
+    };
+  });
+  await media(page).getByRole('button', { name: 'Record', exact: true }).click();
+  await expect(dialog.getByRole('status')).toHaveText('Waiting for the picture of the camera');
+  await expect(dialog.getByRole('button', { name: 'Record', exact: true })).toBeDisabled();
+  await expect(dialog.getByRole('alert')).toContainText('The camera gives no picture.', { timeout: 25_000 });
+});
+
 test('a recording survives a closed page and a full disk', async ({ page }) => {
-  await start(page, 'Cut off');
+  // Drawn, not the made-up camera of the browser: this is about the files, and that camera stops when memory is short.
+  await start(page, 'Cut off', 'flash');
   await recorder(page).getByLabel('Countdown').selectOption('0');
   await press(page, 'Record');
   await page.waitForTimeout(3500);
@@ -156,7 +194,7 @@ test('a recording survives a closed page and a full disk', async ({ page }) => {
 });
 
 test('records a still screen with the camera as a clip of its own on top', async ({ page }) => {
-  const dir = await start(page, 'Tutorial');
+  const dir = await start(page, 'Tutorial', 'flash');
   const dialog = recorder(page);
   await press(page, 'Screen or window');
   await dialog.getByLabel('Put my camera in a corner').check();

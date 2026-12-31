@@ -20,12 +20,27 @@ export type ClipLookEffects = Pick<ClipEffects, 'color' | 'look' | 'videoEffects
 export type LookContent = { kind: 'clip'; effects: ClipLookEffects } | { kind: 'text'; style: TextStyle };
 export type SavedLook = { id: string; name: string } & LookContent;
 
+/** What the engines need to know of a font file of the user. */
+export interface StoredFont {
+  id: string;
+  label: string;
+  ascent: number;
+  descent: number;
+  size: number;
+  outlines: boolean;
+  characters: string;
+  /** Not offered any more. It stays, because projects may still use it. */
+  removed?: boolean;
+}
+
 /** What the user keeps for all projects. */
 export interface StyleKit {
   looks: SavedLook[];
   colors: string[];
-  /** Ids of fonts of the app. */
+  /** Ids of fonts of the app or of the user. */
   fonts: string[];
+  /** Font files of the user. */
+  ownFonts: StoredFont[];
   /** `key` changes with the picture. */
   logo: { fileName: string; key: string } | null;
 }
@@ -36,7 +51,9 @@ export type StyleChange =
   | { type: 'removeLook'; id: string }
   | { type: 'setBrand'; colors: string[]; fonts: string[] }
   | { type: 'setLogo'; fileName: string; data: Uint8Array<ArrayBuffer> }
-  | { type: 'removeLogo' };
+  | { type: 'removeLogo' }
+  | { type: 'addFont'; data: Uint8Array<ArrayBuffer> }
+  | { type: 'removeFont'; id: string };
 
 export type LogoCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
@@ -54,6 +71,8 @@ export interface ProjectToolsApi {
   style(): Promise<StyleKit>;
   changeStyle(change: StyleChange): Promise<StyleKit>;
   logo(): Promise<Uint8Array<ArrayBuffer> | null>;
+  /** The checked file of a font of the user. */
+  font(id: string): Promise<Uint8Array<ArrayBuffer>>;
   /** The logo in a corner over the whole video, as one undo step. An earlier logo is replaced. */
   placeLogo(projectId: string, corner: LogoCorner): Promise<LocalProjectContentView>;
 }

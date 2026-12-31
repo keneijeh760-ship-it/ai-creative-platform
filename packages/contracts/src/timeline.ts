@@ -360,6 +360,16 @@ export const ClipCutout = z
   .strict();
 export type ClipCutout = z.infer<typeof ClipCutout>;
 
+/** How a picture on top comes in, goes out and keeps moving, on top of its keyframes. */
+export const ClipMoves = z
+  .object({
+    in: z.object({ id: EffectName, seconds: z.number().min(0.1).max(5) }).strict().optional(),
+    out: z.object({ id: EffectName, seconds: z.number().min(0.1).max(5) }).strict().optional(),
+    loop: EffectName.optional(),
+  })
+  .strict();
+export type ClipMoves = z.infer<typeof ClipMoves>;
+
 export const ClipEffects = z
   .object({
     /** Changing it also changes the length of the clip, so it is only set together with that. */
@@ -387,6 +397,7 @@ export const ClipEffects = z
     blend: EffectName.optional(),
     mask: ClipMask.optional(),
     frame: ClipFrame.optional(),
+    moves: ClipMoves.optional(),
     hide: ClipHide.optional(),
     crop: ClipCrop.optional(),
     /** Not for a picture on top, which shows the tracks below it. */

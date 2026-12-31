@@ -83,7 +83,7 @@ function away(found: Facts, wanted: Facts): number {
 }
 
 /** Moves one setting at a time by smaller and smaller steps until the picture is as close as it gets. */
-function solve(pixels: Pixels, wanted: Facts, gentle: number): Look {
+function solve(pixels: Pixels, wanted: Facts, gentle: number, reach = 1): Look {
   const knobs = Object.fromEntries(KNOBS.map((knob) => [knob.id, knob.plain])) as Knobs;
   const cost = () => away(factsOf(graded(pixels, lookOf(knobs))), wanted) + gentle * KNOBS.reduce((sum, knob) => sum + (knobs[knob.id] - knob.plain) ** 2, 0);
   let best = cost();
@@ -93,7 +93,7 @@ function solve(pixels: Pixels, wanted: Facts, gentle: number): Look {
       for (const knob of KNOBS) {
         for (const way of [step, -step]) {
           const old = knobs[knob.id];
-          knobs[knob.id] = Math.round(Math.min(knob.to, Math.max(knob.from, old + way)) * 100) / 100;
+          knobs[knob.id] = Math.round(Math.min(knob.plain + (knob.to - knob.plain) * reach, Math.max(knob.plain + (knob.from - knob.plain) * reach, old + way)) * 100) / 100;
           const now = cost();
           if (now < best - 1e-9) best = now;
           else knobs[knob.id] = old;
@@ -114,8 +114,7 @@ export function corrected(pixels: Pixels): Look {
   const part = (from: number, to: number) => from + (to - from) * 0.6;
   const [dark, half, bright] = [part(low, Math.min(low, 0.05)), part(middle, Math.min(0.55, Math.max(0.36, middle))), part(high, Math.min(0.95, Math.max(high, 0.88)))];
   const spread = (value: number) => (value <= middle ? dark + ((value - low) / Math.max(0.001, middle - low)) * (half - dark) : half + ((value - middle) / Math.max(0.001, high - middle)) * (bright - half));
-  const colorful = own.colorful > 0.03 && own.colorful < 0.2 ? own.colorful * 1.15 : own.colorful;
-  return solve(pixels, { light: own.light.map(spread), warm: own.warm * 0.6, pink: own.pink * 0.4, colorful }, 0.004);
+  return solve(pixels, { light: own.light.map(spread), warm: own.warm * 0.8, pink: own.pink * 0.6, colorful: own.colorful }, 0.02, 0.5);
 }
 
 /** Makes these pixels look like the others. */

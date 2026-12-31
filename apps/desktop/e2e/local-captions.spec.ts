@@ -91,7 +91,7 @@ test('makes captions from real speech, with cancel, one undo step, an SRT file a
   // Every word that was heard is in the file: first words after a silence once went missing.
   const transcripts = (await readdir(dir, { recursive: true })).filter((name) => /transcripts[\\/][^\\/]+\.json$/.test(name));
   expect(transcripts).toHaveLength(files.length);
-  const heard = (await Promise.all(transcripts.map(async (name) => (JSON.parse(await readFile(join(dir, name), 'utf8')) as { text: string }[]).map((word) => word.text)))).flat();
+  const heard = (await Promise.all(transcripts.map(async (name) => (JSON.parse(await readFile(join(dir, name), 'utf8')) as { text: string }[]).map((word) => word.text)))).flat().filter((word) => !/^(u+[hm]+|e+r+m*|h+m+|m{2,})[.,?!]*$/i.test(word));
   const written = srt.split('\r\n').filter((line) => line && !/^\d+$/.test(line) && !line.includes('-->')).join(' ').split(' ');
   expect(written.sort()).toEqual(heard.sort());
   const starts = [...srt.matchAll(/(\d+):(\d+):(\d+),(\d+) -->/g)].map(([, h, m, s, ms]) => Number(h) * 3600 + Number(m) * 60 + Number(s) + Number(ms) / 1000);

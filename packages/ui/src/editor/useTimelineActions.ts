@@ -1,7 +1,7 @@
 import type { ClipView, CopiedClip, LocalCut, RationalTime, TimelineEditAction, TrackView } from '@acp/contracts';
 import { clipSpeed, rationalToSeconds } from '@acp/contracts';
 import { useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { LocalMediaAsset, LocalProjectContentView } from '../platform';
 import {
   clipEnd,
@@ -54,6 +54,8 @@ export function useTimelineActions({
   const { platform } = useSession();
   const queryClient = useQueryClient();
   const [copied, setCopied] = useState<CopiedClip[]>([]);
+  /** The paste that is still being done. The next one starts where it ends. */
+  const pasting = useRef<Promise<void>>(Promise.resolve());
   return useMemo(() => {
     const fps = content ? framesPerSecond(content.composition) : 30;
     const groups = content?.linkGroups ?? [];
@@ -174,14 +176,21 @@ export function useTimelineActions({
         });
       },
       /** At the playhead, which then goes to the end of the copies, so that pasting again adds one after the other. */
-      paste: async () => {
+      paste: () => {
         if (!content || copied.length === 0) return onNotice('Copy a clip first.');
-        const next = await cut({ type: 'Paste', clips: copied, at: toTime(toFrame(clock.getTime(), fps), fps) });
-        if (!next) return;
-        const clips = added(next);
-        onSelect(clips.map((clip) => clip.id));
-        clock.pause();
-        clock.seek(Math.max(...clips.map(clipEnd)));
+        const one = async () => {
+          let before = new Set<string>();
+          const next = await commands.setVisuals((now) => {
+            before = new Set(now.tracks.flatMap((track) => track.clips.map((clip) => clip.id)));
+            return { cut: { type: 'Paste', clips: copied, at: toTime(toFrame(clock.getTime(), fps), fps) } };
+          });
+          if (!next) return;
+          const clips = next.composition.tracks.flatMap((track) => track.clips).filter((clip) => !before.has(clip.id));
+          onSelect(clips.map((clip) => clip.id));
+          clock.pause();
+          clock.seek(Math.max(...clips.map(clipEnd)));
+        };
+        pasting.current = pasting.current.then(one, one);
       },
       duplicate: async () => {
         if (editable.length === 0) return onNotice('Select a clip first.');

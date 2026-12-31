@@ -13,6 +13,7 @@ export interface TestTitle {
   text: string;
   style: TextLook;
   graphic?: Graphic;
+  behind?: boolean;
 }
 export interface TestClip {
   file: string;
@@ -31,7 +32,7 @@ export const BT709 = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-col
 export async function compareEngines(
   page: Page,
   name: string,
-  { files, clips, titles = [], frames, most = 3, whole = false }: { files: Record<string, string[]>; clips: TestClip[]; titles?: TestTitle[]; frames: number[]; most?: number; whole?: boolean },
+  { files, clips, titles = [], frames, most = 3, whole = false, prepare }: { files: Record<string, string[]>; clips: TestClip[]; titles?: TestTitle[]; frames: number[]; most?: number; whole?: boolean; prepare?: (dir: string) => Promise<void> },
 ): Promise<void> {
   test.setTimeout(400_000);
   const dir = await workFolder();
@@ -41,6 +42,8 @@ export async function compareEngines(
   await importFiles(page, Object.keys(files).map((file) => join(dir, file)));
   for (const clip of clips) await addToTimeline(page, clip.file);
   await expect(page.getByText(/Saved in this browser/)).toBeVisible();
+  // For what the user keeps outside the project, such as a font.
+  await prepare?.(dir);
   await changeSaved(page, { titles, clips: clips.map(({ onTop, startSeconds, effects }) => ({ track: onTop ? 1 : 0, startSeconds, effects })) });
   await page.reload();
   await page.getByText(name, { exact: true }).first().click();
@@ -58,7 +61,7 @@ export async function compareEngines(
   }
   await exportVideo(page, join(dir, 'browser.mp4'));
   const snapshot = (list: TestClip[]): CompositionClipSnapshot[] =>
-    list.map(({ file, startSeconds, seconds, effects }, i) => ({ id: `${file}-${i}`, assetId: file, sourceKind: file.endsWith('.png') ? 'IMAGE' : 'VIDEO', startSeconds, durationSeconds: seconds, inPointSeconds: 0, ...effects, ...(effects?.hide ? { hide: { ...effects.hide, assetId: file } } : {}), ...(effects?.background && 'assetId' in effects.background ? { background: { assetId: clips[Number(effects.background.assetId.slice(5))]!.file } } : {}) }));
+    list.map(({ file, startSeconds, seconds, effects }, i) => ({ id: `${file}-${i}`, assetId: file, sourceKind: /\.(png|gif)$/.test(file) ? 'IMAGE' : 'VIDEO', startSeconds, durationSeconds: seconds, inPointSeconds: 0, ...effects, ...(effects?.cutout ? { cutout: { ...effects.cutout, maskAssetId: effects.cutout.maskAssetId.slice(5) } } : {}), ...(effects?.hide ? { hide: { ...effects.hide, assetId: file } } : {}), ...(effects?.background && 'assetId' in effects.background ? { background: { assetId: clips[Number(effects.background.assetId.slice(5))]!.file } } : {}) }));
   await compileComposition({
     snapshot: {
       revision: 1,

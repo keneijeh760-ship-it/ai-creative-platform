@@ -4,6 +4,7 @@ import { Button } from '../components/primitives';
 import { clipLook } from '../project/savedLooks';
 import { SaveLook } from '../project/SaveLook';
 import { Section, SliderField } from './Inspector';
+import { MoveFields } from './MoveFields';
 import { keyNear, MOST_KEYS, withKey, withoutKey, withoutKeys } from './keyframes';
 import { type PlaybackClock, useAtPlayhead } from './playback';
 import { ColorField } from './TextStyleFields';
@@ -168,12 +169,13 @@ export function LayoutFields({ effects, onPreview, onCommit, clock, start, lengt
             </label>
           </>
         ) : null}
-        {effects.mask ? null : (
+        {effects.mask || effects.cutout ? null : (
           <SliderField label="Round corners" unit="%" min={0} max={100} step={1} value={percent(effects.frame?.corners ?? 0)} origin={0} onPreview={(value) => around({ corners: value / 100 })} onCommit={onCommit} />
         )}
-        <SliderField label="Border" unit="%" min={0} max={20} step={1} value={percent(line?.width ?? 0)} origin={0} onPreview={(value) => around({ border: { color: line?.color ?? '#ffffff', width: value / 100 } })} onCommit={onCommit} />
-        {line && line.width > 0 ? <ColorField label="Border color" value={line.color} onPreview={(color) => around({ border: { ...line, color } })} onCommit={onCommit} /> : null}
-        <SliderField label="Shadow" unit="%" min={0} max={100} step={1} value={percent(effects.frame?.shadow ?? 0)} origin={0} onPreview={(value) => around({ shadow: value / 100 })} onCommit={onCommit} />
+        {/* The edge of the picture is not there any more when a person is cut out of it. */}
+        {effects.cutout ? null : <SliderField label="Border" unit="%" min={0} max={20} step={1} value={percent(line?.width ?? 0)} origin={0} onPreview={(value) => around({ border: { color: line?.color ?? '#ffffff', width: value / 100 } })} onCommit={onCommit} />}
+        {!effects.cutout && line && line.width > 0 ? <ColorField label="Border color" value={line.color} onPreview={(color) => around({ border: { ...line, color } })} onCommit={onCommit} /> : null}
+        {effects.cutout ? null : <SliderField label="Shadow" unit="%" min={0} max={100} step={1} value={percent(effects.frame?.shadow ?? 0)} origin={0} onPreview={(value) => around({ shadow: value / 100 })} onCommit={onCommit} />}
         <div className="ed-row">
           <span>Mixing</span>
           <select
@@ -270,7 +272,7 @@ export function EffectFields({ effects, onPreview, onCommit, length, afterClip, 
         <SliderField label="Fade out" unit="s" min={0} max={longest} step={0.1} value={seconds(effects.fadeOutSeconds ?? 0)} origin={0} onPreview={fade('fadeOutSeconds')} onCommit={onCommit} />
       </Section>
       {layout ? (
-        <p className="ed-hint">Movement and most picture effects are for clips that fill the frame, not for a picture on top.</p>
+        <p className="ed-hint">Zooms, pans and most picture effects are for clips that fill the frame, not for a picture on top.</p>
       ) : (
         <Section title="Movement">
           <div className="ed-row">
@@ -286,6 +288,7 @@ export function EffectFields({ effects, onPreview, onCommit, length, afterClip, 
           </div>
         </Section>
       )}
+      <MoveFields effects={effects} longest={longest} onPreview={onPreview} onCommit={onCommit} />
       <Section title="Picture effects">
         {VIDEO_EFFECTS.filter((item) => (layout ? worksOnTop(item.id) : !isKey(item.id))).map((item) => (
           <SliderField

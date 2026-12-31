@@ -3,7 +3,7 @@ import { curveAt, PLAIN_CURVE, toneAt, toneFile, toneTables } from './tone';
 
 describe('tone tables', () => {
   it('has nothing to do for plain settings', () => {
-    for (const plain of [null, {}, { exposure: 0, shadows: 0 }, { curves: { all: PLAIN_CURVE } }]) expect(toneTables(plain)).toBeNull();
+    for (const plain of [null, {}, { exposure: 0, shadows: 0 }, { curves: { all: [...PLAIN_CURVE] } }]) expect(toneTables(plain)).toBeNull();
   });
 
   it('never turns lighter into darker at any setting of light', () => {

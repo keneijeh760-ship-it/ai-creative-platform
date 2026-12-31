@@ -21,7 +21,8 @@ import { MaskPicture } from '../../../../packages/ui/src/editor/cutoutPainter';
 import { backgroundFile, cropPart } from '../../../../packages/media-local/src/crop';
 import { hideSecond } from '../../../../packages/media-local/src/hide';
 import { fadeAt } from '../../../../packages/media-local/src/visual-effects';
-import { loadCaptionFonts } from '../../../../packages/ui/src/captionFonts';
+import { setOwnFonts } from '../../../../packages/media-local/src/text-fonts';
+import { loadCaptionFonts, setOwnFontFiles } from '../../../../packages/ui/src/captionFonts';
 import { hasGraphic } from '../../../../packages/media-local/src/graphics';
 import { paintGraphic } from '../../../../packages/ui/src/editor/graphicPainter';
 import { paintCovers } from '../../../../packages/ui/src/editor/coverPainter';
@@ -218,6 +219,9 @@ function mediaInputs(files: Files): { input: (assetId: string) => Input; close: 
 async function framePainter(plan: RenderPlan, files: Files, input: (assetId: string) => Input) {
   const { width, height, fps } = plan;
   const stills = new Map<string, Promise<ImageBitmap>>();
+  const own = plan.ownFonts ?? [];
+  setOwnFonts(own.map(({ font }) => font));
+  setOwnFontFiles(async (id) => own.find(({ font }) => font.id === id)!.data);
   // The types of a worker are not loaded here, so its own font list is unknown to them.
   await loadCaptionFonts((self as unknown as { fonts: FontFaceSet }).fonts, plan.fonts);
   const compositor = new Compositor(width, height);

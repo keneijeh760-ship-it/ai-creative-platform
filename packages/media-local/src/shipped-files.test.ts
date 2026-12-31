@@ -5,6 +5,7 @@ import { captionMeasure } from './caption-fonts';
 import { packCharacters, readFont } from './font-file';
 import { captionLayout, fontRuns, lettersOf, TEXT_FONTS, textFont } from './frame-layout';
 import { EMOJI_FONT } from './text-fonts';
+import { MUSIC, musicFileName, musicKey, musicOf } from './music';
 import { SOUND_EFFECTS } from './sound-effects';
 
 const file = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url));
@@ -76,5 +77,24 @@ describe('files that ship with the app', () => {
       expect(wav.toString('latin1', 0, 4)).toBe('RIFF');
       expect((wav.length - 44) / wav.readUInt32LE(28)).toBeCloseTo(sound.seconds, 2);
     }
+  });
+
+  it('has a file, a source and a licence text for every track of music', () => {
+    expect(readdirSync(new URL('../music', import.meta.url)).sort()).toEqual(MUSIC.map((track) => `${track.id}.mp3`).sort());
+    const sources = file('music-sources.md').toString('utf8').split(/\r?\n/);
+    const shown = readFileSync(new URL('../../../apps/web/public/music-licences.txt', import.meta.url), 'utf8').replaceAll('\r', '');
+    expect(new Set(MUSIC.map(musicFileName)).size).toBe(MUSIC.length);
+    for (const track of MUSIC) {
+      expect(musicOf(musicKey(track))).toBe(track);
+      const row = sources.find((line) => line.startsWith(`| \`${track.id}.mp3\` |`));
+      expect(row, track.id).toContain(track.page);
+      expect(row, track.id).toContain('CC0');
+      expect(shown).toContain(`${track.label}, by ${track.by}\n${track.page}`);
+      // All have 160 kbit/s, so a file that was cut off or swapped would not fit its length.
+      const mp3 = file(`music/${track.id}.mp3`);
+      expect(mp3.toString('latin1', 0, 3)).toBe('ID3');
+      expect((mp3.length * 8) / 160_000 / track.seconds, track.id).toBeCloseTo(1, 1);
+    }
+    expect(musicOf('music:../secret')).toBeUndefined();
   });
 });

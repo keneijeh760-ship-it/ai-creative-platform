@@ -50,5 +50,10 @@ export default defineConfig({
   worker: { format: 'es' },
   server: { port: 4310, strictPort: true },
   preview: { port: 4311, strictPort: true },
-  build: { target: ['chrome120', 'firefox130', 'safari17'], sourcemap: false },
+  build: {
+    target: ['chrome120', 'firefox130', 'safari17'],
+    sourcemap: false,
+    // Download managers take over requests for an .mp3 and leave the page with nothing.
+    rollupOptions: { output: { assetFileNames: (asset) => `assets/[name]-[hash]${asset.names.some((name) => name.endsWith('.mp3')) ? '.music' : '[extname]'}` } },
+  },
 });

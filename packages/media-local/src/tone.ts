@@ -20,7 +20,7 @@ export interface ToneSettings {
   exposure?: number;
   highlights?: number;
   shadows?: number;
-  curves?: { [K in CurveId]?: Curve };
+  curves?: { [K in CurveId]?: number[] };
 }
 
 /** Points in the table of each color. */

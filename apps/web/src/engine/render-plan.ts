@@ -1,3 +1,4 @@
+import type { OwnFont } from '../../../../packages/media-local/src/text-fonts';
 import type { ClipEffects, CompositionView, TextTitle } from '@acp/contracts';
 import type { Placement } from '../../../../packages/media-local/src/visual-effects';
 import type { LocalMediaAsset } from '../../../../packages/ui/src/platform';
@@ -52,6 +53,8 @@ export interface RenderPlan {
   sounds: SoundRun[];
   titles: TextTitle[];
   fonts: string[];
+  /** Those of them that are files of the user. */
+  ownFonts?: { font: OwnFont; data: Uint8Array<ArrayBuffer> }[];
 }
 
 /**

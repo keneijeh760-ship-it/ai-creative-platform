@@ -1,9 +1,9 @@
-import { type ClipEffects, clipSpeed, type ClipView, rationalToSeconds } from '@acp/contracts';
+import { type ClipEffects, clipSpeed, type ClipView, type CompositionView, rationalToSeconds } from '@acp/contracts';
 import { type PointerEvent as ReactPointerEvent, useId, useState } from 'react';
 import { curveAt, CURVE_POINTS, type CurveId, CURVES, PLAIN_CURVE } from '../../../media-local/src/tone';
 import { Button } from '../components/primitives';
 import type { LocalMediaAsset } from '../platform';
-import { clipStart, type CompositionView } from './composition';
+import { clipStart } from './composition';
 import { Section, SliderField } from './Inspector';
 import { corrected, graded, matched, withColors } from './matchColor';
 import { frameAt, type FilmFrame, useFilmFrames } from './mediaArtwork';

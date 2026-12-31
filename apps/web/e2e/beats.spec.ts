@@ -14,6 +14,8 @@ test('beats are marked on music, a clip edge snaps to them, and a sound without 
   await addToTimeline(page, 'clip.mp4');
   await expect(timeline(page).getByText('2 clips', { exact: true })).toBeVisible();
   const clip = (name: string) => timeline(page).locator('.timeline-clip', { hasText: name });
+  // An added clip is selected a moment after it appears.
+  await expect(clip('clip.mp4')).toHaveClass(/is-selected/);
   await clip('music.mp3').click();
   const button = timeline(page).getByRole('button', { name: 'Beats', exact: true });
   await button.click();

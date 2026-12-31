@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
-import { textFont, TEXT_FONTS } from '../../../media-local/src/frame-layout';
+import { textFont } from '../../../media-local/src/frame-layout';
 import { Button } from '../components/primitives';
 import { IconButton } from '../editor/controls';
 import { useFontsInView } from '../editor/TextStyleFields';
@@ -8,7 +8,7 @@ import { describeError } from '../errors';
 import { useSession } from '../session';
 import { CORNERS } from './savedLooks';
 import type { LogoCorner, SavedLook, StyleKit } from './types';
-import { useStyleChange, useStyleKit } from './useStyle';
+import { useBrandFonts, useStyleChange, useStyleKit } from './useStyle';
 
 const MOST_COLORS = 6;
 
@@ -25,6 +25,7 @@ export function StyleShelf({ onApply, onPlaceLogo }: { onApply: (look: SavedLook
       ) : null}
       <LogoSection logo={kit.logo} change={change} onPlace={onPlaceLogo} />
       <BrandSection kit={kit} change={change} />
+      <OwnFontSection kit={kit} change={change} />
       <LookSection kind="clip" title="My looks" empty="Select a clip, open Effects on the right, then choose Save this look." kit={kit} change={change} onApply={onApply} />
       <LookSection kind="text" title="My text styles" empty="Select a text, then choose Save this text style." kit={kit} change={change} onApply={onApply} />
       <p className="ed-hint">All of this is here in every project.</p>
@@ -90,6 +91,7 @@ function LogoSection({ logo, change, onPlace }: { logo: StyleKit['logo']; change
 function BrandSection({ kit, change }: { kit: StyleKit; change: Change }) {
   const [color, setColor] = useState('#e0218a');
   const { colors, fonts } = kit;
+  const choices = useBrandFonts();
   const save = (part: { colors?: string[]; fonts?: string[] }) => change.mutate({ type: 'setBrand', colors, fonts, ...part });
   const full = colors.length >= MOST_COLORS;
   return (
@@ -124,7 +126,7 @@ function BrandSection({ kit, change }: { kit: StyleKit; change: Change }) {
             onChange={(e) => save({ fonts: [0, 1].map((at) => (at === place ? e.target.value : (fonts[at] ?? ''))).filter(Boolean) })}
           >
             <option value="">None</option>
-            {TEXT_FONTS.map((font) => (
+            {choices.map((font) => (
               <option key={font.id} value={font.id}>
                 {font.label}
               </option>
@@ -132,6 +134,47 @@ function BrandSection({ kit, change }: { kit: StyleKit; change: Change }) {
           </select>
         </div>
       ))}
+    </section>
+  );
+}
+
+function OwnFontSection({ kit, change }: { kit: StyleKit; change: Change }) {
+  const input = useRef<HTMLInputElement>(null);
+  const fonts = kit.ownFonts.filter((font) => !font.removed);
+  const list = useFontsInView<HTMLUListElement>(fonts.length);
+  const choose = async (file: File | undefined) => {
+    if (file) change.mutate({ type: 'addFont', data: new Uint8Array(await file.arrayBuffer()) });
+  };
+  return (
+    <section aria-label="Your fonts">
+      <h3>Your fonts</h3>
+      {fonts.length > 0 ? (
+        <ul ref={list} className="style-fonts">
+          {fonts.map((font) => (
+            <li key={font.id}>
+              <span data-family={font.id} style={{ fontFamily: `"${font.id}"` }}>
+                {font.label}
+              </span>
+              <IconButton icon="close" size={12} label={`Remove ${font.label}`} onClick={() => change.mutate({ type: 'removeFont', id: font.id })} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <input
+        ref={input}
+        type="file"
+        hidden
+        accept=".ttf,.otf"
+        aria-label="Font file"
+        onChange={(e) => {
+          void choose(e.target.files?.[0]);
+          e.target.value = '';
+        }}
+      />
+      <Button variant="secondary" busy={change.isPending && change.variables.type === 'addFont'} onClick={() => input.current?.click()}>
+        Add a font file
+      </Button>
+      <p className="ed-hint">TTF or OTF. Only add a font you may use in your videos: many free fonts are for personal use only. Projects keep a font you remove here.</p>
     </section>
   );
 }
