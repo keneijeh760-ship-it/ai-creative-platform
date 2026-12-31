@@ -1,6 +1,6 @@
 import type { ClipEffects, CompositionView, LocalCut, MediaIndex, TextTitle, TimelineMarker, LocalTimelineEditAction } from '@acp/contracts';
 import type { ExportOptions, Loudness, ProjectFormat, SoundPart, SoundSettings } from '@acp/media-local';
-import type { AgentApi, AppInfoApi, CaptionApi, CaptionSpeechApi, ClipTiming, CutoutApi, LicenceApi, ProjectToolsApi, RecordingApi, RetimeInput, SmoothCopies, SpeechSetupApi, TimelineFill } from '@acp/ui';
+import type { AgentApi, AppInfoApi, CaptionApi, CaptionSpeechApi, ClipTiming, CutoutApi, LicenceApi, PostingApi, ProjectToolsApi, RecordingApi, RetimeInput, SmoothCopies, SpeechSetupApi, SplitApi, TimelineFill } from '@acp/ui';
 
 /** Shape of `window.acp`, the only API the renderer gets from the preload script. */
 
@@ -207,9 +207,12 @@ export interface DesktopBridge {
   cutouts: CutoutApi;
   /** Null where the app has no speech program to offer. */
   speech: SpeechSetupApi | null;
+  splitting: SplitApi;
   appInfo: AppInfoApi;
   /** The licence for AI. The key itself never comes back to the window. */
   licence: LicenceApi;
+  /** Posting a finished video to an account of the user. */
+  posting: PostingApi;
   projectTools: ProjectToolsApi;
   /** Aborts the in-flight director run for this project; that run rejects with "Edit request cancelled". */
   cancelLocalEditAgent(projectId: string): Promise<void>;

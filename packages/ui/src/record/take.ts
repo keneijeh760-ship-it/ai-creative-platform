@@ -28,6 +28,8 @@ const PIECE_MS = 1000;
 
 /** Records every source to its own file on this device, piece by piece, and all of them from the same moment. */
 export async function startTake(api: RecordingApi, projectId: string, sources: TakeSource[]): Promise<Take> {
+  // A recorder takes a dead camera without complaint and then writes only the sound.
+  if (sources.some(({ stream }) => stream.getTracks().some((track) => track.readyState === 'ended'))) throw new Error(DEVICE_GONE);
   const type = TYPES.find((name) => MediaRecorder.isTypeSupported(name));
   if (!type) throw new Error('This browser cannot record video. Use the latest Edge or Chrome on a computer.');
   const mimeType = type.startsWith('video/mp4') ? 'video/mp4' : 'video/webm';

@@ -147,6 +147,21 @@ describe('cutting', () => {
     assert.equal(track(await cut({ type: 'SplitAll', at: at(3) }), v2).length, 3, 'a locked track is left alone');
   });
 
+  it('splits one clip and its sound at many moments in one step, and leaves the rest', async () => {
+    const { store, open, add, cut, v1, a1, v2 } = await setup();
+    const clip = await add(VIDEO, v1, 1, 6);
+    await add(PHOTO, v2, 0, 8);
+    await cut({ type: 'DetachSound', clipIds: [clip] });
+    const before = await store.open(PROJECT);
+    const after = await cut({ type: 'SplitAt', clipId: clip, times: [at(5), at(2), at(3.5), at(0.5), at(7)] });
+    const parts = [[1, 1], [2, 1.5], [3.5, 1.5], [5, 2]];
+    assert.deepEqual([shape(track(after, v1)), shape(track(after, a1)), shape(track(after, v2))], [parts, parts, [[0, 8]]]);
+    assert.deepEqual(track(after, v1).map((item) => value(item.inPoint)), [0, 1, 2.5, 4]);
+    assert.equal(after.linkGroups.length, 4, 'every piece is linked to its own sound');
+    await undoable(open, before, after);
+    await assert.rejects(cut({ type: 'SplitAt', clipId: clip, times: [at(20)] }));
+  });
+
   it('groups by name, also for the halves of a split and for copies, and moves many clips at once', async () => {
     const { open, add, cut, v1, v2 } = await setup();
     const one = await add(VIDEO, v1, 0, 4);

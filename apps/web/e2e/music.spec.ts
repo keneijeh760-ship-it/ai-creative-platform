@@ -25,6 +25,9 @@ test('music is found by mood and name, fetched only when it is played, and added
   if (process.env.ACP_E2E_SHOTS) await page.screenshot({ path: join(process.env.ACP_E2E_SHOTS, 'web-music.png') });
   await media(page).getByLabel('Search music').fill('zzz');
   await expect(media(page).getByText('No music matches that.')).toBeVisible();
+  const [licences] = await Promise.all([page.waitForEvent('popup'), media(page).getByRole('link', { name: 'Who made this music' }).click()]);
+  await expect(licences.getByText('Autumn, by HoliznaCC0')).toBeVisible();
+  await licences.close();
   await media(page).getByLabel('Search music').fill('autumn');
   expect(fetched).toEqual([]);
 

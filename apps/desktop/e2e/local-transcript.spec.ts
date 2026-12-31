@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { copyFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type ElectronApplication, expect, type Page, test } from '@playwright/test';
@@ -19,6 +20,30 @@ const panel = () => page.getByRole('region', { name: 'Transcript', exact: true }
 const words = () => panel().getByRole('option');
 const shot = async (name: string) => {
   if (process.env.ACP_E2E_SHOTS) await page.screenshot({ path: join(process.env.ACP_E2E_SHOTS, `${name}.png`) });
+};
+
+const RATE = 16_000;
+const soundOf = (file: string): Float32Array => {
+  const { buffer, byteOffset, byteLength } = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:a:0', '-ac', '1', '-ar', String(RATE), '-f', 'f32le', '-'], { maxBuffer: 64 * 1024 * 1024 });
+  return new Float32Array(buffer.slice(byteOffset, byteOffset + byteLength));
+};
+/** 1 when two parts are the same sound. Encoders shift it a little, so the best place within 0.05 s counts. */
+const likeness = (a: Float32Array, aFrom: number, b: Float32Array, bFrom: number, length: number): number => {
+  const size = Math.floor(length * RATE);
+  const first = Math.floor(aFrom * RATE);
+  let best = -1;
+  for (let shift = -0.05 * RATE; shift <= 0.05 * RATE; shift++) {
+    const second = Math.max(0, Math.floor(bFrom * RATE) + shift);
+    let [both, one, two] = [0, 1e-12, 1e-12];
+    for (let i = 0; i < size; i++) {
+      const [x, y] = [a[first + i] ?? 0, b[second + i] ?? 0];
+      both += x * y;
+      one += x * x;
+      two += y * y;
+    }
+    best = Math.max(best, both / Math.sqrt(one * two));
+  }
+  return best;
 };
 
 /** Listens to one file and gives its words, through the same calls as the panel. */
@@ -81,11 +106,29 @@ test('words are written down, cut out of the video, found again, and made into s
     return (await listenTo(projectId, file.id)).map((word) => plain(word.text));
   };
   const exported = await heard('exported');
-  const around = kept.slice(4, 16).map(plain);
+  // An um next to a cut is often not written down the second time, so its sound itself is compared below.
+  const around = kept.slice(4, 16).map(plain).filter((word) => !/^(um|uh|er|hm+)$/.test(word));
   const near = exported.slice(0, 22);
   console.log('cut out:', all.slice(10, 13).join(' '), '| should be there:', around.join(' '), '| in the file:', near.join(' '));
   expect(around.filter((word) => !near.includes(word)).length).toBeLessThanOrEqual(2);
   expect(near.join(' ')).not.toContain(all.slice(10, 13).map(plain).join(' '));
+  const source = await listenTo(projectId, assets[0]!.id);
+  const [original, result] = [soundOf(join(dir, 'talk.mp4')), soundOf(join(dir, 'exported.mp4'))];
+  const pieces = allClips(cut).filter((clip) => clip.assetId === assets[0]!.id);
+  const ums = source.slice(0, 22).filter((word, i) => (i < 10 || i > 12) && /^(um|uh|er|hm+)$/.test(plain(word.text)));
+  expect(ums.length).toBeGreaterThan(0);
+  for (const um of ums) {
+    const middle = (um.startSeconds + um.endSeconds) / 2;
+    const piece = pieces.find((clip) => seconds(clip.inPoint) <= middle && middle < seconds(clip.inPoint) + seconds(clip.duration));
+    expect(piece, `${um.text} at ${um.startSeconds} was cut`).toBeDefined();
+    const from = Math.max(um.startSeconds, seconds(piece!.inPoint));
+    const to = Math.min(um.endSeconds, seconds(piece!.inPoint) + seconds(piece!.duration));
+    const share = (to - from) / (um.endSeconds - um.startSeconds);
+    const same = likeness(original, from, result, from - seconds(piece!.inPoint) + seconds(piece!.start), to - from);
+    console.log(`${um.text} at ${um.startSeconds.toFixed(2)}: ${Math.round(share * 100)}% kept, sound alike ${same.toFixed(2)}`);
+    expect(share).toBeGreaterThan(0.8);
+    expect(same).toBeGreaterThan(0.8);
+  }
 
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(words()).toHaveCount(all.length);

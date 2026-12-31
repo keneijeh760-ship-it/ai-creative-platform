@@ -162,6 +162,7 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
       return added;
     },
     addLocalSound: addSound,
+    musicLicences: './music-licences.txt',
     loadMusic,
     async addLocalRecording(projectId, { name, data }) {
       const asset = await media.adoptRecording(projectId, new File([data], `${name}.wav`, { type: 'audio/wav' }));

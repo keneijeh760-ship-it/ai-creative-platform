@@ -66,7 +66,7 @@ export function SpeechSetupDialog({ onClose, onReady }: { onClose: () => void; o
         </>
       }
     >
-      {!api ? <Notice tone="info">Speech recognition is available in the Windows app only.</Notice> : null}
+      {!api ? <Notice tone="info">Speech recognition is not part of this version.</Notice> : null}
       {api && !status && !error ? <Spinner label="Checking this computer" /> : null}
       {status ? (
         <>
@@ -86,6 +86,13 @@ export function SpeechSetupDialog({ onClose, onReady }: { onClose: () => void; o
               ))}
             </dl>
           )}
+          {api?.licences ? (
+            <p>
+              <a href={api.licences} target="_blank" rel="noopener">
+                Licences
+              </a>
+            </p>
+          ) : null}
           {busy ? (
             <div className="ex-progress">
               <div

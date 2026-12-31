@@ -33,7 +33,8 @@ export class SmallCopies {
       if (url) ready[asset.id] = url;
       else if (!this.failed.has(asset.sha256)) missing.push(asset);
     }
-    this.wanted = missing;
+    // The one that is being made is not done again, which would change the file under the address that was given out.
+    this.wanted = missing.filter((asset) => asset.sha256 !== this.running?.sha256);
     void this.work();
     return { ready, waiting: missing.length };
   }
@@ -67,6 +68,7 @@ export class SmallCopies {
     const asset = this.wanted.shift();
     if (!asset) return;
     const { sha256 } = asset;
+    if (this.urls.has(sha256)) return this.work();
     const controller = new AbortController();
     this.running = { sha256, controller };
     // Put in place at the end: a copy that was interrupted must not be taken for a finished one.

@@ -43,7 +43,13 @@ export interface TimelineWord {
   clipId: string;
   clipStart: number;
   clipEnd: number;
+  /** It lasts far too long for its letters, so something that was not written down can be in it. */
+  unsure?: true;
 }
+
+/** Seconds for each letter. Of the words in clear test speech one in 26 is slower, of those in mumbled speech one in 9. */
+const SLOW = 0.2;
+const isUnsure = ({ text, startSeconds, endSeconds }: HeardWord) => (endSeconds - startSeconds) / (text.length + 1) > SLOW;
 
 /** Gain at which the sound of a picture was moved to a clip of its own. */
 const SILENCED_DB = -40;
@@ -86,7 +92,7 @@ export function placeWords(
       const same = `${clip.assetId}:${i}:${Math.round(start * 20)}`;
       if (said.has(same)) return;
       said.add(same);
-      placed.push({ key: `${clip.id}:${i}`, text: word.text, assetId: clip.assetId, index: i, start, end: Math.min(clipEnd, clipStart + (word.endSeconds - from) / speed), clipId: clip.id, clipStart, clipEnd });
+      placed.push({ key: `${clip.id}:${i}`, text: word.text, assetId: clip.assetId, index: i, start, end: Math.min(clipEnd, clipStart + (word.endSeconds - from) / speed), clipId: clip.id, clipStart, clipEnd, ...(isUnsure(word) ? { unsure: true } : {}) });
     });
   }
   return placed.sort((a, b) => a.start - b.start || a.end - b.end);
@@ -132,6 +138,16 @@ export function cutsForWords(words: readonly TimelineWord[], chosen: ReadonlySet
     if (span) spans.push(span);
   }
   return joinSpans(spans);
+}
+
+/** Cuts at or next to a word whose time is not certain, as moments after the cut. Someone has to listen to these. */
+export function cutsToCheck(spans: readonly Span[], words: readonly TimelineWord[]): number[] {
+  let gone = 0;
+  return spans.flatMap(({ start, end }) => {
+    const at = start - gone;
+    gone += end - start;
+    return words.some((word) => word.unsure && word.start < end + AIR && word.end > start - AIR) ? [at] : [];
+  });
 }
 
 export function joinSpans(spans: readonly Span[]): Span[] {

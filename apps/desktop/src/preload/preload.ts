@@ -21,8 +21,9 @@ import { createAgentBridge } from './agent-bridge';
 import { createCaptionBridge } from './caption-bridge';
 import { createCutoutBridge } from './cutout-bridge';
 import { createRecordingBridge } from './recording-bridge';
-import { createAppInfoBridge, createSpeechBridge } from './setup-bridge';
+import { createAppInfoBridge, createSpeechBridge, createSplitBridge } from './setup-bridge';
 import { createLicenceBridge } from './licence-bridge';
+import { createPostingBridge } from './posting-bridge';
 import { createProjectBridge } from './project-bridge';
 import { parseAddClipInput, parseConfirmFlag, parseLocalAddClipResult, parseLocalAssetId, parseLocalCheckpointResult, parseLocalEditInput, parseLocalHistoryView, parseLocalProjectContentView } from '../shared/local-content-view';
 import { parseLocalProjectId, parseLocalProjectList, parseLocalProjectName, parseLocalProjectView } from '../shared/local-project-view';
@@ -45,8 +46,10 @@ const bridge: DesktopBridge = {
   recording: createRecordingBridge(invoke),
   cutouts: createCutoutBridge(invoke),
   speech: process.platform === 'win32' ? createSpeechBridge(invoke) : null,
+  splitting: createSplitBridge(invoke),
   appInfo: createAppInfoBridge(invoke),
   licence: createLicenceBridge(invoke),
+  posting: createPostingBridge(invoke),
   projectTools: createProjectBridge(invoke),
   getRefreshToken: () => invoke(IPC.sessionGet) as Promise<string | null>,
   setRefreshToken: (token) => invoke(IPC.sessionSet, token) as Promise<void>,

@@ -63,6 +63,9 @@ export function noticesText(files, ffmpegVersion) {
   const person = resolve(desktop, '../../packages/media-local/models/person');
   fonts.push(`${RULE}\nMediaPipe Tasks Vision 1.5.0 and the selfie multiclass model, which cut people out\nLicence: Apache License 2.0. Changed for ClipAide: the code that sent usage records was removed.\n${RULE}\n\n${['LICENSE.txt', 'NOTICE.txt'].map((name) => readFileSync(join(person, name), 'utf8').trim()).join('\n\n')}\n`);
 
+  const split = resolve(desktop, '../../packages/media-local/models/split');
+  fonts.push(`${RULE}\nONNX Runtime Web and Spleeter, which separate voice and music\nLicence: MIT\n${RULE}\n\n${['LICENSE.txt', 'NOTICE.txt'].map((name) => readFileSync(join(split, name), 'utf8').trim()).join('\n\n')}\n`);
+
   // The same list that the browser version shows.
   fonts.push(`${RULE}\nMusic\nLicence: CC0 1.0, public domain\n${RULE}\n\n${readFileSync(resolve(desktop, '../web/public/music-licences.txt'), 'utf8').trim()}\n`);
 

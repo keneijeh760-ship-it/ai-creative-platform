@@ -212,6 +212,16 @@ export function useTimelineActions({
       splitAll: () => {
         void cut({ type: 'SplitAll', at: toTime(toFrame(clock.getTime(), fps), fps) });
       },
+      /** The one video that can be looked through for cuts. */
+      searchable: (() => {
+        const videos = editable.filter(({ clip, track }) => track.kind === 'VIDEO' && clipSpeed(clip) > 0);
+        const asset = videos.length === 1 ? assets.find((item) => item.id === videos[0]!.clip.assetId) : undefined;
+        return asset?.kind === 'VIDEO' && asset.bindingStatus === 'available' ? { clip: videos[0]!.clip, asset } : null;
+      })(),
+      splitAt: async (clip: ClipView, frames: number[]) => {
+        const start = toFrame(clipStart(clip), fps);
+        if (await cut({ type: 'SplitAt', clipId: clip.id, times: frames.map((frame) => toTime(start + frame / fps, fps)) })) onNotice(frames.length === 1 ? 'Split at the cut.' : `Split at ${frames.length} cuts. Undo puts the clip back together.`);
+      },
       selectAfter: () => {
         const ids = items.filter((item) => !item.track.locked && clipStart(item.clip) >= clock.getTime() - 0.5 / fps).map((item) => item.clip.id);
         if (ids.length === 0) onNotice('There is no clip after the playhead.');

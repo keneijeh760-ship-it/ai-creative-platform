@@ -33,9 +33,12 @@ function includeEditor(kind: BuildKind, folder: string): Plugin {
       const problems = kind === 'live' ? launchProblems() : [];
       if (problems.length > 0) this.error(`The site is not ready to go live. Fix these in apps/site/src/config.ts:\n- ${problems.join('\n- ')}`);
       if (!existsSync(join(editor, 'index.html'))) this.error('Build the editor first: pnpm --filter @acp/web build');
+      if (kind === 'live' && !existsSync(join(editor, 'speech'))) this.error('The speech model is missing. Run node apps/web/scripts/speech-files.mjs and build the editor again.');
       const size = (folder: string): number =>
         readdirSync(folder, { withFileTypes: true }).reduce((sum, entry) => {
           const path = join(folder, entry.name);
+          // The speech model and its program are downloaded only when someone asks for captions from speech.
+          if (entry.name.startsWith('speech') || entry.name.startsWith('ort-wasm')) return sum;
           if (entry.isDirectory()) return sum + size(path);
           const file = readFileSync(path);
           // Not part of opening the editor: the Firefox sound encoder loads during an export there, a caption font

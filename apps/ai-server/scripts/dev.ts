@@ -17,11 +17,15 @@ const folder = fileURLToPath(new URL('../.data/', import.meta.url));
 mkdirSync(folder, { recursive: true });
 const provider = new FakeProvider();
 const paystack = new FakePaystack();
+const fakePlatforms = /^http:\/\/127\.0\.0\.1:\d+$/.exec(process.env.FAKE_PLATFORMS ?? '')?.[0];
+const postingApps = { POSTING_ENABLED: 'true', TIKTOK_CLIENT_KEY: 'made-up', TIKTOK_CLIENT_SECRET: 'made-up', GOOGLE_CLIENT_ID: 'made-up', GOOGLE_CLIENT_SECRET: 'made-up', META_APP_ID: 'made-up', META_APP_SECRET: 'made-up', META_LOGIN_CONFIG_ID: 'made-up' };
 const callbacks = new Map<string, { url: string; amount: number }>();
-const env = { ...settings({ PUBLIC_URL: address, SITE_ORIGIN: '', ...(process.env.USER_DAY_USD ? { USER_DAY_USD: process.env.USER_DAY_USD } : {}) }), DB: openDatabase(process.env.DB_FILE ?? `${folder}local.sqlite`) } as Env;
+const env = { ...settings({ PUBLIC_URL: address, SITE_ORIGIN: '', ...(fakePlatforms ? postingApps : {}), ...(process.env.USER_DAY_USD ? { USER_DAY_USD: process.env.USER_DAY_USD } : {}) }), DB: openDatabase(process.env.DB_FILE ?? `${folder}local.sqlite`) } as Env;
 const outside = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input);
   if (url.startsWith('https://ai-gateway.vercel.sh/')) return provider.answer(url, init);
+  // Direct posting is tested against made-up platforms on this computer.
+  if (fakePlatforms && !url.startsWith('https://api.paystack.co/')) return fetch(url.replace('https://', `${fakePlatforms}/`), init);
   if (!url.startsWith('https://api.paystack.co/')) throw new Error('The local server calls nobody');
   const answer = paystack.answer(url, init);
   if (!url.endsWith('/transaction/initialize')) return answer;

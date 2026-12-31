@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { SETUP_IPC } from '../../shared/setup-ipc';
 import { crashReportFile, crashReportStatus, deleteCrashReports, setCrashReports } from '../crash-log';
 import { userFacingError } from '../ipc-validation';
+import { SPLIT_MODELS, SplitSetup } from './split-setup';
 import { SPEECH_MODEL, SPEECH_PROGRAM, type SpeechFile, SpeechSetup } from './speech-setup';
 
 const RUNTIME_PAGE = 'https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist';
@@ -34,7 +35,19 @@ export function createSpeechSetup(userData: string, window: () => BrowserWindow 
   return setup;
 }
 
-export function registerSetupIpc(speech: SpeechSetup, assertTrustedSender: (event: IpcMainInvokeEvent) => void): void {
+export function createSplitSetup(userData: string): SplitSetup {
+  const base = process.env.ACP_SPEECH_TEST_SOURCE;
+  const local = base && /^http:\/\/127\.0\.0\.1:\d+$/.test(base) ? base : null;
+  return new SplitSetup({
+    folder: join(userData, 'separate'),
+    program: join(__dirname, '../separate'),
+    worker: join(__dirname, 'split-worker.js'),
+    fetch: (url, init) => net.fetch(url, init),
+    models: SPLIT_MODELS.map((model) => (local ? { ...model, url: `${local}/${model.name}` } : model)),
+  });
+}
+
+export function registerSetupIpc(speech: SpeechSetup, split: SplitSetup, assertTrustedSender: (event: IpcMainInvokeEvent) => void): void {
   const handle = (channel: string, listener: (...args: unknown[]) => unknown) =>
     ipcMain.handle(channel, async (event, ...args: unknown[]) => {
       try {
@@ -49,6 +62,9 @@ export function registerSetupIpc(speech: SpeechSetup, assertTrustedSender: (even
   handle(SETUP_IPC.speechCancel, () => speech.cancel());
   handle(SETUP_IPC.speechDiscard, () => speech.discard());
   handle(SETUP_IPC.speechRuntimePage, () => shell.openExternal(RUNTIME_PAGE));
+  handle(SETUP_IPC.splitStatus, () => split.status());
+  handle(SETUP_IPC.splitStart, () => split.start());
+  handle(SETUP_IPC.splitCancel, () => split.cancel());
   handle(SETUP_IPC.crashStatus, () => crashReportStatus());
   handle(SETUP_IPC.crashSet, (enabled) => setCrashReports(enabled === true));
   handle(SETUP_IPC.crashShow, () => {

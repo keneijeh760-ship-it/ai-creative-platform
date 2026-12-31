@@ -86,14 +86,16 @@ export function MockBadge() {
 
 export function Modal({ title, children, onClose, footer }: { title: string; children: ReactNode; onClose: () => void; footer: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
+  // One dialog can open over another, so each needs its own.
+  const titleId = useId();
   useEffect(() => {
     const dialog = ref.current;
     if (dialog && !dialog.open) dialog.showModal();
     return () => dialog?.close();
   }, []);
   return (
-    <dialog ref={ref} className="modal" onCancel={(e) => (e.preventDefault(), onClose())} aria-labelledby="modal-title">
-      <h2 id="modal-title">{title}</h2>
+    <dialog ref={ref} className="modal" onCancel={(e) => (e.preventDefault(), onClose())} aria-labelledby={titleId}>
+      <h2 id={titleId}>{title}</h2>
       <div className="modal-body">{children}</div>
       <div className="modal-footer">{footer}</div>
     </dialog>

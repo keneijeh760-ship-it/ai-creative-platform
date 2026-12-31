@@ -1,8 +1,8 @@
 import { join } from 'node:path';
 import { type ElectronApplication, expect, type Page, test } from '@playwright/test';
-import { listenTo, measureSound } from '../../../packages/media-local/src/clean-sound';
+import { listenTo, measureSound, readSound } from '../../../packages/media-local/src/clean-sound';
 import { matchSounds } from '../../../packages/media-local/src/sound-match';
-import { allClips, at, bridge, callBridge, createProject, exportTimeline, ffmpeg, launchApp, newUserDataDir, openProject, peakDb, seconds } from './support';
+import { allClips, at, bridge, callBridge, createProject, exportTimeline, ffmpeg, launchApp, newUserDataDir, openProject, seconds } from './support';
 
 let app: ElectronApplication;
 let page: Page;
@@ -16,6 +16,18 @@ const audioTab = async (index: number) => {
   await page.locator('.timeline-clip').nth(index).click();
   await page.getByRole('tab', { name: 'Audio', exact: true }).last().click();
 };
+/** The level of the 3 kHz tone alone. A filter around it would let some of the speech through. */
+async function toneDb(file: string, from: number): Promise<number> {
+  const all: number[] = [];
+  await readSound(file, { channels: 2, part: { from, seconds: 0.5 } }, ([left]) => void all.push(...left!));
+  let [re, im] = [0, 0];
+  all.forEach((sample, i) => {
+    const value = sample * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / all.length));
+    re += value * Math.cos((2 * Math.PI * 3000 * i) / 48_000);
+    im += value * Math.sin((2 * Math.PI * 3000 * i) / 48_000);
+  });
+  return 20 * Math.log10(Math.hypot(re, im) / (all.length / 4));
+}
 const content = (projectId: string) => bridge(page, 'getLocalProjectContent', projectId);
 
 test('a clearer voice in one copy, one level for all speech, and music that makes room, all kept after a restart', async () => {
@@ -63,13 +75,11 @@ test('a clearer voice in one copy, one level for all speech, and music that make
   expect(allClips(await content(projectId)).filter((clip) => clip.effects?.audio?.duckUnderVoiceDb === -12)).toHaveLength(2);
   const out = join(dir, 'out.mp4');
   await exportTimeline(app, page, projectId, out);
-  const tone = join(dir, 'tone.wav');
-  await ffmpeg('-i', out, '-af', 'highpass=f=2800:poles=2,highpass=f=2800:poles=2,lowpass=f=3200:poles=2', tone);
   // Between the two talks nobody speaks from second 7.5 to 11: -20 dB, minus 6 dB by the points, and 12 more under speech.
-  const [free, under] = [await peakDb(tone, 9.5, 0.5), await peakDb(tone, 12, 0.5)];
+  const [free, under] = [await toneDb(out, 9.5), await toneDb(out, 12)];
   console.warn(`music alone ${free}, under speech ${under}`);
-  expect(free - under).toBeGreaterThan(9);
-  expect(free - under).toBeLessThan(14);
+  expect(Math.abs(free + 26)).toBeLessThan(0.7);
+  expect(Math.abs(under + 38)).toBeLessThan(0.7);
 });
 
 test('a separate recording is lined up with the video, and undo puts it back', async () => {

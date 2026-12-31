@@ -7,7 +7,7 @@ import { compileComposition } from '../../../packages/media-local/src/compile-co
 import { drawFace } from '../../../packages/media-local/src/drawn-face.fixture';
 import type { Hide } from '../../../packages/media-local/src/hide';
 import { BT709, compareEngines, testId } from './engines';
-import { addToTimeline, createProject, exportVideo, ffmpeg, importFiles, openEditor, seek, timeline, workFolder } from './support';
+import { addToTimeline, createProject, exportVideo, ffmpeg, importFiles, openEditor, readPixels, seek, timeline, workFolder } from './support';
 
 const run = promisify(execFile);
 
@@ -108,4 +108,29 @@ test('covers are the same in the preview and both exports', async ({ page }) => 
     whole: true,
     most: 4,
   });
+});
+
+test('faces in a GIF cannot be followed, so only a fixed area is offered', async ({ page }) => {
+  const dir = await workFolder();
+  await ffmpeg('-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=10:d=1', join(dir, 'moves.gif'));
+  await openEditor(page);
+  await createProject(page, 'Gif');
+  await importFiles(page, [join(dir, 'moves.gif')]);
+  await addToTimeline(page, 'moves.gif');
+  await timeline(page).locator('.timeline-clip').first().click();
+  await expect(page.getByText('Faces cannot be followed in a GIF.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Find and cover faces' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Cover an area' }).click();
+  await expect(page.getByRole('button', { name: 'Remove the cover: Area 1' })).toBeVisible();
+  await page.getByLabel('Cover with').selectOption('solid');
+  const stage = join(dir, 'stage.png');
+  // The middle of the picture is black in the preview.
+  await expect
+    .poll(async () => {
+      await page.getByTestId('program-stage').screenshot({ path: stage });
+      const pixels = await readPixels(stage, true);
+      const middle = (90 * 320 + 160) * 3;
+      return Math.max(...pixels.subarray(middle, middle + 3));
+    })
+    .toBeLessThan(20);
 });

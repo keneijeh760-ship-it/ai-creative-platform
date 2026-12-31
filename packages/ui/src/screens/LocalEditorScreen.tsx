@@ -23,6 +23,7 @@ import {
 } from '../editor/composition';
 import { TooltipLayer } from '../editor/controls';
 import { GroupDialog, ReplaceDialog } from '../editor/CutDialogs';
+import { FindCutsDialog } from '../editor/FindCutsDialog';
 import { ExportDialog } from '../editor/ExportDialog';
 import { Inspector } from '../editor/Inspector';
 import { Resizer, usePanelLayout } from '../editor/layout';
@@ -72,7 +73,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
   const [mode, setMode] = useState<ViewerMode>('program');
   const [tool, setTool] = useState<TimelineTool>('select');
   const [snap, setSnap] = useState(true);
-  const [dialog, setDialog] = useState<'export' | 'record' | 'shortcuts' | 'versions' | 'replace' | 'group' | null>(null);
+  const [dialog, setDialog] = useState<'export' | 'record' | 'shortcuts' | 'versions' | 'replace' | 'group' | 'cuts' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const timeline = useRef<TimelineHandle>(null);
   const dragAsset = useRef<LocalMediaAsset | null>(null);
@@ -672,6 +673,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
           onNotice={setNotice}
           onReplace={openReplace}
           onGroup={openGroup}
+          onFindCuts={() => setDialog('cuts')}
           markers={markers}
           visuals={visuals}
         />
@@ -756,6 +758,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
           onStart={(options) => void exporter.start(data.revision, composition, options)}
           onCancel={() => void exporter.cancel()}
           onSave={() => void exporter.save()}
+          posting={platform.posting}
           onClose={() => {
             setDialog(null);
             // A finished or failed run has been read; the next visit starts from the settings again.
@@ -772,6 +775,18 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
           onReplace={(asset) => {
             setDialog(null);
             void actions.replace(actions.replaceable!.clip, asset);
+          }}
+        />
+      ) : null}
+      {dialog === 'cuts' && actions.searchable ? (
+        <FindCutsDialog
+          clip={actions.searchable.clip}
+          asset={actions.searchable.asset}
+          fps={framesPerSecond(composition)}
+          onClose={() => setDialog(null)}
+          onSplit={(frames) => {
+            setDialog(null);
+            void actions.splitAt(actions.searchable!.clip, frames);
           }}
         />
       ) : null}

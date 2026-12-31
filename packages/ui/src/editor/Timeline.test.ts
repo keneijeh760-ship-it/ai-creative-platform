@@ -104,6 +104,7 @@ function render(selectedIds: string[]): string {
     onNotice: vi.fn(),
     onReplace: vi.fn(),
     onGroup: vi.fn(),
+    onFindCuts: vi.fn(),
     markers: { list: [], fps: 30, snapTargets: [] } as unknown as Markers,
     visuals: { titles: [], title: null } as unknown as Visuals,
   });

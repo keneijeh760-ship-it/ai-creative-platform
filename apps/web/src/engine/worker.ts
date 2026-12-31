@@ -5,6 +5,7 @@ import { CanvasSink } from 'mediabunny';
 import { BeatFinder, type Beats, MAX_BEAT_SECONDS } from '../../../../packages/media-local/src/beats';
 import { MAX_CLEAN_SECONDS } from '../../../../packages/media-local/src/denoise';
 import { type Loudness, LoudnessMeter } from '../../../../packages/media-local/src/loudness';
+import { MAX_SPLIT_SECONDS, openNetworks, SPLIT_RATE, Splitter, type SplitNetworks, type SplitPart, ToSplitRate } from '../../../../packages/media-local/src/split';
 import { finishVoice, needsFinish, type Pull, VoiceStart } from '../../../../packages/media-local/src/voice';
 import { toPcm16, wavHeader } from '../../../../packages/media-local/src/wav';
 import { finishRecording } from './finish-recording';
@@ -107,13 +108,41 @@ function blobReader(parts: Blob[], channels: number): Pull {
 }
 
 /** Same length and times as the source, at its own sample rate. */
+/** Fetched the first time somebody separates a sound, from this site. */
+async function networks(): Promise<SplitNetworks> {
+  const read = async (address: string) => {
+    const response = await fetch(address);
+    if (!response.ok) throw new Error('What separates voice and music could not be loaded. Check the connection and try again.');
+    return new Uint8Array(await response.arrayBuffer());
+  };
+  const [runner, program, voice, music] = await Promise.all([
+    import('../../../../packages/media-local/models/split/ort.wasm.bundle.min.mjs'),
+    read(new URL('../../../../packages/media-local/models/split/ort-wasm-simd-threaded.wasm', import.meta.url).href),
+    read(new URL('../../../../packages/media-local/models/split/voice.onnx', import.meta.url).href),
+    read(new URL('../../../../packages/media-local/models/split/music.onnx', import.meta.url).href),
+  ]);
+  return openNetworks(runner, { program, voice, music });
+}
+
+async function* separated(blocks: AsyncIterable<Float32Array[]>, rate: number, channels: number, keep: SplitPart): AsyncGenerator<Float32Array[]> {
+  const splitter = new Splitter(channels, keep, await networks());
+  const even = new ToSplitRate(rate, channels);
+  for await (const block of blocks) yield await splitter.process(even.process(block));
+  const rest = even.flush();
+  if (rest.length > 0) yield await splitter.process(rest);
+  yield await splitter.flush();
+}
+
 async function clean({ file, settings }: Extract<Task, { type: 'clean' }>): Promise<Blob | null> {
   using input = openMedia(file);
   const track = await input.getPrimaryAudioTrack();
   if (!track) return null;
-  const [duration, rate, count] = await Promise.all([input.computeDuration(), track.getSampleRate(), track.getNumberOfChannels()]);
+  const [duration, sourceRate, count] = await Promise.all([input.computeDuration(), track.getSampleRate(), track.getNumberOfChannels()]);
   if (duration > MAX_CLEAN_SECONDS) throw new Error('This works for files of up to one hour. Split the file first.');
+  if (settings.keep && duration > MAX_SPLIT_SECONDS) throw new Error('Separating works for files of up to 20 minutes. Split the file first.');
   const channels = count === 1 ? 1 : 2;
+  const rate = settings.keep ? SPLIT_RATE : sourceRate;
+  const source = played(track, channels, sourceRate);
   const start = new VoiceStart(rate, channels, settings);
   const twice = needsFinish(settings);
   const parts: Blob[] = [];
@@ -123,7 +152,7 @@ async function clean({ file, settings }: Extract<Task, { type: 'clean' }>): Prom
     frames += block[0].length;
     parts.push(twice ? new Blob(block as Float32Array<ArrayBuffer>[]) : new Blob([toPcm16(block)]));
   };
-  for await (const block of played(track, channels, rate)) {
+  for await (const block of settings.keep ? separated(source, sourceRate, channels, settings.keep) : source) {
     keep(start.process(block));
     progress(Math.min(99, Math.floor((frames / rate / duration) * 100)));
   }

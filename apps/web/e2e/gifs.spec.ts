@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { BT709, compareEngines } from './engines';
+import { BT709, compareEngines, testId } from './engines';
 import { createProject, ffmpeg, importFiles, openEditor, workFolder } from './support';
 
 const COLOURS = ['red', 'lime', 'blue', 'yellow'];
@@ -21,7 +21,8 @@ test('moving GIFs look the same in all three places', async ({ page }) => {
       'grey.mp4': ['-f', 'lavfi', '-i', 'color=0x808080:size=1280x720:rate=30:duration=2', '-vf', 'scale=out_color_matrix=bt709', ...BT709],
     },
     clips: [
-      { file: 'uneven.gif', startSeconds: 0, seconds: 2 },
+      // The cover stays, whatever moves below it.
+      { file: 'uneven.gif', startSeconds: 0, seconds: 2, effects: { hide: { style: 'solid', assetId: '', covers: [{ id: testId(1), kind: 'area', keys: [[0, 0.1, 0.2, 0.3, 0.6]] }] } } },
       { file: 'one.gif', startSeconds: 2, seconds: 1 },
       { file: 'grey.mp4', startSeconds: 3, seconds: 2 },
       { file: 'clear.gif', onTop: true, startSeconds: 3, seconds: 2, effects: { layout: { x: 0.5, y: 0.5, scale: 0.8 } } },

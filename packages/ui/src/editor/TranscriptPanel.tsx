@@ -1,7 +1,7 @@
 import type { CompositionView } from '@acp/contracts';
 import { useQuery } from '@tanstack/react-query';
 import { type CSSProperties, type KeyboardEvent, memo, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { cutsForPauses, cutsForWords, findPauses, findRepeats, isFiller, searchWords, type TimelineWord } from '../../../media-local/src/speech-edit';
+import { cutsForPauses, cutsForWords, cutsToCheck, findPauses, findRepeats, isFiller, searchWords, type TimelineWord } from '../../../media-local/src/speech-edit';
 import { type ShortIdea, suggestShorts } from '../../../media-local/src/speech-shorts';
 import { Icon } from '../components/icons';
 import { Button } from '../components/primitives';
@@ -17,6 +17,7 @@ import type { TranscriptTools } from './useTranscript';
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
 const MAX_FOUND = 60;
+const MAX_CHECKED = 4;
 
 /** Paragraphs end with a sentence or a pause. Long ones are cut, so that a change draws only a little again. */
 function paragraphsOf(words: readonly TimelineWord[]): { from: number; to: number }[] {
@@ -66,7 +67,10 @@ export function TranscriptPanel({
       const spans = cutsForWords(words, chosen, fps);
       if (spans.length === 0) return setSaid('These words are said at the same time as others, so they cannot be cut out.');
       clock.pause();
-      if (await cut(spans)) setSaid(`${plural(chosen.size, 'word')} cut out. Undo brings ${chosen.size === 1 ? 'it' : 'them'} back.`);
+      const check = cutsToCheck(spans, words);
+      const places = check.slice(0, MAX_CHECKED).map((at) => timecode(at, fps)).join(', ');
+      const warning = check.length === 0 ? '' : ` Listen at ${places}${check.length > MAX_CHECKED ? ` and ${check.length - MAX_CHECKED} more` : ''}: the words there were hard to hear, so the cut may not be exact.`;
+      if (await cut(spans)) setSaid(`${plural(chosen.size, 'word')} cut out. Undo brings ${chosen.size === 1 ? 'it' : 'them'} back.${warning}`);
     },
     [clock, cut, fps, words],
   );

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { capitalsAreNames, keyWords } from './key-words';
-import { isFiller, searchWords, type TimelineWord } from './speech-edit';
+import { cutsToCheck, isFiller, placeWords, searchWords, type TimelineWord } from './speech-edit';
 import { suggestShorts } from './speech-shorts';
 
 const picked = (text: string, opens = true) => {
@@ -72,4 +72,14 @@ describe('parts for short videos', () => {
     expect(searchWords(said, 'cafe is op')).toEqual([{ from: 1, to: 3 }]);
     expect(searchWords(said, 'closed')).toEqual([]);
   });
+});
+
+it('says where a cut may be wrong, in times after the cuts', () => {
+  const time = (value: number) => ({ numerator: value, denominator: 1 });
+  const clip = { id: 'c', assetId: 'a', start: time(0), duration: time(20), inPoint: time(0), effects: null };
+  const heard = [['We', 0, 0.3], ['um', 0.3, 0.6], ['said', 0.6, 3], ['it', 9, 9.2], ['twice', 9.2, 9.6]].map(([text, startSeconds, endSeconds]) => ({ text, startSeconds, endSeconds }) as { text: string; startSeconds: number; endSeconds: number });
+  const words = placeWords({ tracks: [{ name: 'V1', kind: 'VIDEO', muted: false, sortIndex: 0, clips: [clip] }] }, [{ id: 'a', kind: 'VIDEO', fileName: 'talk.mp4' }], new Map([['a', heard]]));
+  expect(words.map((word) => word.unsure === true)).toEqual([false, false, true, false, false]);
+  expect(cutsToCheck([{ start: 0.3, end: 0.6 }, { start: 9, end: 9.2 }], words)).toEqual([0.3]);
+  expect(cutsToCheck([{ start: 0, end: 0.2 }, { start: 2, end: 2.5 }], words)).toEqual([1.8]);
 });

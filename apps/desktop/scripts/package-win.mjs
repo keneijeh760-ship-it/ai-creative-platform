@@ -4,7 +4,7 @@
  * and needs the three values that Partner Center shows for the app. See docs/ops/RELEASE_WINDOWS.md.
  */
 import { createHash } from 'node:crypto';
-import { copyFile, cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -80,7 +80,9 @@ const artifacts = await buildInstaller({
     ...(forStore ? { appx: { identityName, publisher, publisherDisplayName, applicationId: 'ClipAide', displayName: 'ClipAide', backgroundColor: '#161617', languages: ['en-US'], artifactName: 'ClipAide-Store-${version}-x64.${ext}' } } : {}),
   },
 });
-if ((await stat(join(resources, 'app.asar'))).size > 10_000_000) throw new Error('app.asar is larger than our own code. Something else was packed.');
+const own = await readdir(join(appFolder, 'dist'), { recursive: true, withFileTypes: true });
+const sizes = await Promise.all(own.filter((entry) => entry.isFile() && !entry.name.endsWith('.map')).map(async (entry) => (await stat(join(entry.parentPath, entry.name))).size));
+if ((await stat(join(resources, 'app.asar'))).size > sizes.reduce((sum, size) => sum + size, 1_000_000)) throw new Error('app.asar is larger than our own code and media. Something else was packed.');
 for (const file of artifacts.filter((path) => /\.(exe|appx)$/.test(path))) {
   const hash = createHash('sha256').update(await readFile(file)).digest('hex');
   await writeFile(`${file}.sha256`, `${hash}  ${file.split(/[\\/]/).at(-1)}\n`);

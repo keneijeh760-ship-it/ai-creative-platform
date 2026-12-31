@@ -103,6 +103,7 @@ export function Timeline({
   onNotice,
   onReplace,
   onGroup,
+  onFindCuts,
   markers,
   visuals,
 }: {
@@ -123,6 +124,7 @@ export function Timeline({
   onNotice: (text: string) => void;
   onReplace: () => void;
   onGroup: () => void;
+  onFindCuts: () => void;
   markers: Markers;
   visuals: Visuals;
 }) {
@@ -650,6 +652,7 @@ export function Timeline({
     { label: 'Group clips', shortcut: 'Ctrl+G', disabled: !actions.canGroup, onSelect: onGroup },
     { label: 'Ungroup clips', shortcut: 'Ctrl+Shift+G', disabled: !actions.canUngroup, onSelect: actions.ungroup },
     { label: 'Split every track at playhead', icon: 'split', shortcut: 'Ctrl+Shift+B', separated: true, disabled: clips.size === 0, onSelect: actions.splitAll },
+    { label: 'Find the cuts in this video', disabled: !actions.searchable, onSelect: onFindCuts },
     { label: 'Select everything after playhead', shortcut: 'A', disabled: clips.size === 0, onSelect: actions.selectAfter },
     { label: 'Go to next marker', icon: 'marker', shortcut: 'Shift+M', separated: true, disabled: markers.list.length === 0, onSelect: () => markers.jump(1) },
     { label: 'Go to previous marker', shortcut: 'Shift+N', disabled: markers.list.length === 0, onSelect: () => markers.jump(-1) },

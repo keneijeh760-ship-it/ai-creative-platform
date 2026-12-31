@@ -64,6 +64,13 @@ export function MusicShelf({ onAdd }: { onAdd: (track: MusicTrack) => Promise<vo
           </li>
         ))}
       </ul>
+      {platform.musicLicences ? (
+        <p className="ed-hint">
+          <a href={platform.musicLicences} target="_blank" rel="noopener">
+            Who made this music
+          </a>
+        </p>
+      ) : null}
     </div>
   );
 }

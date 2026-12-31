@@ -180,6 +180,7 @@ export const ClipAudioEffects = z
     /** What was done to that copy. Left out by versions that only took out noise. */
     cleanWith: z
       .object({
+        keep: z.enum(['voice', 'music']).optional(),
         noise: z.literal(true).optional(),
         clear: z.literal(true).optional(),
         even: z.literal(true).optional(),

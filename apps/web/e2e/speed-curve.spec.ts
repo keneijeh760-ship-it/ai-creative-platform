@@ -17,7 +17,7 @@ test('a clip follows a speed curve, plays backwards, and goes back to normal', a
   await expect(use).toBeDisabled();
   const preset = SPEED_CURVES[0]!;
   await page.getByRole('button', { name: preset.label, exact: true }).click();
-  await page.locator('.ed-curve').screenshot({ path: test.info().outputPath('curve.png') });
+  await page.locator('.ed-curve', { has: use }).screenshot({ path: test.info().outputPath('curve.png') });
   await use.click();
   await expect(timeline(page).getByText('Curve', { exact: true })).toBeVisible({ timeout: 90_000 });
   // The sound ends a little after the last picture, which stays until then.

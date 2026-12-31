@@ -37,7 +37,6 @@ import {
   type Beats,
   detectSilence,
   findBeats,
-  fitWordsToSound,
   transcribe,
   type TranscriptWord,
   type WaveformPeaks,
@@ -47,10 +46,12 @@ import {
   listenTo,
   matchSounds,
   measureSound,
+  probeMedia,
   quietLevel,
   type SilenceRange,
   type SoundPart,
   type SoundSettings,
+  type SplitFile,
   retimedName,
   writeCleanSound,
   writeRetimedCopy,
@@ -58,7 +59,7 @@ import {
 import type { CompositionView } from '@acp/contracts';
 import type { FrameRequest, RetimeInput } from '@acp/ui';
 import { userFacingError } from './ipc-validation';
-import { timelineSummary, toTimelineEditActions } from './local-media-director';
+import { coveredFiles, timelineSummary, toTimelineEditActions } from './local-media-director';
 import type { LocalContentAsset, LocalProjectContent } from './local-project-content';
 import { LocalProjectError } from './local-projects';
 import type {
@@ -713,7 +714,7 @@ export class LocalMediaStore {
   }
 
   /** A better copy of the sound, as media of its own. Asking again gives the same copy. */
-  async cleanSound(projectId: string, assetId: string, settings: SoundSettings, folder: string): Promise<LocalMediaAsset> {
+  async cleanSound(projectId: string, assetId: string, settings: SoundSettings, folder: string, split?: SplitFile): Promise<LocalMediaAsset> {
     const asset = await this.binding(projectId, assetId);
     await this.refreshBinding(asset);
     if (asset.bindingStatus !== 'available') throw new Error(`Media is offline: ${asset.fileName}`);
@@ -728,7 +729,7 @@ export class LocalMediaStore {
         if (this.closed) controller.abort();
         this.work.add(controller);
         try {
-          await writeCleanSound(asset.absolutePath, target, { signal: controller.signal, settings });
+          await writeCleanSound(asset.absolutePath, target, { signal: controller.signal, settings, split });
         } finally {
           this.work.delete(controller);
         }
@@ -876,7 +877,7 @@ export class LocalMediaStore {
 
   /** The number goes up when words or times get better, so that older ones are not used again. */
   private transcriptFile(sha256: string): string {
-    return join(this.cacheDir, 'transcripts', `${sha256}.2.json`);
+    return join(this.cacheDir, 'transcripts', `${sha256}.3.json`);
   }
 
   private async cachedTranscript(sha256: string): Promise<TranscriptWord[] | null> {
@@ -913,9 +914,8 @@ export class LocalMediaStore {
     this.work.add(controller);
     try {
       const words = await transcribe(absolutePath, dir, { signal: controller.signal, onProgress });
-      const fitted = fitWordsToSound(words, await detectSilence(absolutePath, -35, 0.25, { signal: controller.signal }));
-      await writeAtomic(file, JSON.stringify(fitted));
-      return fitted;
+      await writeAtomic(file, JSON.stringify(words));
+      return words;
     } finally {
       this.work.delete(controller);
     }
@@ -995,6 +995,7 @@ export class LocalMediaStore {
     if (assets.length === 0) throw new Error('Import local media before running the local edit agent');
     const content = await this.projectContent(projectId);
     const timeline = content && timelineSummary(content);
+    const covered = content ? coveredFiles(content) : new Set<string>();
     const used = new Set(timeline?.tracks.flatMap((track) => track.clips.map((clip) => clip.assetId)));
     const mapAssets: ProjectMediaMap['assets'] = [];
     for (const asset of [...assets]) {
@@ -1010,7 +1011,7 @@ export class LocalMediaStore {
         id: asset.id,
         fileName: asset.fileName,
         kind: asset.kind,
-        index,
+        index: index && covered.has(asset.id) ? { ...index, frames: [] } : index,
         durationSeconds: asset.kind === 'IMAGE' ? null : asset.durationSeconds,
       });
     }
@@ -1236,6 +1237,14 @@ export class LocalMediaStore {
     if (!job || job.view.status !== 'SUCCEEDED') throw new Error('Local render is not ready');
     const name = await this.projectContext?.name(job.projectId).catch(() => '');
     return this.saveCopy(job.outputPath, exportFileName(name ?? '', extname(job.outputPath).slice(1)), parent);
+  }
+
+  /** For direct posting. Stays in the main process. */
+  async finishedVideo(id: string): Promise<{ path: string; size: number; seconds: number; width: number; height: number }> {
+    const job = this.renderJobs.get(id);
+    if (!job || job.view.status !== 'SUCCEEDED' || extname(job.outputPath) !== '.mp4') throw new Error('Export the video first.');
+    const [{ size }, probe] = await Promise.all([fs.stat(job.outputPath), probeMedia(job.outputPath)]);
+    return { path: job.outputPath, size, seconds: probe.durationSeconds ?? 0, width: probe.width ?? 0, height: probe.height ?? 0 };
   }
 
   /** Never returns the chosen path: absolute paths stay out of the renderer. */

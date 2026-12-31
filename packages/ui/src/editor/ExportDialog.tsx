@@ -2,6 +2,8 @@ import type { CompositionView } from '@acp/contracts';
 import { type CSSProperties, useState } from 'react';
 import { EXPORT_FRAME_RATES, EXPORT_QUALITIES, EXPORT_SIZES, type ExportOptions, exportSize } from '../../../media-local/src/export-options';
 import { Icon } from '../components/icons';
+import { PostExport } from '../posting/PostDialog';
+import type { PostingApi } from '../posting/types';
 import { Button, Field, Modal, Select } from '../components/primitives';
 import { framesPerSecond, type PlaybackPlan, timecode } from './composition';
 import type { ExportState } from './useExport';
@@ -15,6 +17,7 @@ export function ExportDialog({
   onCancel,
   onSave,
   onClose,
+  posting,
 }: {
   composition: CompositionView;
   revision: number;
@@ -24,6 +27,7 @@ export function ExportDialog({
   onCancel: () => void;
   onSave: () => void;
   onClose: () => void;
+  posting?: PostingApi;
 }) {
   const projectFps = framesPerSecond(composition);
   const [options, setOptions] = useState(state.options);
@@ -64,6 +68,7 @@ export function ExportDialog({
               {phase === 'idle' ? 'Start export' : 'Export again'}
             </Button>
           )}
+          {posting && done && !again && savedVideo && job ? <PostExport api={posting} job={job} /> : null}
           {done ? (
             <Button variant={again ? 'secondary' : 'primary'} onClick={onSave}>
               {phase === 'saved' ? 'Save another copy' : savedVideo ? 'Save MP4' : 'Save M4A'}

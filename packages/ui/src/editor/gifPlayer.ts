@@ -15,6 +15,8 @@ export async function openGif(file: Blob): Promise<GifPlayer | null> {
   if (timing.delays.length < 2) return null;
   if (typeof ImageDecoder === 'undefined') throw new Error('This browser cannot play moving GIFs. Use the latest Edge, Chrome or Firefox, or convert it to MP4.');
   const decoder = new ImageDecoder({ data, type: 'image/gif', preferAnimation: true });
+  // `completed` alone can come before the number of frames is known.
+  await decoder.tracks.ready;
   await decoder.completed;
   const last = (decoder.tracks.selectedTrack?.frameCount ?? 1) - 1;
   let shown: { index: number; picture: VideoFrame } | null = null;

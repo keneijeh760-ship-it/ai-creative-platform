@@ -19,6 +19,15 @@ function lookOf(effects: ClipEffects | null): ClipLookSummary | null {
   return kept.length > 0 ? (Object.fromEntries(kept) as ClipLookSummary) : null;
 }
 
+/**
+ * Files with a face or area covered in some clip. Their stored frames are taken from the source and show what is under the
+ * cover, so none of them may go to a model. A clip can show a copy of the file that was searched, so both count.
+ */
+export function coveredFiles(content: LocalProjectContent): Set<string> {
+  const clips = content.composition.tracks.flatMap((track) => track.clips);
+  return new Set(clips.flatMap(({ assetId, effects }) => (effects?.hide ? [assetId, effects.hide.assetId] : [])));
+}
+
 /** The project as the director sees it: seconds instead of rationals, tracks in composition order. */
 export function timelineSummary(content: LocalProjectContent): TimelineSummary {
   const { composition } = content;

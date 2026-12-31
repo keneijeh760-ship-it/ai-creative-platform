@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { MATCH_RATE, matchSounds, SoundPrint } from './sound-match';
+import { MATCH_RATE, matchSounds as match, SoundPrint } from './sound-match';
+
+/** With real pauses, so the test runner can get a word in. */
+const matchSounds = (a: Int16Array, b: Int16Array, near: number) => match(a, b, near, () => new Promise((resolve) => setImmediate(resolve)));
 
 const random = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32) * 2 - 1;
 
@@ -54,13 +57,31 @@ describe('lining up two recordings by their sound', { timeout: 120_000 }, () => 
   it('finds the place to within a few milliseconds, with another tone, echo, noise and a drifting clock', async () => {
     // The microphone started 6.4 s after the video, then 4.25 s before it, then only shares its end.
     for (const [mic, video] of [[16.4, 10], [5.75, 10], [40, 10]] as const) {
-      const match = await matchSounds(clean(mic, 40), heard(scene, video, 45, { noise: 0.06, drift: 4e-5, seed: 9 }), 20);
-      expect(match, `${mic}`).not.toBeNull();
-      expect(match!.agreement).toBeGreaterThan(0.8);
-      expect(Math.abs(match!.offset - (mic - video))).toBeLessThan(0.008);
+      const found = await matchSounds(clean(mic, 40), heard(scene, video, 45, { noise: 0.06, drift: 4e-5, seed: 9 }), 20);
+      expect(found, `${mic}`).not.toBeNull();
+      expect(found!.agreement).toBeGreaterThan(0.8);
+      expect(Math.abs(found!.offset - (mic - video))).toBeLessThan(0.008);
     }
     const short = await matchSounds(clean(31, 5), heard(scene, 10, 45, { noise: 0.03, drift: 0, seed: 9 }), 2);
     expect(Math.abs(short!.offset - 21)).toBeLessThan(0.008);
+  });
+
+  it('takes the sound itself and not its echo when loudness rises slowly under noise', async () => {
+    const next = random(4);
+    const swell = (t: number) => (Math.sin(3.1 * t + 4) * Math.sin(0.13 * t * t + t)) ** 2;
+    const waves = Float32Array.from({ length: 30 * MATCH_RATE }, (_, i) => 0.1 * swell(i / MATCH_RATE) * next());
+    const hiss = random(8);
+    const camera = Float32Array.from({ length: 20 * MATCH_RATE }, (_, i) => {
+      const at = (delay: number) => waves[i + 2 * MATCH_RATE - delay]!;
+      return 0.24 * at(0) + 0.15 * at(184) + 0.09 * at(328) + 0.01 * hiss();
+    });
+    const print = (sound: Float32Array) => {
+      const all = new SoundPrint();
+      all.add(sound);
+      return all.samples();
+    };
+    const recorder = print(waves.slice(5.32 * MATCH_RATE, 17 * MATCH_RATE));
+    for (const near of [0, 9]) expect((await matchSounds(print(camera), recorder, near))?.offset).toBeCloseTo(-3.32, 3);
   });
 
   it('says so when they did not hear the same', async () => {

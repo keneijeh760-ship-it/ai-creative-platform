@@ -200,10 +200,14 @@ export function RecordDialog({
     if (!devices) return;
     const gone = () => {
       if (running.current) return running.current.stop(DEVICE_GONE);
+      // The one that is left goes off too.
+      stopStream(devices);
       setDevices(null);
       setPhase((now) => (now === 'counting' ? 'ready' : now));
       setError(`${DEVICE_GONE} Connect it again, then try again.`);
     };
+    // It can be gone before anybody listens, and no event comes then.
+    if (devices.getTracks().some((track) => track.readyState === 'ended')) return gone();
     for (const track of devices.getTracks()) track.addEventListener('ended', gone);
     return () => devices.getTracks().forEach((track) => track.removeEventListener('ended', gone));
   }, [devices]);
@@ -259,6 +263,8 @@ export function RecordDialog({
       running.current = null;
       mix?.close();
       if (dropped.current) return;
+      // Off at once, not when the review is ready.
+      stopStream(devices);
       if (problem) setError(`The recording stopped. ${problem} What was recorded before that is kept.`);
       setReview(await api.preview(projectId, started.id, started.roles[0]!).catch(() => null));
       setPhase('review');

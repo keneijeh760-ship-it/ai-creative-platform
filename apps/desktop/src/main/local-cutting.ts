@@ -38,6 +38,8 @@ export function applyCut(content: LocalProjectContent, cut: LocalCut, createId: 
       return replace(content, cut.clipId, cut.assetId);
     case 'SplitAll':
       return splitAll(content, cut.at, createId);
+    case 'SplitAt':
+      return splitAt(content, cut.clipId, cut.times, createId);
     case 'DetachSound':
       return cut.clipIds.reduce((now, id) => detachSound(now, id, createId), content);
     case 'Group':
@@ -315,10 +317,31 @@ function splitAll(content: LocalProjectContent, at: RationalTime, createId: () =
   const held = new Set(content.linkGroups.filter((item) => item.clipIds.some((id) => stuck.has(id))).flatMap((item) => item.clipIds));
   const cut = under.filter((item) => !stuck.has(item.clip.id) && !held.has(item.clip.id));
   if (cut.length === 0) return refuse('Move the playhead onto a clip first.');
+  return splitThese(content, cut.map((item) => item.clip), at, createId);
+}
+
+/** From the last moment to the first, so that the clip keeps its id and only the part before the next cut is left of it. */
+function splitAt(content: LocalProjectContent, clipId: string, times: readonly RationalTime[], createId: () => string): LocalProjectContent {
+  const { frameRate } = content.composition;
+  const sliver = frameRate.denominator / frameRate.numerator / 2;
+  const members = [...open(content, [clipId]).keys()];
+  const next = [...times]
+    .sort((a, b) => rationalToSeconds(b) - rationalToSeconds(a))
+    .reduce((now, at) => {
+      const moment = rationalToSeconds(at);
+      const under = now.composition.tracks.flatMap((track) => track.clips).filter((clip) => members.includes(clip.id) && moment > startOf(clip) + sliver && moment < endOf(clip) - sliver);
+      return under.length > 0 ? splitThese(now, under, at, createId) : now;
+    }, content);
+  return next === content ? refuse('Those moments are not inside the clip.') : next;
+}
+
+/** Splits these clips at one moment. What is linked stays linked on each side. */
+function splitThese(content: LocalProjectContent, clips: readonly ClipView[], at: RationalTime, createId: () => string): LocalProjectContent {
+  const moment = rationalToSeconds(at);
   const all = new Map(content.composition.tracks.flatMap((track) => track.clips.map((clip) => [clip.id, clip] as const)));
   const right = new Map<string, string>();
   let next = content;
-  for (const { clip } of cut) {
+  for (const clip of clips) {
     const split = applySplitClip(next, { clipId: clip.id, at }, createId);
     next = split.content;
     right.set(clip.id, split.rightClipId);

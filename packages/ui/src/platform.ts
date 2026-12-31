@@ -8,8 +8,9 @@ import type { AgentApi } from './agent/types';
 import type { CaptionApi } from './editor/captionTypes';
 import type { CutoutApi } from './editor/cutoutTypes';
 import type { RecordingApi } from './record/types';
-import type { AppInfoApi, SpeechSetupApi } from './setup/types';
+import type { AppInfoApi, SpeechSetupApi, SplitApi } from './setup/types';
 import type { LicenceApi } from './licence/types';
+import type { PostingApi } from './posting/types';
 import type { ProjectToolsApi } from './project/types';
 import type { ProjectFormat } from '../../media-local/src/project-format';
 
@@ -194,10 +195,14 @@ export interface PlatformAdapter {
   readonly recording?: RecordingApi;
   /** Only hosts that can download and run the speech program have this. */
   readonly speech?: SpeechSetupApi;
+  /** Only hosts that have to fetch what separates voice and music have this. */
+  readonly splitting?: SplitApi;
   /** Crash reports and licences of an installed app. */
   readonly appInfo?: AppInfoApi;
   /** Only hosts that can use a paid plan have this. */
   readonly licence?: LicenceApi;
+  /** Only the Windows app can send a finished video to an account of the user. */
+  readonly posting?: PostingApi;
   /** Copies and versions of a project, pictures of a moment, and the looks and brand of the user. */
   readonly projectTools?: ProjectToolsApi;
   saveFile(url: string, suggestedName: string): Promise<{ saved: boolean; path: string | null }>;
@@ -232,6 +237,8 @@ export interface PlatformAdapter {
   importLocalProjectMedia?(projectId: string): Promise<LocalMediaAsset[]>;
   /** Puts a sound or, by its `stickerKey`, a sticker that ships with the app among the media of a project. Adding it again gives the same item. */
   addLocalSound?(projectId: string, soundId: string): Promise<LocalMediaAsset>;
+  /** A page that says who made the music. The desktop app has it in its notices file. */
+  musicLicences?: string;
   /** The file of a music track that comes with the app, to listen to it before it is added. */
   loadMusic?(id: string): Promise<Blob>;
   /** Keeps sound made in the editor, such as a voiceover, as media of the project. `data` is a WAV file. */

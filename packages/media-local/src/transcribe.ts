@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { delimiter, join } from 'node:path';
-import { TranscriberMissingError, type TranscriptWord } from './caption-lines';
+import { fitWordsToSound, joinPieces, TranscriberMissingError, type TranscriptWord } from './caption-lines';
 import { runFfmpeg } from './ffmpeg';
+import { detectSilence } from './index-media';
 
 export * from './caption-lines';
 
@@ -42,40 +43,26 @@ interface WhisperPiece {
 
 /** How late the times come that whisper reads from its attention, measured against speech with known word times. */
 const ALIGNED_LATE_SECONDS = 0.14;
-/** After a comma or a full stop the next word follows at once in fluent speech. Only a longer gap is a pause. */
-const PAUSE_SECONDS = 0.6;
-
 /** When a piece starts, in seconds: from the alignment in hundredths of a second where there is one, else from the guess of whisper. */
 function pieceStart({ offsets, tokens }: WhisperPiece): number {
   const aligned = tokens?.find((token) => (token.t_dtw ?? -1) >= 0)?.t_dtw;
   return aligned === undefined ? offsets!.from! / 1000 : Math.max(0, aligned / 100 - ALIGNED_LATE_SECONDS);
 }
 
-/** Pieces that start without a space belong to the word before them. Sounds such as [BLANK_AUDIO] are left out. */
+/** Whether the times come from the alignment, and not from a guess of whisper. */
+const isAligned = ({ tokens }: WhisperPiece) => tokens?.some((token) => (token.t_dtw ?? -1) >= 0) === true;
+
 export function parseWhisperWords(json: unknown): TranscriptWord[] {
   const pieces = ((json as { transcription?: WhisperPiece[] } | null)?.transcription ?? []).filter(
     ({ text, offsets }) => text?.trim() && Number.isFinite(offsets?.from) && Number.isFinite(offsets?.to),
   );
-  const words: TranscriptWord[] = [];
-  let inNote = false;
-  for (const [i, piece] of pieces.entries()) {
-    const text = piece.text!;
-    const plain = text.trim();
-    if (/^[[(]/.test(plain)) inNote = true;
-    if (inNote) {
-      if (/[\])][.,]?$/.test(plain)) inNote = false;
-      continue;
-    }
-    const last = words.at(-1);
-    const aligned = piece.tokens?.some((token) => (token.t_dtw ?? -1) >= 0) === true;
-    const startSeconds = Math.max(last?.startSeconds ?? 0, pieceStart(piece));
-    const next = pieces[i + 1];
-    const endSeconds = Math.max(startSeconds, aligned && next ? pieceStart(next) : piece.offsets!.to! / 1000);
-    if (last && aligned && /^\p{P}+$/u.test(text) && endSeconds - startSeconds >= PAUSE_SECONDS) Object.assign(last, { text: last.text + plain, endSeconds: Math.max(last.startSeconds, startSeconds) });
-    else if (last && !/^\s/.test(text)) Object.assign(last, { text: last.text + plain, endSeconds });
-    else words.push({ text: plain, startSeconds, endSeconds });
-  }
-  return words;
+  return joinPieces(
+    pieces.map((piece, i) => {
+      const next = pieces[i + 1];
+      const aligned = isAligned(piece);
+      return { text: piece.text!, startSeconds: pieceStart(piece), endSeconds: aligned && next ? pieceStart(next) : piece.offsets!.to! / 1000, aligned };
+    }),
+  );
 }
 
 /** Whisper always listens to 30 seconds, which are 1500 steps. Skipping the empty rest makes a short request about twice as fast. */
@@ -112,7 +99,11 @@ export async function transcribe(absolutePath: string, workDir: string, opts: { 
         if (percent) opts.onProgress?.(Math.min(1, Number(percent) / 100));
       });
     });
-    return parseWhisperWords(JSON.parse(await fs.readFile(`${out}.json`, 'utf8')));
+    const json = JSON.parse(await fs.readFile(`${out}.json`, 'utf8')) as { transcription?: WhisperPiece[] };
+    const words = parseWhisperWords(json);
+    // Measured times are better than the edges of silences, above all where someone mumbles.
+    if (opts.prompt || json.transcription?.some(isAligned)) return words;
+    return fitWordsToSound(words, await detectSilence(wav, -35, 0.25, { signal: opts.signal }));
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

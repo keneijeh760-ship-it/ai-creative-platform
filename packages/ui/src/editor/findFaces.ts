@@ -12,7 +12,7 @@ const DEEP_LOOKS = 4;
 const OPEN_TIMEOUT_MS = 15_000;
 const MOST_WORKERS = 4;
 
-function when(target: HTMLElement, event: string, signal: AbortSignal): Promise<void> {
+export function when(target: HTMLElement, event: string, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const over = AbortSignal.any([signal, AbortSignal.timeout(OPEN_TIMEOUT_MS)]);
     const fail = () => reject(signal.aborted ? signal.reason : new Error('This file could not be read.'));

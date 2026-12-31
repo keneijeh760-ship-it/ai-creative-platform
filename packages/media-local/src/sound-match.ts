@@ -15,8 +15,8 @@ const LEAST_SECONDS = 3;
 const PLACES = 8;
 const WINDOW = 16_384;
 const WINDOWS = 15;
-/** How far the rough place can be off, in samples. */
-const REACH = 480;
+/** How far the rough place can be off, in samples. Noise and a slow rise move it by a tenth of a second and more. */
+const REACH = 1600;
 
 /** Collects a recording at MATCH_RATE, small enough to hold an hour. */
 export class SoundPrint {
@@ -130,7 +130,10 @@ export async function matchSounds(a: Int16Array, b: Int16Array, near: number, pa
   const high = Math.round((3400 * fft.size) / MATCH_RATE);
   const [quietA, quietB] = [Math.max(3, loudnessOf(a, 0, a.length) / 30), Math.max(3, loudnessOf(b, 0, b.length) / 30)];
   let best: SoundMatch | null = null;
-  for (const place of places) {
+  const tried = new Set<number>();
+  for (let place = places.shift(); place !== undefined; place = places.shift()) {
+    if (tried.has(place)) continue;
+    tried.add(place);
     const shift = place * HOP;
     const from = Math.max(0, -shift);
     const last = Math.min(a.length, b.length - shift) - WINDOW;
@@ -177,6 +180,12 @@ export async function matchSounds(a: Int16Array, b: Int16Array, near: number, pa
     if (votes.length < 3 || agreement < needed || agreement <= (best?.agreement ?? 0)) continue;
     const closest = [...votes].sort((x, y) => Math.abs(x.at - near * MATCH_RATE) - Math.abs(y.at - near * MATCH_RATE)).slice(0, 3);
     const lag = closest.map((vote) => vote.lag).sort((x, y) => x - y)[1]!;
+    // Near the edge it can be an echo, with the sound itself just out of reach. Look again from there.
+    const again = place + Math.round(lag / HOP);
+    if (Math.abs(lag) > REACH / 2 && !tried.has(again)) {
+      places.unshift(again);
+      continue;
+    }
     best = { offset: (shift + lag) / MATCH_RATE, agreement };
     if (agreement > 0.9) break;
   }

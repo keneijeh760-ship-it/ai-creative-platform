@@ -1,5 +1,7 @@
-import { test } from '@playwright/test';
+import { join } from 'node:path';
+import { expect, test } from '@playwright/test';
 import { BT709, compareEngines, testId } from './engines';
+import { addToTimeline, createProject, exportVideo, importFiles, openEditor, workFolder } from './support';
 
 const video = (source: string) => ['-f', 'lavfi', '-i', source, '-vf', 'scale=out_color_matrix=bt709', ...BT709];
 /** Stands in for a person who walks from left to right. */
@@ -23,11 +25,33 @@ test('a person who is cut out, and text behind the person, look the same in all 
       { file: 'person.mp4', onTop: true, startSeconds: 4, seconds: 2, effects: { cutout, layout, look: { id: 'duo_peach' }, fadeInSeconds: 0.5 } },
     ],
     titles: [
-      { id: testId(1), startSeconds: 0, durationSeconds: 5, text: 'BEHIND', style: { size: 3, y: 0.5 }, behind: true },
-      { id: testId(2), startSeconds: 0.5, durationSeconds: 5, text: 'in front', style: { y: 0.8 } },
+      { id: testId(1), startSeconds: 0, durationSeconds: 5, text: 'BEHIND', style: { size: 3, position: { x: 0.5, y: 0.5 } }, behind: true },
+      { id: testId(2), startSeconds: 0.5, durationSeconds: 5, text: 'in front', style: { position: { x: 0.5, y: 0.8 } } },
     ],
     frames: [2, 30, 57, 75, 110, 125, 150, 170],
     whole: true,
     most: 4,
   });
+});
+
+test('a real person is cut out in the browser, without asking the network for anything', async ({ page, baseURL }) => {
+  const clip = process.env.ACP_PERSON_CLIP;
+  test.skip(!clip, 'Set ACP_PERSON_CLIP to a video of a person');
+  test.setTimeout(400_000);
+  const outside: string[] = [];
+  page.context().on('request', (request) => {
+    if (/^(https?|wss?):/.test(request.url()) && !request.url().startsWith(baseURL!)) outside.push(request.url());
+  });
+  await openEditor(page);
+  await createProject(page, 'Real');
+  await importFiles(page, [clip!]);
+  await addToTimeline(page, clip!.split(/[\\/]/).pop()!);
+  await page.locator('.timeline-clip').first().click();
+  await page.getByRole('button', { name: 'Remove the background' }).click();
+  await expect(page.getByText(/^Done\. Put a video or picture/)).toBeVisible({ timeout: 300_000 });
+  await page.waitForTimeout(1500);
+  const shots = process.env.PT_OUT ?? (await workFolder());
+  await page.getByTestId('program-stage').screenshot({ path: join(shots, 'real.png') });
+  await exportVideo(page, join(shots, 'real.mp4'));
+  expect(outside).toEqual([]);
 });

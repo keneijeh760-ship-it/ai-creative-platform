@@ -2,6 +2,7 @@ import { Denoiser } from './denoise';
 import { Fft } from './fft';
 import { type Biquad, SoundFilter, type Loudness, LoudnessMeter, TruePeak } from './loudness';
 import { OUTPUT_RATE, Resampler, TimeStretch } from './resample';
+import type { SplitPart } from './split';
 
 /**
  * Makes a better copy of the sound of a file. Both apps run this same code, and the preview and the exports play the
@@ -19,6 +20,8 @@ export type VoiceEffectId = (typeof VOICE_EFFECTS)[number]['id'];
 
 /** Stored with a clip, so only what is turned on is in it. */
 export interface SoundSettings {
+  /** Only the voice, or only the music around it. Done before everything else. */
+  keep?: SplitPart;
   /** Takes out steady noise. */
   noise?: true;
   /** Less rumble, more of what makes words clear, softer "s" sounds and a steadier level. */
@@ -43,21 +46,22 @@ export const PEAK_DB = -1.5;
 const MAX_BOOST_DB = 30;
 
 /** Only what is turned on, in a fixed order. Null when nothing is. */
-export function soundSettings(settings: { noise?: boolean; clear?: boolean; even?: boolean; voice?: VoiceEffectId }): SoundSettings | null {
-  const { noise, clear, even, voice } = settings;
-  const kept: SoundSettings = { ...(noise ? { noise } : {}), ...(clear ? { clear } : {}), ...(even ? { even } : {}), ...(voice ? { voice } : {}) };
+export function soundSettings(settings: { keep?: SplitPart; noise?: boolean; clear?: boolean; even?: boolean; voice?: VoiceEffectId }): SoundSettings | null {
+  const { keep, noise, clear, even, voice } = settings;
+  const kept: SoundSettings = { ...(keep ? { keep } : {}), ...(noise ? { noise } : {}), ...(clear ? { clear } : {}), ...(even ? { even } : {}), ...(voice ? { voice } : {}) };
   return Object.keys(kept).length > 0 ? kept : null;
 }
 
 /** For values from outside. Null for anything that is not a set of settings with something turned on. */
 export function parseSoundSettings(value: unknown): SoundSettings | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { noise, clear, even, voice, ...rest } = value as Record<string, unknown>;
+  const { keep, noise, clear, even, voice, ...rest } = value as Record<string, unknown>;
   if (Object.keys(rest).length > 0) return null;
   if ([noise, clear, even].some((item) => item !== undefined && typeof item !== 'boolean')) return null;
   const effect = VOICE_EFFECTS.find((item) => item.id === voice);
   if (voice !== undefined && !effect) return null;
-  return soundSettings({ noise: noise === true, clear: clear === true, even: even === true, ...(effect ? { voice: effect.id } : {}) });
+  if (keep !== undefined && keep !== 'voice' && keep !== 'music') return null;
+  return soundSettings({ ...(keep ? { keep } : {}), noise: noise === true, clear: clear === true, even: even === true, ...(effect ? { voice: effect.id } : {}) });
 }
 
 /** What was done to the sound that a clip plays. Null when it plays its own. */
@@ -67,9 +71,10 @@ export function settingsOf(audio: { cleanAssetId?: string; cleanWith?: SoundSett
 
 /** The name of a copy, such as "talk (clean clear voice).wav". */
 export function copyName(fileName: string, settings: SoundSettings): string {
-  const { noise, clear, even, voice } = settings;
+  const { keep, noise, clear, even, voice } = settings;
   const parts = [noise && 'clean', clear && 'clear', even && 'even', voice].filter(Boolean);
-  return `${fileName.replace(/\.[^.]+$/, '').slice(0, 80)} (${parts.join(' ')} voice).wav`;
+  const what = [...parts, keep ? `${keep} only` : 'voice'].join(' ');
+  return `${fileName.replace(/\.[^.]+$/, '').slice(0, 80)} (${what}).wav`;
 }
 
 /** The usual second-order filters. `gainDb` is only for the ones that raise or lower a range. */

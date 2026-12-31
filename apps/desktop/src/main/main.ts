@@ -31,9 +31,11 @@ import { keepMusic, keepSound, keepSticker } from './local-sounds';
 import { decodeUrlPath, localMediaError, parseFrameRequest, resolveInside, serveMediaFile } from './media-protocol';
 import { hardenSessions, hasOrigin } from './session-permissions';
 import { SessionStore } from './session-store';
+import { setUpPosting } from './posting/posting-setup';
 import { registerProjectIpc } from './project-setup';
-import { createSpeechSetup, registerSetupIpc, useBundledFfmpeg } from './setup/setup';
+import { createSpeechSetup, createSplitSetup, registerSetupIpc, useBundledFfmpeg } from './setup/setup';
 import type { SpeechSetup } from './setup/speech-setup';
+import type { SplitSetup } from './setup/split-setup';
 
 const APP_SCHEME = 'app';
 const LOCAL_MEDIA_SCHEME = 'acplocal';
@@ -66,6 +68,7 @@ let localProjects: LocalProjectStore | null = null;
 let localContent: LocalProjectContentStore | null = null;
 let agents: AgentSetup | null = null;
 let speech: SpeechSetup | null = null;
+let split: SplitSetup | null = null;
 let takes: LocalTakes | null = null;
 let cutouts: LocalCutouts | null = null;
 const screens = new ScreenChoiceKeeper();
@@ -597,7 +600,7 @@ function registerIpc(): void {
     if (!localMedia || !localContent) throw new Error('Local media store not ready');
     const id = assertProjectId(projectId);
     try {
-      const asset = await localMedia.cleanSound(id, assertAssetId(assetId), assertSoundSettings(settings), join(app.getPath('userData'), 'recordings', id));
+      const asset = await localMedia.cleanSound(id, assertAssetId(assetId), assertSoundSettings(settings), join(app.getPath('userData'), 'recordings', id), split?.split);
       await localContent.recordImportedAssets(id, [contentAsset(asset)]);
       return asset;
     } catch (error) {
@@ -750,6 +753,7 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   agents?.service.shutdown();
   void speech?.cancel();
+  void split?.cancel();
   localMedia?.shutdown();
   takes?.shutdown();
   cutouts?.shutdown();
@@ -779,6 +783,7 @@ async function start(): Promise<void> {
     config.aiServerUrl ? { wantsAi: () => config.director.followLicence && licence.keyForAi() !== null, problem: () => licence.view().problem } : null,
   );
   speech = createSpeechSetup(userData, () => mainWindow);
+  split = createSplitSetup(userData);
   serveLocalMedia();
   await sessionStore.init();
   registerIpc();
@@ -797,7 +802,8 @@ async function start(): Promise<void> {
   registerCutoutIpc(cutouts, assertTrustedSender);
   registerCaptionIpc({ media: localMedia, content: localContent, projects: localProjects }, assertTrustedSender);
   registerProjectIpc({ media: localMedia, content: localContent, projects: localProjects, userData }, assertTrustedSender);
-  registerSetupIpc(speech, assertTrustedSender);
+  registerSetupIpc(speech, split, assertTrustedSender);
+  await setUpPosting({ userData, media: localMedia, licence, serverUrl: config.aiServerUrl }, assertTrustedSender);
   const { licenceChanged } = agentSetup;
   registerLicenceIpc(licence, assertTrustedSender, licenceChanged);
   // Not awaited: a slow or missing connection must not hold up the app.

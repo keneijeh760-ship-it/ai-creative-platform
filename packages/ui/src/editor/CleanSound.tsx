@@ -1,7 +1,8 @@
 import type { ClipView } from '@acp/contracts';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { type SoundSettings, settingsOf, soundSettings, VOICE_EFFECTS } from '../../../media-local/src/voice';
-import { Spinner } from '../components/primitives';
+import { Button, Spinner } from '../components/primitives';
 import type { LocalMediaAsset } from '../platform';
 import { useSession } from '../session';
 import { Section } from './Inspector';
@@ -9,6 +10,13 @@ import type { LocalEditorCommands } from './useLocalEditor';
 
 /** What each clip is being changed to, so that it still shows when somebody looks at another clip meanwhile. */
 const working = new Map<string, SoundSettings | null>();
+
+const SPLIT = ['split-status'];
+const KEEP = [
+  { id: undefined, label: 'Everything' },
+  { id: 'voice', label: 'Only voice' },
+  { id: 'music', label: 'Only music' },
+] as const;
 
 const HINTS: Record<string, string> = {
   noise: 'Turns down steady noise such as a fan, hum or hiss behind a voice. Not meant for music.',
@@ -18,11 +26,20 @@ const HINTS: Record<string, string> = {
 export function CleanSound({ clip, asset, commands }: { clip: ClipView; asset: LocalMediaAsset | null; commands: LocalEditorCommands }) {
   const { platform } = useSession();
   const [, redraw] = useState(0);
-  if (!platform.cleanLocalSound || !asset || asset.kind === 'IMAGE') return null;
   const busy = working.has(clip.id);
   const settings = (busy ? working.get(clip.id) : settingsOf(clip.effects?.audio)) ?? {};
-  const disabled = busy || asset.bindingStatus !== 'available';
-  const change = async (part: { noise?: boolean; clear?: boolean; voice?: SoundSettings['voice'] }) => {
+  const disabled = busy || asset?.bindingStatus !== 'available';
+  const queryClient = useQueryClient();
+  const split = useQuery({ queryKey: SPLIT, queryFn: () => platform.splitting!.status(), enabled: Boolean(platform.splitting), refetchInterval: ({ state }) => (state.data?.phase === 'downloading' ? 500 : false) });
+  const [wanted, setWanted] = useState(false);
+  if (!platform.cleanLocalSound || !asset || asset.kind === 'IMAGE') return null;
+  const canSplit = !platform.splitting || split.data?.phase === 'ready';
+  const fetching = split.data?.phase === 'downloading';
+  const fetchSplit = async (work: 'start' | 'cancel') => {
+    await platform.splitting![work]().catch(() => undefined);
+    await queryClient.invalidateQueries({ queryKey: SPLIT });
+  };
+  const change = async (part: { keep?: SoundSettings['keep']; noise?: boolean; clear?: boolean; voice?: SoundSettings['voice'] }) => {
     const next = soundSettings({ ...settings, ...part });
     working.set(clip.id, next);
     redraw((count) => count + 1);
@@ -35,6 +52,38 @@ export function CleanSound({ clip, asset, commands }: { clip: ClipView; asset: L
   };
   return (
     <Section title="Voice">
+      <div className="ed-row">
+        <span>Keep</span>
+      </div>
+      <span className="ed-choice" role="group" aria-label="Keep">
+        {KEEP.map(({ id, label }) => (
+          <button
+            key={label}
+            type="button"
+            aria-pressed={settings.keep === id}
+            disabled={disabled}
+            onClick={() => {
+              if (settings.keep === id) return;
+              if (id && !canSplit) return setWanted(true);
+              void change({ keep: id });
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </span>
+      {(wanted || fetching) && !canSplit ? (
+        <div role="status">
+          <p className="ed-hint">
+            {split.data?.error ?? (fetching ? `Downloading, ${Math.floor((split.data?.share ?? 0) * 100)}%` : `Separating voice and music needs a download of ${split.data?.megabytes ?? 40} MB, once. After that it works without internet, and your sound stays on this computer.`)}
+          </p>
+          <Button variant="secondary" onClick={() => void fetchSplit(fetching ? 'cancel' : 'start')}>
+            {fetching ? 'Stop the download' : 'Download'}
+          </Button>
+        </div>
+      ) : (
+        <p className="ed-hint">{settings.keep ? 'Separating a song does not give you the right to use it.' : wanted ? 'Ready. Choose what to keep.' : 'Take the music away from a voice, or the voice out of music.'}</p>
+      )}
       {(
         [
           ['noise', 'Reduce background noise'],
@@ -63,7 +112,7 @@ export function CleanSound({ clip, asset, commands }: { clip: ClipView; asset: L
       </span>
       {busy ? (
         <p className="ed-hint" role="status">
-          <Spinner label="Working" /> Working on the sound. You can go on editing.
+          <Spinner label="Working" /> {settings.keep ? 'Separating voice and music. A long file takes some minutes. You can go on editing.' : 'Working on the sound. You can go on editing.'}
         </p>
       ) : null}
     </Section>

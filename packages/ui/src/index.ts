@@ -7,4 +7,5 @@ export type { RecordingApi } from './record/types';
 export type { CutoutApi } from './editor/cutoutTypes';
 export type * from './setup/types';
 export type * from './licence/types';
+export type * from './posting/types';
 export type * from './project/types';

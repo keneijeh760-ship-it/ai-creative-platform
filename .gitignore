@@ -26,6 +26,9 @@ apps/desktop/dist-package/
 apps/desktop/dist-installer/
 apps/desktop/.cache/
 
+# Speech model of the browser version, see apps/web/scripts/speech-files.mjs
+apps/web/.cache/
+
 # Playwright
 playwright-report/
 test-results/

@@ -1,4 +1,4 @@
-import type { AppInfoApi, CrashReportStatus, SpeechSetupApi, SpeechStatus } from '@acp/ui';
+import type { AppInfoApi, CrashReportStatus, SpeechSetupApi, SpeechStatus, SplitApi, SplitStatus } from '@acp/ui';
 import { ipcRenderer } from 'electron';
 import { SETUP_IPC } from '../shared/setup-ipc';
 
@@ -17,6 +17,14 @@ export function createSpeechBridge(invoke: Invoke): SpeechSetupApi {
       ipcRenderer.on(SETUP_IPC.speechChanged, forward);
       return () => void ipcRenderer.removeListener(SETUP_IPC.speechChanged, forward);
     },
+  };
+}
+
+export function createSplitBridge(invoke: Invoke): SplitApi {
+  return {
+    status: () => invoke(SETUP_IPC.splitStatus) as Promise<SplitStatus>,
+    start: async () => void (await invoke(SETUP_IPC.splitStart)),
+    cancel: async () => void (await invoke(SETUP_IPC.splitCancel)),
   };
 }
 

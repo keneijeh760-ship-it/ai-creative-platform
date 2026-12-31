@@ -54,6 +54,8 @@ export const LocalCut = z.discriminatedUnion('type', [
   z.object({ type: z.literal('Duplicate'), clipIds: ClipIds }).strict(),
   z.object({ type: z.literal('Replace'), clipId: z.uuid(), assetId: z.uuid() }).strict(),
   z.object({ type: z.literal('SplitAll'), at: RationalTime }).strict(),
+  /** Splits one clip, and the clips linked to it, at all of these moments of the timeline. */
+  z.object({ type: z.literal('SplitAt'), clipId: z.uuid(), times: z.array(RationalTime).min(1).max(2000) }).strict(),
   z.object({ type: z.literal('DetachSound'), clipIds: ClipIds }).strict(),
   /** Without a name, the clips leave their groups. */
   z.object({ type: z.literal('Group'), clipIds: ClipIds, name: ClipGroup.shape.name.nullable() }).strict(),

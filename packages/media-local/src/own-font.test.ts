@@ -20,7 +20,8 @@ describe('a font file of the user', () => {
       const after = readFont(Buffer.from(data));
       expect([ascent, descent], font.id).toEqual([before.ascent, before.descent]);
       expect(characters, font.id).toBe(FONT_CHARACTERS[font.id]);
-      expect([...'Aß₦g'].map(after.advance), font.id).toEqual([...'Aß₦g'].map(before.advance));
+      const widths = (from: typeof after) => [...'Aß₦g'].map((letter) => from.advance(letter.codePointAt(0)!));
+      expect(widths(after), font.id).toEqual(widths(before));
       expect(after.outline(after.glyph(0x41), (point) => point)).toBe(before.outline(before.glyph(0x41), (point) => point));
       expect(label.length).toBeGreaterThan(2);
       expect(outlines).toBe(true);

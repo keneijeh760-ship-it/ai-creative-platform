@@ -14,7 +14,10 @@ const dialog = () => page.getByRole('dialog', { name: 'Record video' });
 const press = (name: string) => dialog().getByRole('button', { name, exact: true }).click();
 const record = () => page.getByRole('region', { name: 'Media', exact: true }).getByRole('button', { name: 'Record', exact: true }).click();
 
-/** Remembers what is given out, and puts a drawing in the place of the screen. */
+/**
+ * Remembers what is given out, and puts drawings in the place of the screen and the camera. The camera that Chromium makes
+ * up stops after a picture or two on some computers, also on an empty page, so it only shows here that the app allows one.
+ */
 async function watchDevices(): Promise<void> {
   await page.evaluate(() => {
     const scope = window as unknown as { given: MediaStreamTrack[]; asked: unknown[] };
@@ -22,7 +25,23 @@ async function watchDevices(): Promise<void> {
     scope.asked = [];
     const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
     navigator.mediaDevices.getUserMedia = async (want) => {
-      const stream = await real(want);
+      const stream = await real({ audio: true });
+      if (want?.video) {
+        // Pictures that do not depend on the window being visible, like those of a camera.
+        const Drawn = (window as unknown as { MediaStreamTrackGenerator: new (options: { kind: 'video' }) => MediaStreamTrack & { writable: WritableStream<VideoFrame> } }).MediaStreamTrackGenerator;
+        const track = new Drawn({ kind: 'video' });
+        const writer = track.writable.getWriter();
+        const canvas = new OffscreenCanvas(1280, 720);
+        const context = canvas.getContext('2d')!;
+        const timer = setInterval(() => {
+          if (track.readyState === 'ended') return clearInterval(timer);
+          context.fillStyle = `hsl(${(performance.now() / 10) % 360} 80% 50%)`;
+          context.fillRect(0, 0, 1280, 720);
+          const frame = new VideoFrame(canvas, { timestamp: performance.now() * 1000 });
+          writer.write(frame).catch(() => frame.close());
+        }, 33);
+        stream.addTrack(track);
+      }
       scope.given.push(...stream.getTracks());
       return stream;
     };
@@ -106,6 +125,9 @@ test('records a chosen window with the camera on top, and nothing that was not c
   // Without a choice in the app the real request is refused.
   const refused = await page.evaluate(() => navigator.mediaDevices.getDisplayMedia({ video: true }).then((stream) => (stream.getTracks().forEach((track) => track.stop()), 'given'), (error: Error) => error.name));
   expect(refused).not.toBe('given');
+  // The camera and the microphone are allowed for the window of the app.
+  const allowed = await page.evaluate(() => navigator.mediaDevices.getUserMedia({ video: true, audio: true }).then((stream) => (stream.getTracks().forEach((track) => track.stop()), 'given'), (error: Error) => error.name));
+  expect(allowed).not.toBe('NotAllowedError');
   await watchDevices();
   await record();
   await press('Screen or window');

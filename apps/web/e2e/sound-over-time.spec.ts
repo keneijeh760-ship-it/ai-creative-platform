@@ -102,7 +102,7 @@ test('a separate recording is lined up with the video by its sound, and an unrel
   test.setTimeout(400_000);
   const dir = await workFolder();
   const scene = (seed: number) => `anoisesrc=d=30:c=pink:a=0.5:seed=${seed}:r=48000,volume='pow(abs(sin(3.1*t+${seed})*sin(0.13*t*t+t)),2)':eval=frame`;
-  // The camera starts at 2 s of the scene, further away and with noise (no amix here: it would shift the sound by itself). The recorder starts 3.3217 s later.
+  // The camera starts at 2 s of the scene, further away and with noise. The recorder starts 3.3217 s later.
   await ffmpeg(...PICTURE, '-f', 'lavfi', '-i', `${scene(4)},atrim=start=2:end=22,asetpts=PTS-STARTPTS,highpass=f=300,aecho=0.8:0.7:23|41|67:0.5|0.3|0.2,volume=0.3,aeval='val(0)+0.01*(random(0)-0.5)'`, ...FILM, join(dir, 'camera.mp4'));
   await ffmpeg('-f', 'lavfi', '-i', `${scene(4)},atrim=start=5.3217:end=17,asetpts=PTS-STARTPTS`, '-ar', '44100', join(dir, 'recorder.wav'));
   await ffmpeg('-f', 'lavfi', '-i', `${scene(21)},atrim=end=12`, join(dir, 'other.wav'));

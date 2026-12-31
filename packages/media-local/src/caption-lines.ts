@@ -27,6 +27,39 @@ export class TranscriberMissingError extends Error {
   }
 }
 
+/** What whisper writes at a time: a word, or a part of one, with the space before it. */
+export interface HeardPiece {
+  text: string;
+  startSeconds: number;
+  endSeconds: number;
+  /** The times are measured, and not a guess of whisper. */
+  aligned: boolean;
+}
+
+/** After a comma or a full stop the next word follows at once in fluent speech. Only a longer gap is a pause. */
+const PAUSE_SECONDS = 0.6;
+
+/** Pieces that start without a space belong to the word before them. Sounds such as [BLANK_AUDIO] are left out. */
+export function joinPieces(pieces: readonly HeardPiece[]): TranscriptWord[] {
+  const words: TranscriptWord[] = [];
+  let inNote = false;
+  for (const { text, aligned, ...times } of pieces) {
+    const plain = text.trim();
+    if (/^[[(]/.test(plain)) inNote = true;
+    if (inNote) {
+      if (/[\])][.,]?$/.test(plain)) inNote = false;
+      continue;
+    }
+    const last = words.at(-1);
+    const startSeconds = Math.max(last?.startSeconds ?? 0, times.startSeconds);
+    const endSeconds = Math.max(startSeconds, times.endSeconds);
+    if (last && aligned && /^\p{P}+$/u.test(text) && endSeconds - startSeconds >= PAUSE_SECONDS) Object.assign(last, { text: last.text + plain, endSeconds: Math.max(last.startSeconds, startSeconds) });
+    else if (last && !/^\s/.test(text)) Object.assign(last, { text: last.text + plain, endSeconds });
+    else words.push({ text: plain, startSeconds, endSeconds });
+  }
+  return words;
+}
+
 /** Whisper stretches words over the silence around them. The measured silences give the true edges back. */
 export function fitWordsToSound(words: readonly TranscriptWord[], silences: readonly { startSeconds: number; endSeconds: number }[]): TranscriptWord[] {
   const fitted: TranscriptWord[] = [];

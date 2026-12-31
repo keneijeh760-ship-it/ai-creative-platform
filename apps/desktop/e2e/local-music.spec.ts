@@ -41,7 +41,7 @@ test('a track of the music library is heard, added once as project media, and is
 
   const out = join(dir, 'out.mp4');
   await exportTimeline(app, page, projectId, out);
-  expect((await measureSound(out))!.peakDb).toBeGreaterThan(-20);
+  expect((await measureSound(out, undefined))!.peakDb).toBeGreaterThan(-20);
   const refused = await callBridge(page, 'addLocalSound', projectId, 'music:../main/main.js');
   expect(refused.error).toBeTruthy();
   await app.close();

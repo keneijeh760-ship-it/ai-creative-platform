@@ -51,6 +51,11 @@ export class LicenceService {
     return this.options.serverUrl && this.saved?.aiWanted ? this.saved.key : null;
   }
 
+  /** The key for direct posting, which works with AI switched off. */
+  keyForPosting(): string | null {
+    return this.options.serverUrl ? (this.saved?.key ?? null) : null;
+  }
+
   /** Called when even the cheapest request no longer fits. */
   noteRefusal(code: AiUnavailableError['code']): void {
     const kind = ({ month_used: 'month', day_used: 'day', service_used: 'service' } as const)[code as 'month_used' | 'day_used' | 'service_used'];

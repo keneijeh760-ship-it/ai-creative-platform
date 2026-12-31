@@ -5,15 +5,20 @@ import { runBinary } from './ffmpeg';
 import { type Loudness, LoudnessMeter } from './loudness';
 import { probeMedia } from './probe';
 import { MATCH_RATE, SoundPrint } from './sound-match';
+import { MAX_SPLIT_SECONDS, SPLIT_RATE, type SplitPart } from './split';
 import { finishVoice, needsFinish, type Pull, type SoundSettings, VoiceStart } from './voice';
 import { RECORDING_RATE, toPcm16, wavHeader } from './wav';
 
 const TOO_LONG = 'This works for files of up to one hour. Split the file first.';
 
+/** Reads raw stereo sound at SPLIT_RATE from one file and writes what stays of it to another, away from the main thread. */
+export type SplitFile = (from: string, to: string, keep: SplitPart, signal?: AbortSignal) => Promise<void>;
+
 /** Every sample of a soundtrack in order. It starts and ends when the file does, or when the part does. */
 export async function readSound(
   source: string,
-  { channels, rate = RECORDING_RATE, part, signal }: { channels: number; rate?: number; part?: { from: number; seconds: number }; signal?: AbortSignal },
+  /** `raw` is the rate of a file that holds nothing but stereo samples. */
+  { channels, rate = RECORDING_RATE, part, raw, signal }: { channels: number; rate?: number; part?: { from: number; seconds: number }; raw?: number; signal?: AbortSignal },
   take: (sound: Float32Array[]) => void,
 ): Promise<void> {
   let carry: Buffer = Buffer.alloc(0);
@@ -21,7 +26,7 @@ export async function readSound(
   await runBinary(
     'ffmpeg',
     [
-      ...['-v', 'error', '-nostdin', ...range, '-i', source, '-map', '0:a:0', '-af', 'aresample=async=1:first_pts=0'],
+      ...['-v', 'error', '-nostdin', ...range, ...(raw ? ['-f', 'f32le', '-ar', String(raw), '-ac', '2'] : []), '-i', source, '-map', '0:a:0', '-af', 'aresample=async=1:first_pts=0'],
       ...['-ac', String(channels), '-ar', String(rate), '-f', 'f32le', 'pipe:1'],
     ],
     {
@@ -55,11 +60,16 @@ function fileReader(file: number, channels: number): Pull {
 }
 
 /** Writes the soundtrack of a file as a WAV with less noise, a clearer voice or an effect. It starts and ends when the file does. */
-export async function writeCleanSound(source: string, target: string, opts: { signal?: AbortSignal; settings?: SoundSettings } = {}): Promise<void> {
+export async function writeCleanSound(source: string, target: string, opts: { signal?: AbortSignal; settings?: SoundSettings; split?: SplitFile } = {}): Promise<void> {
   const { signal, settings = { noise: true } } = opts;
   const probe = await probeMedia(source, { signal });
   if (!probe.hasAudio) throw new Error('This file has no sound.');
   if ((probe.durationSeconds ?? 0) > MAX_CLEAN_SECONDS) throw new Error(TOO_LONG);
+  const { keep: only } = settings;
+  if (only) {
+    if (!opts.split) throw new Error('This cannot be done here.');
+    if ((probe.durationSeconds ?? 0) > MAX_SPLIT_SECONDS) throw new Error('Separating works for files of up to 20 minutes. Split the file first.');
+  }
   const channels = probe.audioChannels === 1 ? 1 : 2;
   const start = new VoiceStart(RECORDING_RATE, channels, settings);
   const part = `${target}.part`;
@@ -67,6 +77,7 @@ export async function writeCleanSound(source: string, target: string, opts: { si
   const twice = needsFinish(settings);
   const file = openSync(part, 'w');
   const samples = twice ? openSync(between, 'w+') : null;
+  const [mixed, kept] = [`${target}.mixed`, `${target}.kept`];
   let frames = 0;
   try {
     writeSync(file, wavHeader(channels, RECORDING_RATE, 0));
@@ -76,7 +87,12 @@ export async function writeCleanSound(source: string, target: string, opts: { si
       else writeSync(samples, interleaved(sound));
       frames += sound[0].length;
     };
-    await readSound(source, { channels, signal }, (sound) => keep(start.process(sound)));
+    if (only) {
+      const raw = ['-ac', '2', '-ar', String(SPLIT_RATE), '-f', 'f32le'];
+      await runBinary('ffmpeg', ['-v', 'error', '-nostdin', '-y', '-i', source, '-map', '0:a:0', '-af', 'aresample=async=1:first_pts=0', ...raw, mixed], { signal });
+      await opts.split!(mixed, kept, only, signal);
+    }
+    await readSound(only ? kept : source, { channels, signal, ...(only ? { raw: SPLIT_RATE } : {}) }, (sound) => keep(start.process(sound)));
     keep(start.flush());
     if (frames === 0) throw new Error('This file has no sound.');
     if (samples !== null)
@@ -91,6 +107,7 @@ export async function writeCleanSound(source: string, target: string, opts: { si
     await rm(part, { force: true });
     throw error;
   } finally {
+    if (only) await Promise.all([mixed, kept].map((path) => rm(path, { force: true })));
     if (samples !== null) {
       closeSync(samples);
       await rm(between, { force: true });

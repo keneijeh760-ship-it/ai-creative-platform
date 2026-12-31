@@ -3,6 +3,7 @@
 @import './voice/sound.css';
 @import './record/record.css';
 @import './project/project.css';
+@import './posting/posting.css';
 @import './editor/transcript.css';
 
 :root {

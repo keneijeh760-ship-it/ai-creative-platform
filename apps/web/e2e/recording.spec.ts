@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
 import { createProject, exportVideo, ffmpeg, media, openEditor, probe, timeline, workFolder } from './support';
@@ -63,7 +64,7 @@ const saveClip = (page: Page) => press(page, 'Keep and add to the timeline');
 const added = (page: Page) => expect(page.getByText('Recording added to the timeline.')).toBeVisible({ timeout: 90_000 });
 
 test('films with the camera, waits in a pause, takes again and leaves the camera off', async ({ page }) => {
-  const dir = await start(page, 'Film');
+  const dir = await start(page, 'Film', 'flash');
   const dialog = recorder(page);
   await expect(dialog.getByLabel('Camera view')).toHaveCSS('transform', 'matrix(-1, 0, 0, 1, 0, 0)');
   expect(await live(page)).toBe(2);
@@ -105,21 +106,46 @@ test('films with the camera, waits in a pause, takes again and leaves the camera
   if (process.env.PT_OUT) await ffmpeg('-i', file, '-vf', 'select=eq(n\\,40)', '-frames:v', '1', join(process.env.PT_OUT, 'record-export.png'));
 });
 
+/** Everything the browser wrote for the take that is being reviewed. */
+const rawRecording = (page: Page) =>
+  page.evaluate(async () => {
+    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('takes');
+    const pieces: [string, File][] = [];
+    for await (const [name, handle] of folder.entries()) if (/\.camera\.\d+$/.test(name)) pieces.push([name, await (handle as FileSystemFileHandle).getFile()]);
+    const bytes = new Uint8Array(await new Blob(pieces.sort(([a], [b]) => a.localeCompare(b)).map(([, file]) => file)).arrayBuffer());
+    let text = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(text);
+  });
+async function flashesAndBeeps(file: string): Promise<{ flashes: number[]; beeps: number[] }> {
+  const find = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].map((match) => Number(match[1]));
+  return {
+    flashes: find(await ffmpeg('-i', file, '-vf', 'blackdetect=d=0.3:pix_th=0.3', '-an', '-f', 'null', '-'), /black_end:([\d.]+)/g),
+    beeps: find(await ffmpeg('-i', file, '-af', 'silencedetect=n=-30dB:d=0.3', '-vn', '-f', 'null', '-'), /silence_end: ([\d.]+)/g),
+  };
+}
+
 test('picture and sound stay together from the camera to the export', async ({ page }) => {
   const dir = await start(page, 'Sync', 'flash');
   await recorder(page).getByLabel('Countdown').selectOption('0');
   await press(page, 'Record');
   await page.waitForTimeout(4500);
   await press(page, 'Stop');
+  await expect(recorder(page).getByLabel('Your recording')).toBeVisible();
+  const raw = join(dir, 'raw.webm');
+  await writeFile(raw, Buffer.from(await rawRecording(page), 'base64'));
   await saveClip(page);
   await added(page);
   const file = join(dir, 'out.mp4');
   await exportVideo(page, file);
-  const flashes = [...(await ffmpeg('-i', file, '-vf', 'blackdetect=d=0.3:pix_th=0.3', '-an', '-f', 'null', '-')).matchAll(/black_end:([\d.]+)/g)].map((match) => Number(match[1]));
-  const beeps = [...(await ffmpeg('-i', file, '-af', 'silencedetect=n=-30dB:d=0.3', '-vn', '-f', 'null', '-')).matchAll(/silence_end: ([\d.]+)/g)].map((match) => Number(match[1]));
-  console.warn('flashes', flashes, 'beeps', beeps);
-  expect(flashes.length).toBeGreaterThan(2);
-  for (const flash of flashes.slice(0, 3)) expect(Math.min(...beeps.map((beep) => Math.abs(beep - flash)))).toBeLessThan(0.08);
+  const before = await flashesAndBeeps(raw);
+  const after = await flashesAndBeeps(file);
+  console.warn('recorded', JSON.stringify(before), 'exported', JSON.stringify(after));
+  expect(after.flashes.length).toBeGreaterThan(2);
+  // What we do to a recording moves nothing: each flash is as far from its beep as it was when the browser wrote it.
+  const gaps = ({ flashes, beeps }: typeof after) => flashes.map((flash) => beeps.map((beep) => beep - flash).sort((x, y) => Math.abs(x) - Math.abs(y))[0]!);
+  gaps(after).forEach((gap, i) => expect(Math.abs(gap - gaps(before)[i]!)).toBeLessThan(0.045));
+  for (const gap of gaps(after).slice(0, 3)) expect(Math.abs(gap)).toBeLessThan(0.08);
 });
 
 test('says so and keeps the recording when the camera is unplugged, and never starts without a picture', async ({ page }) => {
@@ -213,6 +239,7 @@ test('records a still screen with the camera as a clip of its own on top', async
   await expect(timeline(page).getByText('2 clips', { exact: true })).toBeVisible();
   await page.keyboard.press('Control+z');
   await expect(timeline(page).getByText('2 clips', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Redo', exact: true })).toBeEnabled();
   await page.keyboard.press('Control+Shift+z');
   await expect(timeline(page).getByText('2 clips', { exact: true })).toBeVisible();
   const file = join(dir, 'out.mp4');
