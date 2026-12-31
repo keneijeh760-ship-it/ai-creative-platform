@@ -201,6 +201,11 @@ export class MediaStore {
     return { file: await this.open(record), hasAudio: record.hasAudio, kind: record.kind };
   }
 
+  /** Whether any project still has this content. */
+  async keeps(sha256: string): Promise<boolean> {
+    return (await readAll<MediaRecord>('media')).some((record) => record.sha256 === sha256);
+  }
+
   async deleteProject(projectId: string): Promise<void> {
     const all = await readAll<MediaRecord>('media');
     const own = all.filter((record) => record.projectId === projectId);
@@ -357,8 +362,7 @@ export class MediaStore {
 
 async function inspect(file: File): Promise<MediaFacts> {
   const kind = kindOf(file.name);
-  if (/\.gif$/i.test(file.name)) throw new Error('Animated GIFs only work in the Windows app. Convert it to MP4 to use it here.');
-  if (!kind) throw new Error('This file type is not supported. Use MP4, MOV, MKV, WebM, MP3, WAV, AAC, M4A, FLAC, PNG, JPEG or WebP.');
+  if (!kind) throw new Error('This file type is not supported. Use MP4, MOV, MKV, WebM, MP3, WAV, AAC, M4A, FLAC, PNG, JPEG, WebP or GIF.');
   if (file.size === 0) throw new Error('The file is empty.');
   return runTask({ type: 'probe', file, kind });
 }

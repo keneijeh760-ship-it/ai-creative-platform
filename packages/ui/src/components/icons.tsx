@@ -72,6 +72,13 @@ const glyphs = {
   film: (
     <path d="M5 4.5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1ZM8 4.5v15M16 4.5v15M4 9.5h4M4 14.5h4M16 9.5h4M16 14.5h4" />
   ),
+  music: (
+    <>
+      <circle cx="7" cy="17.5" r="2.5" />
+      <circle cx="17" cy="15.5" r="2.5" />
+      <path d="M9.5 17.5V6.5l10-2v11" />
+    </>
+  ),
   audio: <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3" />,
   image: (
     <>

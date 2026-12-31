@@ -13,6 +13,7 @@ import type { FrameSamples, Task, TaskResults, WorkerReply } from './protocol';
 import { played, sound } from './read-sound';
 import { render, renderStill } from './render';
 import { writeRetimed } from './retime-copy';
+import { writeSmall } from './small-copy';
 import { type AudioAnalysis, AudioAnalyser } from './silence';
 import { openForWriting, writeFully } from './storage';
 
@@ -206,6 +207,8 @@ const run = (task: Task): Promise<TaskResults[Task['type']]> => {
       return finishRecording(task, progress);
     case 'retime':
       return writeRetimed(task, progress);
+    case 'shrink':
+      return writeSmall(task);
     case 'match':
       return match(task);
     case 'measure':

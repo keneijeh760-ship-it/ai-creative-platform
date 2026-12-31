@@ -91,6 +91,7 @@ export function useWaveform(
 export function clearArtwork(queryClient: QueryClient, assetId: string): void {
   void queryClient.resetQueries({ queryKey: framesKey(assetId) });
   void queryClient.resetQueries({ queryKey: waveformKey(assetId) });
+  void queryClient.resetQueries({ queryKey: ['local-media-pauses'] });
 }
 
 // Decoded thumbnails shared by every timeline canvas. Bounded so long sessions do not grow without limit.

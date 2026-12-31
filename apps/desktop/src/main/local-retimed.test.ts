@@ -72,6 +72,23 @@ describe('copies with their own speed on the timeline', () => {
     assert.deepEqual(shape(clip(await time({ clipId, copyId: null }), clipId)), [0, 2, 3]);
   });
 
+  it('takes sound that has a clip of its own along, from either clip', async () => {
+    const { store, time, clipId } = await setup();
+    const cut = async (change: object) => store.setVisuals(PROJECT, { baseRevision: (await store.open(PROJECT)).revision, cut: change });
+    const parted = await cut({ type: 'DetachSound', clipIds: [clipId] });
+    const sound = parted.composition.tracks.filter((track) => track.kind === 'AUDIO').flatMap((track) => track.clips)[0]!;
+    const curved = await time({ clipId, copyId: CURVED, retimed: curve });
+    assert.deepEqual([clip(curved, sound.id).assetId, shape(clip(curved, sound.id))], [CURVED, shape(clip(curved, clipId))]);
+    const normal = await time({ clipId: sound.id, copyId: null });
+    assert.deepEqual([shape(clip(normal, clipId)), shape(clip(normal, sound.id))], [[0, 4, 2], [0, 4, 2]]);
+    await store.undo(PROJECT);
+    for (let i = 0; i < 2; i++) await store.undo(PROJECT);
+    await time({ clipId, copyId: CURVED, retimed: curve });
+    const later = await cut({ type: 'DetachSound', clipIds: [clipId] });
+    const second = later.composition.tracks.filter((track) => track.kind === 'AUDIO').flatMap((track) => track.clips)[0]!;
+    assert.deepEqual(second.effects!.retimed, curve);
+  });
+
   it('refuses a copy of another piece, a missing file and broken settings, and other settings never touch it', async () => {
     const { store, time, clipId } = await setup();
     await assert.rejects(time({ clipId, copyId: null }), /no speed curve/);

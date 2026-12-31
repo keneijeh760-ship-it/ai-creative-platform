@@ -39,6 +39,8 @@ export type Task =
   | { type: 'recording'; file: File; shape: FrameShapeId | null; sound: boolean; target: { folder: string; name: string } }
   /** A piece of a file along a speed curve, or backwards, as a file of its own. A sound alone comes back as a WAV. */
   | { type: 'retime'; file: File; soundFrom: File | null; retiming: Retiming; fps: number; target: { folder: string; name: string } }
+  /** A smaller copy for the preview, with the longest side as given. */
+  | { type: 'shrink'; file: File; edge: number; target: { folder: string; name: string } }
   | { type: 'match'; file: File; other: File; near: number }
   | { type: 'measure'; file: File; parts: { from: number; seconds: number }[] }
   | {
@@ -60,6 +62,7 @@ export interface TaskResults {
   clean: Blob | null;
   recording: void;
   retime: { extension: 'mp4' | 'wav' };
+  shrink: void;
   match: number | null;
   measure: (Loudness | null)[];
   render: RenderOutput;

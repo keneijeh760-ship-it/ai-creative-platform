@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileComposition, type CompositionClipSnapshot, type CompositionTitle, type CompositionTrackSnapshot, planRenderSections } from './compile-composition';
 import { runBinary, runFfmpeg } from './ffmpeg';
 import { softwareH264Args } from './native-engine';
+import { toneAt, toneTables } from './tone';
 import { BLENDS, cubeFile, ease, fadeAt, FILTERS, flashesAt, layoutAt, lookMatrix, maskPicture, MASKS, MOTIONS, motionAt, placeAt, screenKey, TRANSITIONS, vignetteAt, vignetteStops } from './visual-effects';
 
 const WIDTH = 160;
@@ -88,6 +89,18 @@ describe('effects in the FFmpeg export', { timeout: 180_000 }, () => {
       const m = lookMatrix({ id: item.id, strength: 0.8, temperature: 0.2 })!;
       const wanted = [0, 4, 8].map((at) => 255 * Math.min(1, Math.max(0, m[at]! * plain[0]! + m[at + 1]! * plain[1]! + m[at + 2]! * plain[2]! + m[at + 3]!)));
       near((await pixels(file, i * 6 + 3, [0.5, 0.5]))[0]!, wanted, 8);
+    }
+  });
+
+  it('gives light, curves and a filter together the color the preview calculates', async () => {
+    const look = { id: 'golden', exposure: 0.4, highlights: -0.5, shadows: 0.6, curves: { all: [0, 0.35, 0.6, 0.8, 1], blue: [0.2, 0.3, 0.5, 0.7, 0.9] } };
+    const file = await render('tones', [{ kind: 'VIDEO', clips: [clip('red', 0, 0.2, { look }), clip('blue', 0.2, 0.2, { look, videoEffects: [{ id: 'sharpen', amount: 1 }] })] }]);
+    const plain = await render('tones-plain', [{ kind: 'VIDEO', clips: [clip('red', 0, 0.2), clip('blue', 0.2, 0.2)] }]);
+    const [tables, m] = [toneTables(look)!, lookMatrix(look)!];
+    for (const frame of [2, 8]) {
+      const rgb = (await pixels(plain, frame, [0.5, 0.5]))[0]!.map((v, i) => toneAt(tables[i]!, v / 255));
+      const wanted = [0, 4, 8].map((at) => 255 * Math.min(1, Math.max(0, m[at]! * rgb[0]! + m[at + 1]! * rgb[1]! + m[at + 2]! * rgb[2]! + m[at + 3]!)));
+      near((await pixels(file, frame, [0.5, 0.5]))[0]!, wanted, 8);
     }
   });
 

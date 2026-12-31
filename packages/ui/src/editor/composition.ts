@@ -8,7 +8,10 @@ import type {
   TrackView,
 } from '@acp/contracts';
 import { clipSpeed, rationalToSeconds } from '@acp/contracts';
+import { cutoutOf } from '../../../media-local/src/cutout';
+import { backgroundFile, isCropped } from '../../../media-local/src/crop';
 import { captionLayout, fontsFor, titleLayout } from '../../../media-local/src/frame-layout';
+import { toneTables } from '../../../media-local/src/tone';
 import { dipAt, fadeAt, lookMatrix, type Placement, placeAt, type Transition, transitionOf } from '../../../media-local/src/visual-effects';
 import { hasShape, shapeGain, type Stretch, speechWindows, type VolumeShape } from '../../../media-local/src/volume-shape';
 import type { LocalMediaAsset, LocalMediaKind } from '../platform';
@@ -50,8 +53,12 @@ export interface PlanEntry {
   layer: number;
   hasPicture: boolean;
   hasSound: boolean;
+  /** The picture around the clip, when it has one and the file is there. */
+  behind?: LocalMediaAsset;
   /** The clip whose sound this is, when a copy without noise plays instead of its own. */
   soundOf?: string;
+  /** The mask, for a clip that shows only the person. */
+  person?: LocalMediaAsset;
   /** How the clip comes in. */
   arrives: { transition: Transition; seconds: number } | null;
   /** How the next clip comes in over it. The picture goes on for that long after its end. */
@@ -146,6 +153,10 @@ export function planPlayback(composition: CompositionView, assets: LocalMediaAss
         arrives: null,
         leaves: null,
       };
+      const around = onVideo && !clip.effects?.layout ? byId.get(backgroundFile(clip.effects) ?? '') : undefined;
+      if (around?.kind === 'IMAGE' && around.bindingStatus === 'available') entry.behind = around;
+      const mask = asset?.kind === 'VIDEO' && onVideo ? byId.get(cutoutOf(clip.effects)?.maskAssetId ?? '') : undefined;
+      if (mask?.bindingStatus === 'available') entry.person = mask;
       entries.push(entry);
       const cleanId = asset?.kind !== 'IMAGE' && speed !== 0 && !detached ? clip.effects?.audio?.cleanAssetId : undefined;
       if (!cleanId) continue;
@@ -185,6 +196,11 @@ export function planPlayback(composition: CompositionView, assets: LocalMediaAss
 }
 
 /** The moment of the source that an entry shows or plays. */
+/** Text behind people goes under the lowest track with a cut-out, the whole video through. Infinity when there is none. */
+export function textLayer(plan: PlaybackPlan): number {
+  return Math.min(Infinity, ...plan.entries.filter((entry) => entry.hasPicture && entry.asset?.kind === 'VIDEO' && cutoutOf(entry.clip.effects)).map((entry) => entry.layer));
+}
+
 export function sourceTime(entry: Pick<PlanEntry, 'start' | 'inPoint' | 'speed'>, seconds: number): number {
   return entry.inPoint + Math.max(0, seconds - entry.start) * entry.speed;
 }
@@ -328,8 +344,11 @@ export function normaliseEffects(effects: ClipEffects): ClipEffects | null {
   const next: ClipEffects = {};
   if (effects.speed !== undefined) next.speed = effects.speed;
   if (effects.retimed) next.retimed = effects.retimed;
+  if (effects.hide?.covers.length) next.hide = effects.hide;
   const { transform, color, audio, captions, look, videoEffects, layout } = effects;
   if (transform && transform.scale > 1) next.transform = transform;
+  if (isCropped(effects.crop)) next.crop = effects.crop;
+  if (effects.background && !layout) next.background = effects.background;
   if (!isNeutralColor(color)) next.color = color;
   const sound: NonNullable<ClipEffects['audio']> = {};
   if (audio?.gainDb) sound.gainDb = audio.gainDb;
@@ -345,7 +364,7 @@ export function normaliseEffects(effects: ClipEffects): ClipEffects | null {
   if (Object.keys(sound).length > 0) next.audio = sound;
   if (captions) next.captions = captions;
   // A filter of a newer version changes nothing here, but it must not be lost.
-  if (look && (lookMatrix(look) || (look.id && look.strength !== 0))) next.look = look;
+  if (look && (lookMatrix(look) || toneTables(look) || (look.id && look.strength !== 0))) next.look = look;
   if (effects.transitionIn) next.transitionIn = effects.transitionIn;
   if (effects.fadeInSeconds) next.fadeInSeconds = effects.fadeInSeconds;
   if (effects.fadeOutSeconds) next.fadeOutSeconds = effects.fadeOutSeconds;
@@ -354,6 +373,7 @@ export function normaliseEffects(effects: ClipEffects): ClipEffects | null {
   if (used.length > 0) next.videoEffects = used;
   if (layout) {
     next.layout = layout;
+    if (effects.cutout) next.cutout = effects.cutout;
     if (effects.keyframes?.length) next.keyframes = effects.keyframes;
     if (effects.blend) next.blend = effects.blend;
     if (effects.mask) next.mask = effects.mask;

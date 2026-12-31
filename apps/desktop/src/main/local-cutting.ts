@@ -1,4 +1,5 @@
 import { type ClipEffects, type ClipView, clipSpeed, type CopiedClip, LocalCut, rationalSeconds, type RationalTime, rationalToSeconds, type TrackView } from '@acp/contracts';
+import { backgroundFile } from '@acp/media-local';
 import { DETACHED_PICTURE_GAIN_DB } from './local-edit-batch';
 import { applyMoveClip, applyRemoveClip, applySplitClip, type LocalLinkGroup, type LocalProjectContent } from './local-project-content';
 import { LocalProjectError } from './local-projects';
@@ -197,6 +198,9 @@ function place(content: LocalProjectContent, copies: CopiedClip[], createId: () 
         const { cleanAssetId: _gone, ...audio } = effects.audio;
         effects.audio = audio;
       }
+      const around = backgroundFile(effects);
+      if (around && !next.assets.some((item) => item.id === around)) delete effects.background;
+      if (effects.cutout && !next.assets.some((item) => item.id === effects.cutout!.maskAssetId)) delete effects.cutout;
       const id = createId();
       if (copy.linkId) linkIds.set(copy.linkId, [...(linkIds.get(copy.linkId) ?? []), id]);
       if (copy.group && !groupIds.has(copy.group.id)) groupIds.set(copy.group.id, createId());
@@ -266,7 +270,7 @@ function replace(content: LocalProjectContent, clipId: string, assetId: string):
   if (asset.kind !== 'IMAGE' && !(asset.durationSeconds && asset.durationSeconds > 0)) refuse('The length of that file is not known.');
 
   const swap = (old: ClipView, start: RationalTime, inPoint: RationalTime): ClipView => {
-    const { captions: _captions, speed: before, retimed: _retimed, ...look } = old.effects ?? {};
+    const { captions: _captions, speed: before, retimed: _retimed, cutout: _cutout, ...look } = old.effects ?? {};
     const effects: ClipEffects = { ...look, ...(before !== undefined && asset.kind !== 'IMAGE' ? { speed: before } : {}) };
     if (effects.audio) {
       const { cleanAssetId: _clean, cleanWith: _with, points: _points, ...audio } = effects.audio;
@@ -347,13 +351,13 @@ function detachSound(content: LocalProjectContent, clipId: string, createId: () 
     next = added.content;
     target = next.composition.tracks.find((item) => item.id === added.trackId)!;
   }
-  const { audio, speed } = clip.effects ?? {};
+  const { audio, speed, retimed } = clip.effects ?? {};
   const sound: ClipView = {
     ...clip,
     id: createId(),
     trackId: target.id,
     sortIndex: target.clips.length,
-    effects: compactEffects({ ...(audio ? { audio } : {}), ...(speed !== undefined ? { speed } : {}) }),
+    effects: compactEffects({ ...(audio ? { audio } : {}), ...(speed !== undefined ? { speed } : {}), ...(retimed ? { retimed } : {}) }),
   };
   next = replaceClipInContent(next, { ...clip, effects: { ...clip.effects, audio: { gainDb: DETACHED_PICTURE_GAIN_DB } } });
   const tracks = next.composition.tracks.map((item) => (item.id === target.id ? inOrder({ ...item, clips: [...item.clips, sound] }) : item));

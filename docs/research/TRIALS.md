@@ -22,15 +22,15 @@ We tried three models on four clips of 5 seconds at 720p: long loose hair, two p
 | Result | ISSUES | **PASS** in normal light, ISSUES in the dark | ISSUES |
 | Model size | 0.25 MB | 16.4 MB | 25.9 MB |
 | Also needed | about 14 MB of MediaPipe files | the same | about 68 MB on Windows |
-| Work for 1 second of video, graphics chip | 1.0 s | 4.1 s | 5.6 to 6.6 s |
-| Work for 1 second of video, processor only | 1.5 s | 25 s | 33 s |
+| Work for 1 second of video, graphics chip | 1.0 to 1.1 s | 3.0 to 4.3 s | 5.5 to 6.6 s in a Windows program, 24 s in the browser |
+| Work for 1 second of video, processor only | 1.5 to 1.7 s | 23 to 30 s | 32 to 102 s |
 | Flicker: hair, two people, dark, dancers | 7, 265, 243, 249 | 4, 8, 467, 116 | 1, 33, 1180, 127 |
 | Highest memory | 780 MB (whole browser) | 1,000 MB (whole browser) | 620 MB (one program) |
 
 - **Flicker** is how many of 10,000 points that stay still in the video change clearly in the mask from one frame to the next. Lower is better.
 - **The large model needs one extra step.** It leaves a faint veil over the background. Raising the contrast of the mask removes it. The quality and flicker in the table include that step.
 - **Brightening the dark clip first did not help MODNet.** It found even less of the person.
-- **The times are too high.** Other programs were building and testing on the same laptop. They are good for comparing, not as a promise. Without a graphics chip the large model is too slow to be pleasant.
+- **The times are too high.** Other programs were building and testing on the same laptop. The processor was 77 to 100% busy in every check and about 1 GB of memory was free, also when we measured again. They are good for comparing, not as a promise. Without a graphics chip the large model is too slow to be pleasant.
 - **The dark clip was darkened on purpose,** because we found no free clip like it. Tightly curled long hair was not tested: the two-people clip has short curly hair only.
 
 ### How it would fit the app
@@ -60,12 +60,12 @@ Kokoro 82M, the 92 MB version, in English with four voices, plus one Spanish sen
 | | Result |
 | --- | --- |
 | Download | 92.4 MB, plus 0.5 MB for each voice and about 1 MB for the dictionary (compressed) |
-| Speed | About 1 second of work for 1 second of speech, on the processor of a busy laptop |
+| Speed | 1.0 second of work for 1 second of speech in the first run, 2.6 to 3.5 in the second, both on the processor of a busy laptop |
 | Memory | 1.2 GB at most, for the whole test program |
-| Faults in the sound | No silence longer than 0.8 s. Two clipped samples in one of 17 files |
+| Faults in the sound | No silence longer than 0.8 s. Four clipped samples in one of 17 files |
 | Words | Speech-to-text (Whisper base) read ordinary sentences and feelings back correctly in all four voices, and the Spanish sentence too |
 | Prices and dates | "$1,299.99", "45%", "7:30 pm" and "3rd May 2026" were spoken in full. Whisper wrote some of the numbers oddly, and wrote "$" where we said "naira", so a person must listen |
-| Names | **Weak.** "Siobhan" and "Chinwe Okafor" were wrong. "Xavier Nguyen" and "Lagos" were right |
+| Names | **Weak.** "Siobhan" and "Chinwe Okafor" were wrong. "Xavier Nguyen" and "Lagos" were right. We then wrote the pronunciation of the wrong names by hand, and the samples use that. The change has not been checked by speech-to-text |
 
 **Result: PASS for ordinary English, ISSUES for names.** The app needs a small field for "say it like this". Nobody has listened yet, so whether the voices sound pleasant is open.
 

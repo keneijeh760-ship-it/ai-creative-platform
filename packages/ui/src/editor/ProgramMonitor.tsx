@@ -10,10 +10,12 @@ import {
 } from 'react';
 import { loadCaptionFonts } from '../captionFonts';
 import { Icon } from '../components/icons';
+import { GifPicture } from './GifPicture';
 import { captionAt, captionLayout, titleLayout, titlePart } from '../../../media-local/src/frame-layout';
 import {
   backdropBlur,
   screenKey,
+  SHARPEN,
   SPILL_LIMIT,
   barHeight,
   blendOf,
@@ -40,6 +42,7 @@ import {
   svgMatrix,
   vignetteStops,
 } from '../../../media-local/src/visual-effects';
+import { svgTone, toneTables } from '../../../media-local/src/tone';
 import { connectGain, disconnectGain, setElementGain, wakeAudio } from './audioOutput';
 import {
   colorMatrix,
@@ -52,11 +55,17 @@ import {
   type PlaybackPlan,
   type PlanEntry,
   textFamilies,
+  textLayer,
   timecode,
   transformStyle,
   visibleLayers,
 } from './composition';
 import { IconButton, LiveText, MenuButton } from './controls';
+import { cropPart } from '../../../media-local/src/crop';
+import { cropStyle, zoomStyle } from './cropStyle';
+import { cutoutOf } from '../../../media-local/src/cutout';
+import { coverShown, paintHide } from './coverPainter';
+import { PreviewMasks } from './previewMasks';
 import { hasGraphic } from '../../../media-local/src/graphics';
 import { paintGraphic } from './graphicPainter';
 import { paintText } from './textPainter';
@@ -153,10 +162,14 @@ function colourSteps(effects: ClipEffects | null, width: number): string {
     );
   }
   if (!isNeutralColor(effects?.color)) steps.push(`<feColorMatrix type="matrix" values="${colorMatrix(effects!.color!).join(' ')}"/>`);
+  const tones = toneTables(effects?.look);
+  if (tones) steps.push(svgTone(tones));
   const look = lookMatrix(effects?.look);
   if (look) steps.push(`<feColorMatrix type="matrix" values="${svgMatrix(look)}"/>`);
   const shift = splitShift(effectAmount(effects?.videoEffects, 'split')) * width;
   if (shift > 0) steps.push(...splitSteps(shift));
+  const sharpen = effects?.layout ? 0 : effectAmount(effects?.videoEffects, 'sharpen') * SHARPEN.most;
+  if (sharpen > 0) steps.push('<feOffset dx="0" result="plain"/>', ...blurSteps(SHARPEN.spread * width, SHARPEN.spread * width), `<feComposite in2="plain" operator="arithmetic" k2="${-sharpen}" k3="${1 + sharpen}"/>`);
   const glow = effects?.layout ? 0 : effectAmount(effects?.videoEffects, 'glow');
   if (glow > 0) {
     const { slope, offset } = glowLight(glow);
@@ -171,7 +184,9 @@ const layoutStyle = ({ x, y, scale, rotation = 0, flipX, flipY }: ClipLayout) =>
 
 /** Shape, border and shadow as pictures for CSS. The same ones are needed on every frame, so the last ones are kept. */
 const frameUrls = new Map<string, { shape: string; rim: { url: string; width: number; height: number; margin: number } | null }>();
-function framedOf({ mask, frame }: Pick<ClipEffects, 'mask' | 'frame'>, width: number, height: number) {
+function framedOf({ mask, frame: around, cutout }: Pick<ClipEffects, 'mask' | 'frame' | 'cutout'>, width: number, height: number) {
+  // It would show where the frame was, and not go round the person.
+  const frame = cutout ? undefined : around;
   if ((!mask && !frame) || !width || !height) return null;
   const key = JSON.stringify([mask, frame, width, height]);
   let found = frameUrls.get(key);
@@ -200,19 +215,41 @@ const maskStyle = (url: string | undefined): Record<string, string> =>
 
 /** Of the source itself, once it is known. */
 function sizeOf(node: HTMLElement, entry: PlanEntry): [number, number] {
-  const [wide, high] = node instanceof HTMLVideoElement ? [node.videoWidth, node.videoHeight] : node instanceof HTMLImageElement ? [node.naturalWidth, node.naturalHeight] : [0, 0];
+  const [wide, high] = node instanceof HTMLVideoElement ? [node.videoWidth, node.videoHeight] : node instanceof HTMLImageElement ? [node.naturalWidth, node.naturalHeight] : node instanceof HTMLCanvasElement ? [node.width, node.height] : [0, 0];
   return [wide || (entry.asset?.width ?? 0), high || (entry.asset?.height ?? 0)];
 }
 
+/** The part that is left of it after cropping. */
+function keptSize(node: HTMLElement, entry: PlanEntry, effects: ClipEffects | null): [number, number] {
+  const [width, height] = sizeOf(node, entry);
+  const part = cropPart({ width, height }, effects?.crop);
+  return [width * part.width, height * part.height];
+}
+const cropOf = (node: HTMLElement, entry: PlanEntry, effects: ClipEffects | null, frame: { width: number; height: number }) => {
+  if (!effects?.crop) return null;
+  const [width, height] = sizeOf(node, entry);
+  return cropStyle({ width, height }, frame, effects.crop);
+};
+
+/** What shows around a clip that does not fill the frame. */
+const aroundStyle = (effects: ClipEffects | null, behind: PlanEntry['behind']): string => {
+  const { background } = effects ?? {};
+  return background && 'color' in background ? background.color : behind?.previewUrl ? `#000 center / cover no-repeat url("${CSS.escape(behind.previewUrl)}")` : '#000';
+};
+
 /** The picture of this moment, small, to be shown large and blurred behind the clip. */
-function paintBackdrop(canvas: HTMLCanvasElement | null, node: HTMLElement, amount: number): void {
-  const [width, height] = node instanceof HTMLVideoElement ? [node.videoWidth, node.videoHeight] : node instanceof HTMLImageElement ? [node.naturalWidth, node.naturalHeight] : [0, 0];
+function paintBackdrop(canvas: HTMLCanvasElement | null, node: HTMLElement, amount: number, { hide, crop }: ClipEffects, assetId: string): void {
+  const [width, height] = node instanceof HTMLVideoElement ? [node.videoWidth, node.videoHeight] : node instanceof HTMLImageElement ? [node.naturalWidth, node.naturalHeight] : node instanceof HTMLCanvasElement ? [node.width, node.height] : [0, 0];
   if (!canvas || amount <= 0 || !width || !height) return;
   const wide = Math.round((240 * canvas.clientWidth) / Math.max(canvas.clientWidth, canvas.clientHeight)) || 1;
   const high = Math.round((240 * canvas.clientHeight) / Math.max(canvas.clientWidth, canvas.clientHeight)) || 1;
   if (canvas.width !== wide || canvas.height !== high) Object.assign(canvas, { width: wide, height: high });
-  const cover = Math.max(wide / width, high / height);
-  canvas.getContext('2d')?.drawImage(node as HTMLVideoElement | HTMLImageElement, (wide - width * cover) / 2, (high - height * cover) / 2, width * cover, height * cover);
+  const part = cropPart({ width, height }, crop);
+  const cover = Math.max(wide / (width * part.width), high / (height * part.height));
+  const place = [wide / 2 - (part.x + part.width / 2) * width * cover, high / 2 - (part.y + part.height / 2) * height * cover, width * cover, height * cover] as const;
+  const context = canvas.getContext('2d');
+  context?.drawImage(node as HTMLVideoElement | HTMLImageElement | HTMLCanvasElement, ...place);
+  if (context) coverShown(context, node, hide, assetId, place);
 }
 
 const moving = (style: TextStyle | undefined) => Boolean(style?.highlight || style?.highlightBox || style?.animation);
@@ -250,6 +287,10 @@ export function ProgramMonitor({
   const failed = useRef(new Set<string>());
   const caption = useRef<HTMLCanvasElement>(null);
   const shownCaption = useRef('');
+  /** Text behind people, which lies under the cut-out clips. */
+  const captionBehind = useRef<HTMLCanvasElement>(null);
+  const shownBehind = useRef('');
+  const masks = useRef<PreviewMasks | null>(null);
   const stalledSince = useRef<number | null>(null);
   const latest = useRef({ composition, plan, volume, muted, mounted });
   latest.current = { composition, plan, volume, muted, mounted };
@@ -299,8 +340,8 @@ export function ProgramMonitor({
           const length = entry.end - entry.start;
           const dimmed = fadeAt(local, length, effects?.fadeInSeconds, effects?.fadeOutSeconds);
           const layout = effects?.layout && layoutAt(effects.layout, effects.keyframes, local);
-          if (layout) setStyle(node, { transform: layoutStyle(layout), 'transform-origin': '' });
-          const [wide, high] = sizeOf(node, entry);
+          if (layout) setStyle(node, { transform: `${layoutStyle(layout)} ${cropOf(node, entry, effects, latest.current.composition)?.transform ?? ''}`, 'transform-origin': '' });
+          const [wide, high] = keptSize(node, entry, effects);
           const rim = layout && framedOf(effects!, wide, high)?.rim;
           const { width: across, height: down } = latest.current.composition;
           // The picture and its rim are both fitted into the frame, and the rim is the larger of the two.
@@ -333,7 +374,10 @@ export function ProgramMonitor({
             visibility: layer.shown && hasPicture(node) ? 'inherit' : 'hidden',
             transform: motion ? moveStyle(motionAt(motion, local, length)) : '',
           });
-          if (!layout) paintBackdrop(frame.querySelector<HTMLCanvasElement>('.ed-backdrop'), node, effectAmount(effects?.videoEffects, 'backdrop'));
+          if (!layout) paintBackdrop(frame.querySelector<HTMLCanvasElement>('.ed-backdrop'), node, effectAmount(effects?.videoEffects, 'backdrop'), effects ?? {}, entry.clip.assetId);
+          const cutout = entry.person && node instanceof HTMLVideoElement ? cutoutOf(effects) : null;
+          const person = cutout ? masks.current?.at(entry.clip.id, entry.person!.previewUrl, cutout, node as HTMLVideoElement) ?? null : undefined;
+          paintHide(frame.querySelector<HTMLCanvasElement>('.ed-hide'), node, effects?.hide, entry.clip.assetId, person);
           for (const cover of frame.querySelectorAll<HTMLElement>('.ed-cover')) setStyle(cover, { visibility: layer.shown ? 'inherit' : 'hidden' });
           const lights = layout ? [] : flashesAt(effects?.videoEffects, local).filter(({ opacity }) => opacity > 0);
           const light = ({ color, opacity }: { color: string; opacity: number }) => `color-mix(in srgb, ${color} ${(opacity * 100).toFixed(2)}%, transparent)`;
@@ -369,7 +413,10 @@ export function ProgramMonitor({
 
     const { composition: frame } = latest.current;
     const draft = live.get();
-    const texts: { key: string; paint: (context: CanvasRenderingContext2D, width: number) => void; text: string }[] = [];
+    masks.current?.keep(new Set(shown.filter((entry) => entry.person).map((entry) => entry.clip.id)));
+    type Text = { key: string; paint: (context: CanvasRenderingContext2D, width: number) => void; text: string };
+    const texts: Text[] = [];
+    const behind: Text[] = [];
     for (const { entry } of layersNow) {
       const captions = seconds < entry.end ? effectsOf(entry)?.captions : undefined;
       const style = draft?.captionStyle ?? captions?.style;
@@ -386,27 +433,31 @@ export function ProgramMonitor({
     for (const title of draft?.titles ?? frame.titles ?? []) {
       const local = seconds - title.startSeconds;
       if (local < 0 || local >= title.durationSeconds) continue;
-      texts.push({
+      (title.behind ? behind : texts).push({
         key: JSON.stringify([title, title.graphic || moving(title.style) ? local : 0]),
         text: title.text,
         paint: (context, width) =>
           hasGraphic(title) ? paintGraphic(context, title, frame, width, local) : paintText(context, titleLayout(frame, title.style), titlePart(title), title.style, width, local),
       });
     }
-    const canvas = caption.current;
-    if (canvas) {
+    const cutLayer = textLayer(current);
+    const over = layersNow.findIndex(({ entry }) => entry.layer >= cutLayer);
+    // The canvas comes before the clips on the page, so at the same height it lies under the clip.
+    setStyle(captionBehind.current, { 'z-index': String((over < 0 ? layersNow.length : over) + 1) });
+    for (const [canvas, list, last] of [[captionBehind.current, behind, shownBehind], [caption.current, texts, shownCaption]] as const) {
+      if (!canvas) continue;
       const width = Math.round(canvas.clientWidth * window.devicePixelRatio);
       const height = Math.round((width * frame.height) / frame.width);
-      const wanted = texts.length > 0 ? `${width}x${height} ${texts.map((item) => item.key).join(' ')}` : '';
-      if (shownCaption.current !== wanted) {
-        shownCaption.current = wanted;
+      const wanted = list.length > 0 ? `${width}x${height} ${list.map((item) => item.key).join(' ')}` : '';
+      if (last.current !== wanted) {
+        last.current = wanted;
         // Setting the size also clears it.
         canvas.width = Math.max(1, width);
         canvas.height = Math.max(1, height);
         // For screen readers, which cannot read what is drawn.
-        canvas.textContent = texts.map((item) => item.text).join('\n');
-        const context = texts.length > 0 ? canvas.getContext('2d') : null;
-        if (context) for (const item of texts) item.paint(context, width);
+        canvas.textContent = list.map((item) => item.text).join('\n');
+        const context = list.length > 0 ? canvas.getContext('2d') : null;
+        if (context) for (const item of list) item.paint(context, width);
       }
     }
   }, [clock, effectsOf, live]);
@@ -420,6 +471,7 @@ export function ProgramMonitor({
       .then(() => {
         if (!open) return;
         shownCaption.current = '';
+        shownBehind.current = '';
         sync();
       })
       .catch(() => undefined);
@@ -427,6 +479,12 @@ export function ProgramMonitor({
       open = false;
     };
   }, [families, sync]);
+
+  useEffect(() => {
+    const own = (masks.current = new PreviewMasks(sync));
+    sync();
+    return () => own.keep(new Set());
+  }, [sync]);
 
   const paintLooks = useCallback(() => {
     for (const entry of latest.current.mounted) {
@@ -436,10 +494,12 @@ export function ProgramMonitor({
       const layer = node.parentElement!;
       const frame = layer.parentElement!;
       const { layout } = effects ?? {};
-      const style = layout ? null : transformStyle(effects?.transform);
+      const crop = cropOf(node, entry, effects, latest.current.composition);
+      const style = layout ? null : crop ? { transform: `${zoomStyle(effects?.transform)} ${crop.transform}`, transformOrigin: '' } : transformStyle(effects?.transform);
       // A picture on top can move, so it is placed with the time.
       if (!layout) setStyle(node, { transform: style?.transform ?? '', 'transform-origin': style?.transformOrigin ?? '' });
-      setStyle(node, maskStyle(layout ? framedOf(effects!, ...sizeOf(node, entry))?.shape : ''));
+      const shape = layout ? framedOf(effects!, ...keptSize(node, entry, effects))?.shape : '';
+      setStyle(node, { ...maskStyle(shape), ...(shape ? crop?.mask : {}), 'clip-path': crop?.clip ?? '' });
       const steps = colourSteps(effects, stage.current?.clientWidth ?? 0);
       const filter = filters.current.get(`look-${entry.clip.id}`);
       if (filter && filter.dataset.steps !== steps) {
@@ -448,7 +508,7 @@ export function ProgramMonitor({
       }
       const backdrop = layout ? 0 : effectAmount(effects?.videoEffects, 'backdrop');
       setStyle(layer.querySelector<HTMLElement>('.ed-backdrop'), { display: backdrop > 0 ? 'block' : 'none', filter: `blur(${backdropBlur(backdrop) * 100}cqw)` });
-      setStyle(layer, { filter: steps ? `url("#look-${entry.clip.id}")` : '', background: layout ? 'none' : '#000' });
+      setStyle(layer, { filter: steps ? `url("#look-${entry.clip.id}")` : '', background: layout ? 'none' : aroundStyle(effects, entry.behind) });
       const amount = (id: 'blur' | 'vignette' | 'bars') => (layout ? 0 : effectAmount(effects?.videoEffects, id));
       const blur = amount('blur');
       setStyle(frame.querySelector<HTMLElement>('.ed-blur'), { 'backdrop-filter': blur > 0 ? `blur(${blurRadius(blur) * 100}cqw)` : '' });
@@ -577,11 +637,14 @@ export function ProgramMonitor({
             )),
           )}
         </svg>
+        <canvas ref={captionBehind} className="ed-text-behind" />
         {mounted.map((entry) => (
           <ClipMedia
             key={entry.clip.id}
             entry={entry}
             attach={attach}
+            clock={clock}
+            fps={framesPerSecond(composition)}
             onReady={sync}
             onError={onError(entry)}
           />
@@ -615,17 +678,23 @@ export function ProgramMonitor({
 function ClipMedia({
   entry,
   attach,
+  clock,
+  fps,
   onReady,
   onError,
 }: {
   entry: PlanEntry;
   attach: (entry: PlanEntry) => (node: HTMLElement | null) => (() => void) | undefined;
+  clock: PlaybackClock;
+  fps: number;
   onReady: () => void;
   onError: () => void;
 }) {
   const initial = useRef(entry);
   initial.current = entry;
   const src = entry.asset!.previewUrl;
+  // The desktop app does not let the page read files, so a GIF there plays by itself.
+  const gif = entry.media === 'image' && /\.gif$/i.test(entry.asset!.fileName) && src?.startsWith('blob:');
   // The ref callback must stay stable, or React would reload the element on every render.
   const ref = useMemo(() => attach(initial.current), [entry.clip.id, src]); // eslint-disable-line react-hooks/exhaustive-deps
   if (entry.media === 'audio') {
@@ -645,7 +714,9 @@ function ClipMedia({
     <div className="ed-picture" style={{ visibility: 'hidden' }}>
       <div className="ed-layer">
         <canvas className="ed-backdrop" />
-        {entry.media === 'image' ? (
+        {gif ? (
+          <GifPicture src={src!} start={entry.start} fps={fps} clock={clock} attach={ref} onReady={onReady} onError={onError} />
+        ) : entry.media === 'image' ? (
           <img ref={ref} src={src} alt="" onError={onError} />
         ) : (
           <video
@@ -661,6 +732,7 @@ function ClipMedia({
             onError={onError}
           />
         )}
+        <canvas className="ed-hide" />
       </div>
       <div className="ed-cover ed-rim" />
       <div className="ed-cover ed-blur" />

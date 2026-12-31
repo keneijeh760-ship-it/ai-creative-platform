@@ -1,10 +1,12 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { type SoundEffect, soundFileName, type Sticker, stickerFileName } from '@acp/media-local';
+import { musicFileName, type MusicTrack, type SoundEffect, soundFileName, type Sticker, stickerFileName } from '@acp/media-local';
 
 /** `from` is the folder of the app that holds the file. */
 export const keepSound = (sound: SoundEffect, from: string, to: string) => keepShipped(join(from, `${sound.id}.wav`), join(to, soundFileName(sound)));
 export const keepSticker = (sticker: Sticker, from: string, to: string) => keepShipped(join(from, `${sticker.id}.png`), join(to, stickerFileName(sticker)));
+
+export const keepMusic = (track: MusicTrack, from: string, to: string) => keepShipped(join(from, `${track.id}.mp3`), join(to, musicFileName(track)));
 
 /**
  * Copies a file out of the app to the data folder and gives its path. FFmpeg cannot read inside the packed app, and

@@ -171,7 +171,7 @@ export function useLocalEditor(projectId: string) {
       addEffectsTrack: () =>
         edit(() => platform.addLocalTrack!(projectId, { kind: 'AUDIO', role: 'SFX', name: 'Sound effects' })),
       /** Brings a sound or sticker of the app into the project, not onto the timeline yet. */
-      addSound: (soundId: SoundEffectId | `sticker:${string}`) =>
+      addSound: (soundId: SoundEffectId | `sticker:${string}` | `music:${string}`) =>
         attempt(async () => {
           const asset = await platform.addLocalSound!(projectId, soundId);
           await refresh();
@@ -279,6 +279,7 @@ export function useLocalEditor(projectId: string) {
             clips: clips.map((clip) => ({ clipId: clip.id, effects: normaliseEffects({ ...clip.effects, audio: { ...clip.effects?.audio, gainDb: -40 } }) })),
           });
         }),
+      addMusicTrack: () => edit(() => platform.addLocalTrack!(projectId, { kind: 'AUDIO', name: 'Music' })),
       addVoiceTrack: () => edit(() => platform.addLocalTrack!(projectId, { kind: 'AUDIO', name: 'Voiceover' })),
       renameTrack: (trackId: string, name: string) =>
         edit(() => platform.renameLocalTrack!(projectId, { trackId, name })),

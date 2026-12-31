@@ -284,8 +284,8 @@ class Planner {
     return {
       summary: `Puts the ${labelOf(FILTERS, id)} filter on ${this.these(targets)}${strength === undefined ? '' : ` at ${Math.round(strength * 100)}%`}.`,
       actions: this.setEffects(targets, (clip) => {
-        const { temperature, tint } = clip.effects?.look ?? {};
-        return { look: { id, ...(strength === undefined ? {} : { strength }), ...(temperature === undefined ? {} : { temperature }), ...(tint === undefined ? {} : { tint }) } };
+        const { id: _id, strength: _strength, ...levels } = clip.effects?.look ?? {};
+        return { look: { ...levels, id, ...(strength === undefined ? {} : { strength }) } };
       }),
     };
   }

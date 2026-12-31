@@ -129,6 +129,8 @@ export const TextTitle = z
     style: TextStyle.optional(),
     marks: TextMarks.optional(),
     graphic: TextGraphic.optional(),
+    /** Under the people that are cut out, and over everything else. */
+    behind: z.boolean().optional(),
   })
   .strict();
 export type TextTitle = z.infer<typeof TextTitle>;
@@ -206,6 +208,10 @@ export type ClipColorEffects = z.infer<typeof ClipColorEffects>;
  */
 const EffectName = z.string().min(1).max(40);
 
+/** Heights at five places from black to white. */
+const ColorCurve = z.array(z.number().min(0).max(1)).length(5);
+const LookLevel = z.number().min(-1).max(1).optional();
+
 export const ClipLook = z
   .object({
     id: EffectName.optional(),
@@ -213,6 +219,11 @@ export const ClipLook = z
     /** Cold to warm, and green to magenta. */
     temperature: z.number().min(-1).max(1).optional(),
     tint: z.number().min(-1).max(1).optional(),
+    /** Applied before the filter, with the curves last. The numbers are in `tone.ts`. */
+    exposure: LookLevel,
+    highlights: LookLevel,
+    shadows: LookLevel,
+    curves: z.object({ all: ColorCurve.optional(), red: ColorCurve.optional(), green: ColorCurve.optional(), blue: ColorCurve.optional() }).strict().optional(),
   })
   .strict();
 export type ClipLook = z.infer<typeof ClipLook>;
@@ -299,6 +310,56 @@ export const ClipFrame = z
   .strict();
 export type ClipFrame = z.infer<typeof ClipFrame>;
 
+const CutOff = z.number().min(0).max(0.95);
+/** What is cut off each side of the source picture, as shares of it. */
+export const ClipCrop = z
+  .object({ left: CutOff, top: CutOff, right: CutOff, bottom: CutOff })
+  .strict()
+  .refine(({ left, top, right, bottom }) => left + right <= 0.9501 && top + bottom <= 0.9501, 'Some of the picture must stay');
+export type ClipCrop = z.infer<typeof ClipCrop>;
+
+/** What shows around a clip that does not fill the frame. The file is a picture of the project. */
+export const ClipBackground = z.union([z.object({ color: HexColor }).strict(), z.object({ assetId: z.uuid() }).strict()]);
+export type ClipBackground = z.infer<typeof ClipBackground>;
+
+const CoverShare = z.number().min(-2).max(3);
+/** Covers over faces or fixed areas. Seconds and places are of the source file, so that cutting never uncovers anything. */
+export const ClipHide = z
+  .object({
+    style: z.enum(['blur', 'blocks', 'solid']),
+    assetId: z.uuid(),
+    covers: z
+      .array(
+        z
+          .object({
+            id: z.uuid(),
+            kind: z.enum(['face', 'area']),
+            /** Second, then left, top, width and height as shares of the picture. */
+            keys: z
+              .array(z.tuple([z.number().nonnegative().max(86_400), CoverShare, CoverShare, z.number().positive().max(5), z.number().positive().max(5)]))
+              .min(1)
+              .max(2000)
+              .refine((keys) => keys.every((key, i) => i === 0 || key[0] > keys[i - 1]![0]), 'Keys must be in order'),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(40),
+  })
+  .strict();
+export type ClipHide = z.infer<typeof ClipHide>;
+
+/** Shows only the person. The mask is a small grey video that belongs to a stretch of the source, so trims, splits and speed need no change. */
+export const ClipCutout = z
+  .object({
+    maskAssetId: z.uuid(),
+    /** Where the mask starts in the source. */
+    startSeconds: z.number().nonnegative(),
+    seconds: z.number().positive(),
+  })
+  .strict();
+export type ClipCutout = z.infer<typeof ClipCutout>;
+
 export const ClipEffects = z
   .object({
     /** Changing it also changes the length of the clip, so it is only set together with that. */
@@ -326,6 +387,12 @@ export const ClipEffects = z
     blend: EffectName.optional(),
     mask: ClipMask.optional(),
     frame: ClipFrame.optional(),
+    hide: ClipHide.optional(),
+    crop: ClipCrop.optional(),
+    /** Not for a picture on top, which shows the tracks below it. */
+    background: ClipBackground.optional(),
+    /** For a picture on top. A border or shadow would follow the frame and not the person, so it is not drawn with this. */
+    cutout: ClipCutout.optional(),
   })
   .strict();
 export type ClipEffects = z.infer<typeof ClipEffects>;
@@ -472,6 +539,7 @@ export const LocalTimelineEditAction = z.discriminatedUnion('type', [
       inPoint: RationalTime,
       outPoint: RationalTime,
       layout: ClipLayout,
+      crop: ClipCrop.optional(),
     })
     .strict(),
   z

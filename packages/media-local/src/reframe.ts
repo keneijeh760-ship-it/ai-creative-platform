@@ -19,38 +19,53 @@ function squares({ width, height }: FrameSize, size: number): Region[] {
   return places(height).flatMap((y) => places(width).map((x) => ({ x, y, size })));
 }
 
+type Look = (region: Region) => Promise<Face[]>;
+
+/** The faces in these parts, each one once, as shares of the picture. */
+async function searchParts(look: Look, picture: FrameSize, regions: Region[]): Promise<Face[]> {
+  const kept: Face[] = [];
+  for (const region of regions) {
+    for (const found of await look(region)) {
+      const face: Face = {
+        x: (region.x + found.x * region.size) / picture.width,
+        y: (region.y + found.y * region.size) / picture.height,
+        width: (found.width * region.size) / picture.width,
+        height: (found.height * region.size) / picture.height,
+        sure: found.sure,
+      };
+      const same = kept.findIndex((other) => Math.abs(other.x - face.x) < (other.width + face.width) / 3 && Math.abs(other.y - face.y) < (other.height + face.height) / 3);
+      if (same < 0) kept.push(face);
+      else if (kept[same]!.sure < face.sure) kept[same] = face;
+    }
+  }
+  return kept;
+}
+
+/** The part around a face, large enough for where it can be in the next picture. */
+function around(face: Face, picture: FrameSize): Region {
+  const short = Math.min(picture.width, picture.height);
+  const size = middle(face.height * picture.height * 4, short / 3, short);
+  return { x: face.x * picture.width - size / 2, y: face.y * picture.height - size / 2, size };
+}
+
 /**
  * Finds the faces in one picture. The model sees only faces that are large in what it is shown, so it is shown parts:
  * first where the face was, then the whole height, and with `deep` also parts half as large, for people further away.
  */
-export async function searchFaces(look: (region: Region) => Promise<Face[]>, picture: FrameSize, last: Face | null, deep: boolean): Promise<Face[]> {
+export async function searchFaces(look: Look, picture: FrameSize, last: Face | null, deep: boolean): Promise<Face[]> {
   const short = Math.min(picture.width, picture.height);
-  const inPicture = (faces: Face[], region: Region): Face[] =>
-    faces.map((face) => ({
-      x: (region.x + face.x * region.size) / picture.width,
-      y: (region.y + face.y * region.size) / picture.height,
-      width: (face.width * region.size) / picture.width,
-      height: (face.height * region.size) / picture.height,
-      sure: face.sure,
-    }));
-  const search = async (regions: Region[]): Promise<Face[]> => {
-    const kept: Face[] = [];
-    for (const region of regions) {
-      for (const face of inPicture(await look(region), region)) {
-        const same = kept.findIndex((other) => Math.abs(other.x - face.x) < (other.width + face.width) / 3 && Math.abs(other.y - face.y) < (other.height + face.height) / 3);
-        if (same < 0) kept.push(face);
-        else if (kept[same]!.sure < face.sure) kept[same] = face;
-      }
-    }
-    return kept;
-  };
   if (last) {
-    const size = middle(last.height * picture.height * 4, short / 3, short);
-    const near = await search([{ x: last.x * picture.width - size / 2, y: last.y * picture.height - size / 2, size }]);
+    const near = await searchParts(look, picture, [around(last, picture)]);
     if (near.length > 0) return near;
   }
-  const large = await search(squares(picture, short));
-  return large.length > 0 || !deep ? large : search(squares(picture, short / 2));
+  const large = await searchParts(look, picture, squares(picture, short));
+  return large.length > 0 || !deep ? large : searchParts(look, picture, squares(picture, short / 2));
+}
+
+/** Every face in one picture, for covering them: around the ones of the picture before, and always the whole picture too. */
+export function searchEveryFace(look: Look, picture: FrameSize, last: readonly Face[], deep: boolean): Promise<Face[]> {
+  const short = Math.min(picture.width, picture.height);
+  return searchParts(look, picture, [...last.map((face) => around(face, picture)), ...squares(picture, short), ...(deep ? squares(picture, short / 2) : [])]);
 }
 
 export interface FaceMoment {

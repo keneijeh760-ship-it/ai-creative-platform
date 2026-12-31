@@ -10,6 +10,7 @@ import type { FrameFormat } from '../project/types';
 import { type MenuItem, MenuButton, Tabs } from './controls';
 import type { LiveValue, PlaybackClock } from './playback';
 import { type LiveEffects, ProgramMonitor, ProgramTransport } from './ProgramMonitor';
+import type { SmoothPreview } from './useSmoothCopies';
 import { type SourceMoment, SourceMonitor, type SourceRange } from './SourceMonitor';
 
 export type ViewerMode = 'program' | 'source';
@@ -40,6 +41,7 @@ export const Viewer = memo(function Viewer({
   onMode,
   onFrame,
   saveFrame,
+  smooth,
   onRelink,
   onAppend,
   onInsertAtPlayhead,
@@ -54,6 +56,8 @@ export const Viewer = memo(function Viewer({
   onMode: (mode: ViewerMode) => void;
   onFrame: (change: FrameChange) => void;
   saveFrame?: { busy: boolean; save: (format: FrameFormat) => void } | undefined;
+  /** Null where no small copies can be made. */
+  smooth: SmoothPreview | null;
   onRelink: (assetId: string) => void;
   onAppend: (asset: LocalMediaAsset, range: SourceRange | null) => void;
   onInsertAtPlayhead: (asset: LocalMediaAsset, range: SourceRange | null) => void;
@@ -82,6 +86,20 @@ export const Viewer = memo(function Viewer({
         ) : (
           <div className="ed-viewer-frame">
             {saveFrame ? <SaveFrameMenu busy={saveFrame.busy} disabled={plan.duration === 0} onSave={saveFrame.save} /> : null}
+            {smooth ? (
+              <MenuButton
+                label="Preview quality"
+                className="ed-select"
+                align="end"
+                items={[
+                  { label: 'Full picture', checked: !smooth.on, onSelect: () => smooth.set(false) },
+                  { label: 'Smooth, with smaller copies of large videos', checked: smooth.on, onSelect: () => smooth.set(true) },
+                ]}
+              >
+                {smooth.waiting > 0 ? `Making ${smooth.waiting} ${smooth.waiting === 1 ? 'copy' : 'copies'}` : smooth.on ? 'Smooth' : 'Full'}
+                <Icon name="chevronDown" size={12} />
+              </MenuButton>
+            ) : null}
             <FormatMenu composition={composition} onChange={onFrame} />
             <MenuButton
               label="Video shape"

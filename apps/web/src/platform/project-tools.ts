@@ -17,7 +17,7 @@ const styleFiles: StyleFiles = {
       if (error.code === 'ENOENT') return null;
       throw error;
     }),
-  write: (data) => projectFs.writeFile(KIT, data),
+  write: (data) => projectFs.writeFile(KIT, data, 'utf8'),
   setAside: () => projectFs.rename(KIT, `${FOLDER}/my-style.damaged-${Date.now()}.json`),
   writeLogo: (key, data) => writeValue('files', `${FOLDER}/${key}`, data),
   async readLogo(key) {

@@ -1,8 +1,10 @@
 /**
- * Filters, transitions, movements and picture effects. Pure, with no imports, because the preview, the browser export and
+ * Filters, transitions, movements and picture effects. Pure, because the preview, the browser export and
  * the FFmpeg export must all give the same answer. Everything is data: the browser works a value out for each frame, and
  * the FFmpeg export writes the same numbers as an expression.
  */
+
+import type { ToneSettings } from './tone';
 
 /** Three rows of red, green, blue and an offset, for values from 0 to 1. */
 export type ColorMatrix = readonly number[];
@@ -81,7 +83,7 @@ export const FILTERS: readonly Filter[] = [
 
 const IDENTITY: ColorMatrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 
-export interface LookSettings {
+export interface LookSettings extends ToneSettings {
   id?: string;
   strength?: number;
   temperature?: number;
@@ -320,6 +322,7 @@ export function layoutAt<T extends { x: number; y: number; scale: number; opacit
 
 export const VIDEO_EFFECTS = [
   { id: 'blur', label: 'Blur', amount: 0.4 },
+  { id: 'sharpen', label: 'Sharpen', amount: 0.5 },
   { id: 'vignette', label: 'Dark edges', amount: 0.6 },
   { id: 'split', label: 'Color split', amount: 0.4 },
   { id: 'bars', label: 'Cinema bars', amount: 0.5 },
@@ -342,6 +345,9 @@ export type VideoEffectId = (typeof VIDEO_EFFECTS)[number]['id'];
 export function effectAmount(effects: readonly { id: string; amount: number }[] | undefined, id: VideoEffectId): number {
   return effects?.find((item) => item.id === id)?.amount ?? 0;
 }
+
+/** What a soft copy of the picture differs from it is added this many times. The spread is a share of the frame width. */
+export const SHARPEN = { spread: 0.0008, most: 1.6 };
 
 /** One flash a second at most. Faster ones can make people ill. */
 const FLASHES = [

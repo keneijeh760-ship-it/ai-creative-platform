@@ -38,6 +38,7 @@ import { useCaptions } from '../editor/useCaptions';
 import { useExport } from '../editor/useExport';
 import { useLocalEditor } from '../editor/useLocalEditor';
 import { usePauses } from '../editor/usePauses';
+import { useSmoothCopies } from '../editor/useSmoothCopies';
 import { useVisuals } from '../editor/useVisuals';
 import { hasGraphic } from '../../../media-local/src/graphics';
 import { GraphicInspector } from '../editor/GraphicInspector';
@@ -91,11 +92,12 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
   const data = content.data;
   const composition = data?.composition;
   const assets = media.data ?? NO_ASSETS;
+  const { played, smooth } = useSmoothCopies(projectId, assets, clock);
   const fps = composition ? framesPerSecond(composition) : 30;
   const pauses = usePauses(projectId, composition);
   const plan = useMemo(
-    () => (composition ? planPlayback(composition, assets, pauses) : { entries: [], duration: 0, brollWindows: [] }),
-    [composition, assets, pauses],
+    () => (composition ? planPlayback(composition, played, pauses) : { entries: [], duration: 0, brollWindows: [] }),
+    [composition, played, pauses],
   );
   clock.configure(plan.duration, fps);
   useEffect(() => {
@@ -257,6 +259,25 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
       const track =
         free(composition?.tracks ?? []) ?? free((await commands.addEffectsTrack())?.composition.tracks ?? []);
       if (track) await place(asset, null, { trackId: track.id, start: at });
+    },
+    [clock, commands, composition, fps, place],
+  );
+  /** At the playhead, on a track of its own where that one is taken. It ends with the pictures, or is there for all of its length. */
+  const addMusic = useCallback(
+    async (track: MusicTrack) => {
+      const at = clock.getTime();
+      const asset = await commands.addSound(musicKey(track));
+      if (!asset) return;
+      const whole = asset.durationSeconds ?? track.seconds;
+      const end = Math.max(0, ...(composition?.tracks ?? []).filter((item) => item.kind === 'VIDEO').flatMap((item) => item.clips.map(clipEnd)));
+      const length = end - at >= 1 ? Math.min(whole, end - at) : whole;
+      const free = (tracks: readonly TrackView[]) =>
+        tracks
+          .filter((item) => item.kind === 'AUDIO' && item.role === 'MUSIC' && item.name !== 'Voiceover' && !item.locked && !item.muted)
+          .sort((a, b) => a.sortIndex - b.sortIndex)
+          .find((item) => Math.abs(nearestFreeStart(trackSpans(item, new Set()), at, length) - at) < 0.5 / fps);
+      const target = free(composition?.tracks ?? []) ?? free((await commands.addMusicTrack())?.composition.tracks ?? []);
+      if (target) await place(asset, length < whole ? { inSeconds: 0, outSeconds: length } : null, { trackId: target.id, start: at });
     },
     [clock, commands, composition, fps, place],
   );
@@ -531,6 +552,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
                 onRelink={relink}
                 onImport={importMedia}
                 onDragAsset={onDrag}
+                onAddMusic={addMusic}
                 onAddSound={addSound}
                 onAddSticker={addSticker}
                 visuals={visuals}
@@ -552,7 +574,8 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
             plan={plan}
             clock={clock}
             live={live}
-            source={mediaAsset}
+            source={played.find((asset) => asset.id === mediaId) ?? null}
+            smooth={smooth}
             moment={moment}
             onMode={setMode}
             onFrame={setFrame}

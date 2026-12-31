@@ -1,15 +1,26 @@
 import type { ClipEffects, CompositionView } from '@acp/contracts';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { FILL_TEMPLATES, fillTemplate } from '../../../packages/ui/src/editor/fillTemplates';
+import { createServer } from 'vite';
 import { BT709, compareEngines, testId, type TestTitle } from './engines';
 import { addToTimeline, createProject, exportVideo, ffmpeg, importFiles, media, openEditor, readBeeps, timeline, workFolder } from './support';
 
 const color = (name: string, seconds: number, size = '1280x720') => ['-f', 'lavfi', '-i', `color=c=${name}:size=${size}:rate=30:duration=${seconds}`, ...BT709];
 const FRAME = { frameRate: { numerator: 30, denominator: 1 }, width: 1920, height: 1080, tracks: [] } as unknown as CompositionView;
 
+/** The code of the interface, loaded the way the app loads it: the test runner cannot read that package by itself. */
+async function templates() {
+  const server = await createServer({ root: join(import.meta.dirname, '..'), server: { middlewareMode: true, watch: null, hmr: false }, optimizeDeps: { noDiscovery: true }, logLevel: 'error' });
+  try {
+    return (await server.ssrLoadModule(join(import.meta.dirname, '../../../packages/ui/src/editor/fillTemplates.ts'))) as typeof import('../../../packages/ui/src/editor/fillTemplates');
+  } finally {
+    await server.close();
+  }
+}
+
 for (const [name, frames] of [['tips', [30, 100, 200, 270, 370]], ['before_after', [20, 91, 93, 120, 250]]] as const) {
   test(`the filled-in template ${name} looks the same in all three places`, async ({ page }) => {
+    const { FILL_TEMPLATES, fillTemplate } = await templates();
     const template = FILL_TEMPLATES.find(({ id }) => id === name)!;
     const files = Object.fromEntries(template.places.map((place, i) => [`${i}.mp4`, color(['0x5f7f8f', '0x8f6f5f', '0x5f8f6f', '0x7f5f8f', '0x8f8f5f'][i]!, place.seconds)]));
     let next = 0;

@@ -2266,7 +2266,7 @@ button.as-chip:hover {
 /* Library shelves */
 .ed-shelves {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 2px;
   padding: 6px 6px 0;
 }
@@ -2901,4 +2901,82 @@ button.as-chip:hover {
   fill: var(--accent);
   stroke: var(--text);
   stroke-width: 2;
+}
+
+/* Covers over faces and areas, on top of the clip and shaped like it. */
+/* Text under the people that are cut out. Its height is set with the clips. */
+.ed-text-behind {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.ed-layer > .ed-hide {
+  position: absolute;
+  inset: 0;
+  display: none;
+  pointer-events: none;
+}
+
+/* Crop box of a clip */
+.ed-crop {
+  position: relative;
+  overflow: hidden;
+  margin: 0 auto;
+  touch-action: none;
+  user-select: none;
+}
+.ed-crop > img,
+.ed-crop > video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+}
+.ed-crop-box {
+  position: absolute;
+  outline: 1px solid #fff;
+  box-shadow: 0 0 0 999px rgb(0 0 0 / 0.6);
+  cursor: move;
+}
+.ed-crop-box > i {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border: 3px solid #000;
+  background: #fff;
+  background-clip: padding-box;
+  transform: translate(-50%, -50%);
+  left: 50%;
+  top: 50%;
+}
+.ed-crop-box > [data-handle*='left'] {
+  left: 6px;
+}
+.ed-crop-box > [data-handle*='right'] {
+  left: calc(100% - 6px);
+}
+.ed-crop-box > [data-handle*='top'] {
+  top: 6px;
+}
+.ed-crop-box > [data-handle*='bottom'] {
+  top: calc(100% - 6px);
+}
+.ed-crop-box > [data-handle='left'],
+.ed-crop-box > [data-handle='right'] {
+  cursor: ew-resize;
+}
+.ed-crop-box > [data-handle='top'],
+.ed-crop-box > [data-handle='bottom'] {
+  cursor: ns-resize;
+}
+.ed-crop-box > [data-handle='left-top'],
+.ed-crop-box > [data-handle='right-bottom'] {
+  cursor: nwse-resize;
+}
+.ed-crop-box > [data-handle='top-right'],
+.ed-crop-box > [data-handle='left-bottom'] {
+  cursor: nesw-resize;
 }

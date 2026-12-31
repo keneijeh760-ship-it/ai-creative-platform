@@ -6,6 +6,7 @@ import type { Beats } from '../../media-local/src/beats';
 import type { ExportOptions } from '../../media-local/src/export-options';
 import type { AgentApi } from './agent/types';
 import type { CaptionApi } from './editor/captionTypes';
+import type { CutoutApi } from './editor/cutoutTypes';
 import type { RecordingApi } from './record/types';
 import type { AppInfoApi, SpeechSetupApi } from './setup/types';
 import type { LicenceApi } from './licence/types';
@@ -165,6 +166,11 @@ export interface RetimeInput {
   retiming: Retiming;
   frameRate: RationalTime;
 }
+/** Small copies of large videos that only the preview plays: where each one is, by media id, and how many are still to come. */
+export interface SmoothCopies {
+  ready: Record<string, string>;
+  waiting: number;
+}
 /** The clips that a filled-in template puts on the main track, and its music. `replace` takes off what was there. */
 export interface TimelineFill {
   replace: boolean;
@@ -182,6 +188,8 @@ export interface PlatformAdapter {
   /** Only hosts that can run agents next to the user's files have this. */
   readonly agents?: AgentApi;
   readonly captions?: CaptionApi;
+  /** Reads the pictures and keeps the masks of people that are cut out. */
+  readonly cutouts?: CutoutApi;
   /** Camera and screen recording. */
   readonly recording?: RecordingApi;
   /** Only hosts that can download and run the speech program have this. */
@@ -224,6 +232,8 @@ export interface PlatformAdapter {
   importLocalProjectMedia?(projectId: string): Promise<LocalMediaAsset[]>;
   /** Puts a sound or, by its `stickerKey`, a sticker that ships with the app among the media of a project. Adding it again gives the same item. */
   addLocalSound?(projectId: string, soundId: string): Promise<LocalMediaAsset>;
+  /** The file of a music track that comes with the app, to listen to it before it is added. */
+  loadMusic?(id: string): Promise<Blob>;
   /** Keeps sound made in the editor, such as a voiceover, as media of the project. `data` is a WAV file. */
   addLocalRecording?(projectId: string, recording: { name: string; data: Uint8Array<ArrayBuffer> }): Promise<LocalMediaAsset>;
   addLocalClip?(
@@ -285,6 +295,8 @@ export interface PlatformAdapter {
   matchLocalSound?(projectId: string, assetId: string, otherId: string, near: number): Promise<number | null>;
   /** The quiet moments in the sound of a file. The export uses the same ones. */
   findLocalPauses?(projectId: string, assetId: string): Promise<{ startSeconds: number; endSeconds: number }[]>;
+  /** Asking with `on` also starts to make the copies that are missing. Without it, that stops. */
+  smoothCopies?(projectId: string, on: boolean): Promise<SmoothCopies>;
   /** The beat of the music in a file. Null when it has no steady one. */
   findLocalBeats?(projectId: string, assetId: string): Promise<Beats | null>;
   setLocalClipEffects?(projectId: string, payload: { clipId: string; effects: ClipEffects | null }): Promise<LocalProjectContentView>;

@@ -145,9 +145,9 @@ function applyEditAction(
     case 'SetSpeed':
       return applySpeed(content, action);
     case 'InsertOnTop': {
-      const { assetId, start, inPoint, outPoint, layout } = action;
+      const { assetId, start, inPoint, outPoint, layout, crop } = action;
       const added = applyAddClip(content, { assetId, trackKind: 'VIDEO', trackRole: 'BROLL', start, inPoint, outPoint }, createId);
-      return applySetClipEffects(added.content, { clipId: added.clipId, effects: { layout } }).content;
+      return applySetClipEffects(added.content, { clipId: added.clipId, effects: { layout, ...(crop ? { crop } : {}) } }).content;
     }
     case 'AddText': {
       const { type: _type, ...title } = action;
@@ -402,6 +402,7 @@ function ensureAudioPair(
     effects: compactEffects({
       ...(clip.effects?.audio ? { audio: clip.effects.audio } : {}),
       ...(clip.effects?.speed !== undefined ? { speed: clip.effects.speed } : {}),
+      ...(clip.effects?.retimed ? { retimed: clip.effects.retimed } : {}),
     }),
   };
   const picture = { ...clip, effects: { ...clip.effects, audio: { gainDb: DETACHED_PICTURE_GAIN_DB } } };

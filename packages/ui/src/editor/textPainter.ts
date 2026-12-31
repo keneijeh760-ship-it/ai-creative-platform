@@ -180,26 +180,26 @@ export function paintText(context: Context, layout: CaptionLayout, part: TextPar
   const bent = layout.curve && !straight ? bend(layout, Math.max(0, ...rows.map((row) => row.width)), placed.map((row) => row.base), height) : null;
   const holes = layout.cutout && !straight;
   /** A piece of a word, letter by letter when there is extra room between them. */
-  const stamp = (target: Context, run: { text: string; font: TextFont }, x: number, base: number, offset: number, edge: boolean) => {
+  const stamp = (target: Context, run: { text: string; font: TextFont }, x: number, base: number, offset: { x: number; y: number }, edge: boolean) => {
     const put = (piece: string, at: number, y: number) => (edge ? target.strokeText(piece, at, y) : target.fillText(piece, at, y));
-    if (layout.spacing === 0 && !bent && !holes) return put(run.text, x + offset, base + offset);
+    if (layout.spacing === 0 && !bent && !holes) return put(run.text, x + offset.x, base + offset.y);
     let at = x;
     for (const letter of lettersOf(run.text)) {
       const width = target.measureText(letter).width;
       if (bent) {
         const place = bent.at(at + width / 2 - middle, base);
         target.save();
-        target.translate(place.x + offset, place.y + offset);
+        target.translate(place.x + offset.x, place.y + offset.y);
         target.rotate((place.angle * Math.PI) / 180);
         put(letter, -width / 2, 0);
         target.restore();
-      } else put(letter, at + offset, base + offset);
+      } else put(letter, at + offset.x, base + offset.y);
       at += width + layout.spacing;
     }
   };
   const paintOf = (word: number): Paint => (layout.highlight && word === current ? layout.highlight : (markOf(part.marks, word).color ?? fill));
   /** Every letter that is there. `color` is one colour for all of them, and `only` leaves out words in another paint. */
-  const letters = (edge: boolean, { target = context, offset = 0, color, only }: { target?: Context; offset?: number; color?: string; only?: Paint } = {}) => {
+  const letters = (edge: boolean, { target = context, offset = { x: 0, y: 0 }, color, only }: { target?: Context; offset?: { x: number; y: number }; color?: string; only?: Paint } = {}) => {
     for (const { words, base } of placed) {
       for (const word of words) {
         if (word.seen === 0 || (only && paintOf(word.index) !== only)) continue;
@@ -262,7 +262,9 @@ export function paintText(context: Context, layout: CaptionLayout, part: TextPar
   if (!layout.box) {
     // The shadow lies under the text of every line, and every outline under every letter.
     if (layout.shadow > 0) {
-      const offset = layout.shadow / size;
+      // It falls down and to the right, also when the text is tilted.
+      const [sin, cos] = [Math.sin((layout.angle * Math.PI) / 180), Math.cos((layout.angle * Math.PI) / 180)];
+      const offset = { x: ((cos + sin) * layout.shadow) / size, y: ((cos - sin) * layout.shadow) / size };
       context.globalAlpha = shown * layout.shadowOpacity;
       context.strokeStyle = '#000';
       if (layout.outline > 0) letters(true, { offset });

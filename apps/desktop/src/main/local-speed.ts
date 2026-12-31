@@ -67,7 +67,8 @@ export function applySpeed(content: LocalProjectContent, { clipId, speed }: { cl
 
 /** The timed parts of effects after the time of the clip has changed. `at` gives the new place of a moment. */
 function warpEffects(effects: ClipEffects | null, at: (seconds: number) => number, turned: boolean): ClipEffects {
-  const { captions, keyframes, audio, speed: _speed, retimed: _retimed, ...rest } = effects ?? {};
+  // The mask of a cut-out has the times of the old file.
+  const { captions, keyframes, audio, speed: _speed, retimed: _retimed, cutout: _cutout, ...rest } = effects ?? {};
   const inOrder = <T extends { at: number }>(items: T[]): T[] =>
     items
       .map((item) => ({ ...item, at: at(item.at) }))

@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
-import { addToTimeline, createProject, exportVideo, ffmpeg, importFiles, makeCountedVideo, openEditor, probe, readBeeps, readCounters, seek, timeline, workFolder } from './support';
+import { addToTimeline, createProject, exportVideo, ffmpeg, importFiles, makeCountedVideo, openEditor, probe, readBeeps, readCounters, readPixels, seek, timeline, workFolder } from './support';
 
 const starts = async (page: Page, name = '') =>
   (await timeline(page).locator('.timeline-clip').evaluateAll((clips) => clips.map((clip) => clip.getAttribute('aria-label')!)))
@@ -94,6 +94,13 @@ test('copies, cuts, replaces, marks and groups clips, and the exported file play
     await seek(page, 150);
     await page.keyboard.press('Control+Shift+B');
     await expect(timeline(page).locator('.timeline-clip')).toHaveCount(6);
+    // The preview shows the clip at the new cut: colored bars, not black.
+    await expect.poll(async () => {
+      const shot = join(dir, 'stage.png');
+      await page.getByTestId('program-stage').screenshot({ path: shot });
+      const pixels = await readPixels(shot, true);
+      return pixels.reduce((sum, value) => sum + value, 0) / pixels.length;
+    }, { timeout: 10_000 }).toBeGreaterThan(40);
     if (process.env.PT_OUT) await page.screenshot({ path: join(process.env.PT_OUT, 'cutting.png') });
   });
 
@@ -141,7 +148,7 @@ test('keys can be changed, with a warning for one in use, and stay changed', asy
   await dialog.getByRole('button', { name: 'Use it anyway' }).click();
   await expect(dialog.getByRole('button', { name: 'Blade tool: no key. Change' })).toBeVisible();
   if (process.env.PT_OUT) await page.screenshot({ path: join(process.env.PT_OUT, 'keys.png') });
-  await dialog.getByRole('button', { name: 'Close' }).click();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await page.reload();
   await page.getByText('Keys', { exact: true }).first().click();
   const snap = timeline(page).getByRole('button', { name: 'Snap', exact: true });

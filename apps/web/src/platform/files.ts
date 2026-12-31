@@ -3,13 +3,13 @@ import type { MediaFacts } from '../engine/protocol';
 const EXTENSIONS: Record<MediaFacts['kind'], string[]> = {
   VIDEO: ['.mp4', '.mov', '.mkv', '.webm', '.m4v'],
   AUDIO: ['.mp3', '.wav', '.aac', '.m4a', '.flac'],
-  IMAGE: ['.png', '.jpg', '.jpeg', '.webp'],
+  IMAGE: ['.png', '.jpg', '.jpeg', '.webp', '.gif'],
 };
 const ACCEPT = Object.values(EXTENSIONS).flat();
 const MIME: Record<string, string> = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.mkv': 'video/x-matroska', '.webm': 'video/webm',
   '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.aac': 'audio/aac', '.m4a': 'audio/mp4', '.flac': 'audio/flac',
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
 };
 
 export function extensionOf(name: string): string {

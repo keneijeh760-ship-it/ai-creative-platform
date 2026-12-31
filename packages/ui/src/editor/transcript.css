@@ -41,7 +41,7 @@
   max-height: 220px;
   overflow-y: auto;
 }
-.tr-found button {
+.tr-found li:not(.tr-tidy) > button {
   display: block;
   width: 100%;
   padding: 5px 8px;
@@ -53,7 +53,7 @@
   text-align: start;
   cursor: pointer;
 }
-.tr-found button:hover {
+.tr-found li:not(.tr-tidy) > button:hover {
   background: var(--hover);
   color: var(--text);
 }
@@ -79,4 +79,8 @@
   justify-content: space-between;
   gap: 4px 8px;
   padding: 4px 0;
+}
+.tr-found .tr-tidy {
+  flex-wrap: nowrap;
+  padding: 0;
 }

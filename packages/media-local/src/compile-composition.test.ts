@@ -300,6 +300,18 @@ describe('compileComposition with real FFmpeg', { timeout: 60_000 }, () => {
     expect(await fs.readdir(join(root, 'long'))).toEqual(['out.mp4']);
   });
 
+  it('keeps a moving GIF going where a new section of the video starts', async () => {
+    await lavfi('moving.gif', ['-f', 'lavfi', '-i', 'color=red:s=160x90:r=10:d=0.7,drawbox=c=blue:t=fill:enable=gte(t\\,0.25)']);
+    const below = Array.from({ length: 12 }, (_, i) => clip(i % 2 ? 'blue' : 'red', i * 0.2, 0.2));
+    const { outFile } = await render('gif-sections', [
+      { kind: 'VIDEO', role: 'PRIMARY_VIDEO', sortIndex: 0, clips: below },
+      { kind: 'VIDEO', role: 'BROLL', sortIndex: 1, clips: [clip('moving', 0, 2.4, { sourceKind: 'IMAGE' })] },
+    ], { maxSourcesPerPass: 4 });
+    // Each round is 0.3 seconds of red and 0.4 of blue.
+    for (const at of [0.1, 0.5, 0.8, 1.2, 1.5, 1.9, 2.2]) expect((await centrePixel(outFile, at))[at % 0.7 < 0.3 ? 0 : 2], `at ${at}`).toBeGreaterThan(128);
+    expect(await frameCount(outFile)).toBe(72);
+  });
+
   it('leaves nothing behind when cancelled or when a source is broken', async () => {
     const controller = new AbortController();
     const cancelled = render(

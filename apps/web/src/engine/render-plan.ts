@@ -1,7 +1,7 @@
 import type { ClipEffects, CompositionView, TextTitle } from '@acp/contracts';
 import type { Placement } from '../../../../packages/media-local/src/visual-effects';
 import type { LocalMediaAsset } from '../../../../packages/ui/src/platform';
-import { dbToGain, framesPerSecond, type Layer, type Pauses, planPlayback, shapeOf, textFamilies, visibleLayers } from '../../../../packages/ui/src/editor/composition';
+import { dbToGain, framesPerSecond, type Layer, type Pauses, planPlayback, shapeOf, textFamilies, textLayer, visibleLayers } from '../../../../packages/ui/src/editor/composition';
 import { hasShape, type VolumeShape } from '../../../../packages/media-local/src/volume-shape';
 import { OUTPUT_RATE } from './audio-dsp';
 
@@ -19,6 +19,8 @@ export interface FrameLayer {
   shown: boolean;
   moves: Placement[];
   shade: Layer['shade'];
+  /** Set where text can go behind people. */
+  overText?: boolean;
 }
 
 export interface SoundRun {
@@ -61,6 +63,7 @@ export function planRender(composition: CompositionView, assets: LocalMediaAsset
   const totalFrames = Math.max(1, Math.round(plan.duration * fps));
   const totalSamples = Math.round((totalFrames / fps) * OUTPUT_RATE);
 
+  const cutLayer = textLayer(plan);
   const pictures: PictureRun[] = [];
   const frames: RenderPlan['frames'] = [];
   let shownBefore = '';
@@ -72,7 +75,7 @@ export function planRender(composition: CompositionView, assets: LocalMediaAsset
         run = pictures.push({ startFrame: frame, endFrame: frame, clip: { clipId: clip.id, assetId: clip.assetId, start, length: end - start, inPoint, speed, effects: clip.effects } }) - 1;
       }
       pictures[run]!.endFrame = frame + 1;
-      return { run, ...layer };
+      return { run, ...layer, ...(entry.layer >= cutLayer ? { overText: true } : {}) };
     });
     const key = JSON.stringify(layers);
     if (frame === 0 || key !== shownBefore) frames.push({ from: frame, layers });

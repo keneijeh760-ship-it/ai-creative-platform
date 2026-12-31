@@ -11,7 +11,7 @@ interface SpeechClip {
   start: Time;
   duration: Time;
   inPoint: Time;
-  effects: { speed?: number; audio?: { gainDb?: number } } | null;
+  effects: { speed?: number; audio?: { gainDb?: number }; retimed?: { backwards?: boolean } } | null;
 }
 interface SpeechTrack<Clip> {
   name: string;
@@ -59,7 +59,7 @@ export function spokenClips<Clip extends SpeechClip>(composition: { tracks: read
       track.clips.flatMap((clip) => {
         const file = files.get(clip.assetId);
         const voice = track.kind === 'VIDEO' ? file?.kind === 'VIDEO' : track.role === 'PRIMARY_AUDIO' || isVoiceover(track.name) || isVoiceover(file?.fileName ?? '') || file?.kind === 'VIDEO';
-        return file && voice && clipSpeed(clip) > 0 && (clip.effects?.audio?.gainDb ?? 0) > SILENCED_DB ? [{ clip, track }] : [];
+        return file && voice && clipSpeed(clip) > 0 && !clip.effects?.retimed?.backwards && (clip.effects?.audio?.gainDb ?? 0) > SILENCED_DB ? [{ clip, track }] : [];
       }),
     );
 }
@@ -164,6 +164,10 @@ export function findPauses(words: readonly TimelineWord[], shortest = 0.8): Paus
 export const cutsForPauses = (pauses: readonly Span[], fps: number): Span[] => pauses.flatMap(({ start, end }) => between(start, end, AIR, AIR, fps) ?? []);
 
 const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}'’]+/gu, '').replace(/’/g, "'");
+
+/** Sounds of thinking, such as "um", "uh", "er" and "hmm". */
+export const isFiller = (text: string) => /^(u+[hm]+|e+r+m*|h+m+|m{2,})$/.test(plain(text));
+
 const LONGEST_REPEAT = 5;
 /** Said twice on purpose at least as often as by mistake. */
 const MEANT = new Set(['very', 'really', 'so', 'no', 'yes', 'yeah', 'bye', 'ha', 'had', 'that', 'much', 'many', 'more', 'wait', 'go', 'blah', 'okay', 'ok', 'never', 'far', 'long', 'way', 'please', 'hey', 'right', 'now', 'again', 'muy', 'très', 'sehr', 'sí', 'si', 'non', 'nein', 'não', 'oui', 'ja']);

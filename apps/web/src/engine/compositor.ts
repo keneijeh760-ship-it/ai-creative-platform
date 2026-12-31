@@ -26,10 +26,12 @@ import {
   motionOf,
   type Placement,
   screenKey,
+  SHARPEN,
   SPILL_LIMIT,
   splitShift,
   vignetteStops,
 } from '../../../../packages/media-local/src/visual-effects';
+import { TONE_STEPS, toneTables, type ToneTables } from '../../../../packages/media-local/src/tone';
 import { colorMatrix, isNeutralColor } from '../../../../packages/ui/src/editor/composition';
 
 const VERTEX = `#version 300 es
@@ -47,6 +49,8 @@ uniform mat3 first;
 uniform vec3 firstOffset;
 uniform mat3 second;
 uniform vec3 secondOffset;
+uniform vec3 tone[%STEPS%];
+uniform bool toned;
 uniform float split;
 uniform vec4 key;
 uniform int spill;
@@ -60,13 +64,39 @@ vec4 graded(float dx) {
     found[spill] = min(found[spill], limit);
   }
   vec3 one = clamp(first * found.rgb + firstOffset, 0.0, 1.0);
+  if (toned) {
+    vec3 at = one * float(%STEPS% - 1);
+    ivec3 low = min(ivec3(at), ivec3(%STEPS% - 2));
+    vec3 part = at - vec3(low);
+    for (int i = 0; i < 3; i++) one[i] = mix(tone[low[i]][i], tone[low[i] + 1][i], part[i]);
+  }
   return vec4(clamp(second * one + secondOffset, 0.0, 1.0), found.a);
 }
 void main() {
   vec4 middle = graded(0.0);
   vec3 rgb = split > 0.0 ? vec3(graded(split).r, middle.g, graded(-split).b) : middle.rgb;
   color = vec4(rgb * middle.a, middle.a);
-}`.replace('%SPILL%', SPILL_LIMIT.toFixed(4));
+}`.replace('%SPILL%', SPILL_LIMIT.toFixed(4)).replaceAll('%STEPS%', String(TONE_STEPS));
+/** The picture and what it has more than a soft copy of itself. */
+const SHARP = `#version 300 es
+precision highp float;
+uniform sampler2D picture;
+uniform vec2 pixel;
+uniform float sigma;
+uniform float amount;
+in vec2 uv;
+out vec4 color;
+void main() {
+  int reach = int(ceil(sigma * 3.0));
+  vec3 sum = vec3(0.0);
+  float weights = 0.0;
+  for (int y = -reach; y <= reach; y++) for (int x = -reach; x <= reach; x++) {
+    float weight = exp(-0.5 * float(x * x + y * y) / (sigma * sigma));
+    sum += texture(picture, uv + pixel * vec2(x, y)).rgb * weight;
+    weights += weight;
+  }
+  color = vec4(clamp((1.0 + amount) * texture(picture, uv).rgb - amount * sum / weights, 0.0, 1.0), 1.0);
+}`;
 const BLUR = `#version 300 es
 precision highp float;
 uniform sampler2D picture;
@@ -142,7 +172,13 @@ export interface Picture {
 }
 
 export interface DrawnLayer {
+  /** The person in the picture, as a see-through picture of the same size. */
+  cutout?: Picture | null;
+  /** Text behind people is drawn before the first layer that has this. */
+  overText?: boolean;
   picture: Picture | null;
+  /** Around it, where it does not fill the frame. */
+  behind?: Picture | null;
   effects: ClipEffects | null;
   /** Since the start of the clip. */
   seconds: number;
@@ -166,6 +202,7 @@ export class Compositor {
   private own: OffscreenCanvasRenderingContext2D | null = null;
   private spare: OffscreenCanvasRenderingContext2D | null = null;
   private colours: PixelPass | null = null;
+  private sharp: PixelPass | null = null;
   private blur: PixelPass | null = null;
   private small: OffscreenCanvasRenderingContext2D | null = null;
   private smallBlur: PixelPass | null = null;
@@ -182,11 +219,16 @@ export class Compositor {
     this.canvas = this.context.canvas;
   }
 
-  draw(layers: DrawnLayer[]): void {
+  draw(layers: DrawnLayer[], textBehind?: () => void): void {
     const { context, width, height } = this;
     context.fillStyle = '#000';
     context.fillRect(0, 0, width, height);
+    let waiting = textBehind;
     for (const layer of layers) {
+      if (layer.overText) {
+        waiting?.();
+        waiting = undefined;
+      }
       if (layer.shown && layer.picture) this.layer(layer);
       if (layer.shade) {
         context.globalAlpha = layer.shade.opacity;
@@ -195,18 +237,25 @@ export class Compositor {
         context.globalAlpha = 1;
       }
     }
+    waiting?.();
   }
 
-  private layer({ picture, effects, seconds, length, moves }: DrawnLayer): void {
+  private layer({ cutout, picture, behind, effects, seconds, length, moves }: DrawnLayer): void {
     const { width, height } = this;
     let from = (this.own ??= surface(width, height, true));
     const layout = effects?.layout && layoutAt(effects.layout, effects.keyframes, seconds);
     from.clearRect(0, 0, width, height);
     if (!layout) {
-      from.fillStyle = '#000';
+      const { background } = effects ?? {};
+      from.fillStyle = background && 'color' in background ? background.color : '#000';
       from.fillRect(0, 0, width, height);
+      if (behind) {
+        const cover = Math.max(width / behind.width, height / behind.height);
+        const [w, h] = [behind.width * cover, behind.height * cover];
+        behind.draw(from, (width - w) / 2, (height - h) / 2, w, h);
+      }
     }
-    this.place(from, picture!, effects, layout);
+    this.place(from, picture!, effects, layout, cutout);
     /** Puts the result of a calculation back on the canvas of this layer. */
     const back = (canvas: OffscreenCanvas) => {
       from.clearRect(0, 0, width, height);
@@ -216,15 +265,26 @@ export class Compositor {
     const look = lookMatrix(effects?.look);
     const split = splitShift(effectAmount(effects?.videoEffects, 'split'));
     const key = layout ? screenKey(effects?.videoEffects) : null;
-    if (look || key || split > 0 || !isNeutralColor(effects?.color)) {
+    const tones = toneTables(effects?.look);
+    if (look || tones || key || split > 0 || !isNeutralColor(effects?.color)) {
       const wide = isNeutralColor(effects?.color) ? null : colorMatrix(effects!.color!);
       // The stored matrix has a column for opacity that these do not need.
       const first = wide ? [0, 1, 2, 4, 5, 6, 7, 9, 10, 11, 12, 14].map((i) => wide[i]!) : NEUTRAL;
-      back(this.shaded(from, first, look ?? NEUTRAL, split, key));
+      back(this.shaded(from, first, look ?? NEUTRAL, split, key, tones));
     }
     if (layout) this.rim(from, picture!, effects!, layout);
     let dimmed = fadeAt(seconds, length, effects?.fadeInSeconds, effects?.fadeOutSeconds);
     if (!layout) {
+      const sharpen = effectAmount(effects?.videoEffects, 'sharpen') * SHARPEN.most;
+      if (sharpen > 0) {
+        back(
+          (this.sharp ??= new PixelPass(width, height, SHARP)).run(from.canvas, (gl, at) => {
+            gl.uniform2f(at('pixel'), 1 / width, 1 / height);
+            gl.uniform1f(at('sigma'), SHARPEN.spread * width);
+            gl.uniform1f(at('amount'), sharpen);
+          }),
+        );
+      }
       this.glow(from, effectAmount(effects?.videoEffects, 'glow'));
       const motion = motionOf(effects?.motion);
       if (motion) {
@@ -311,12 +371,14 @@ export class Compositor {
     context.restore();
   }
 
-  private shaded(from: OffscreenCanvasRenderingContext2D, first: readonly number[], second: readonly number[], split: number, key: ReturnType<typeof screenKey> = null): OffscreenCanvas {
+  private shaded(from: OffscreenCanvasRenderingContext2D, first: readonly number[], second: readonly number[], split: number, key: ReturnType<typeof screenKey> = null, tones: ToneTables | null = null): OffscreenCanvas {
     return (this.colours ??= new PixelPass(this.width, this.height, COLOUR)).run(from.canvas, (gl, at) => {
       for (const [name, m] of [['first', first], ['second', second]] as const) {
         gl.uniformMatrix3fv(at(name), true, [m[0]!, m[1]!, m[2]!, m[4]!, m[5]!, m[6]!, m[8]!, m[9]!, m[10]!]);
         gl.uniform3f(at(`${name}Offset`), m[3]!, m[7]!, m[11]!);
       }
+      gl.uniform1i(at('toned'), tones ? 1 : 0);
+      if (tones) gl.uniform3fv(at('tone'), tones[0].flatMap((red, i) => [red, tones[1][i]!, tones[2][i]!]));
       gl.uniform1f(at('split'), split);
       gl.uniform4f(at('key'), ...(key?.alpha ?? ([0, 0, 0, 1] as const)));
       gl.uniform1i(at('spill'), key?.channel ?? 0);
@@ -361,7 +423,7 @@ export class Compositor {
     context.drawImage(this.grain.canvas, width * (1 - GRAIN.size) * at.x, height * (1 - GRAIN.size) * at.y, width * GRAIN.size, height * GRAIN.size);
   }
 
-  private place(context: OffscreenCanvasRenderingContext2D, picture: Picture, effects: ClipEffects | null, layout: ClipEffects['layout']): void {
+  private place(context: OffscreenCanvasRenderingContext2D, picture: Picture, effects: ClipEffects | null, layout: ClipEffects['layout'], cutout: Picture | null = null): void {
     const { width, height } = this;
     const fit = Math.min(width / picture.width, height / picture.height);
     const w = picture.width * fit;
@@ -370,7 +432,11 @@ export class Compositor {
       context.save();
       this.put(context, layout);
       picture.draw(context, -w / 2, -h / 2, w, h);
-      const mask = this.frameOf(effects!, picture).shape;
+      if (cutout) {
+        context.globalCompositeOperation = 'destination-in';
+        cutout.draw(context, -w / 2, -h / 2, w, h);
+      }
+      const mask = this.frameOf(cutout ? { ...effects!, frame: undefined } : effects!, picture).shape;
       if (mask) {
         // Only this picture is on the canvas, so everything outside the shape goes.
         context.globalCompositeOperation = 'destination-in';

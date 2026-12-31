@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { Icon } from '../components/icons';
 import { settingsOf, soundSettings } from '../../../media-local/src/voice';
+import { cropBox } from '../../../media-local/src/crop';
 import { fillScale } from '../../../media-local/src/frame-layout';
 import { Button, formatDate } from '../components/primitives';
 import type { LocalMediaAsset } from '../platform';
@@ -37,14 +38,18 @@ import {
 } from './composition';
 import { IconButton, Tabs } from './controls';
 import { EffectFields, LayoutFields, LookFields } from './ClipEffectFields';
+import { ColorFix, CurveFields, LightFields } from './ColorFix';
 import { SpeedSection } from './SpeedSection';
 import { CleanSound } from './CleanSound';
 import { EvenOut } from './EvenOut';
+import { LineUpSound } from './LineUpSound';
 import { VolumePointFields } from './VolumePoints';
 import type { Visuals } from './useVisuals';
 import { LookPicker } from './LookPicker';
 import type { LiveValue } from './playback';
 import type { LiveEffects } from './ProgramMonitor';
+import { BackgroundFields, CropFields } from './CropFields';
+import { HideFields } from './HideFields';
 import { KeepFace } from './KeepFace';
 import type { LocalEditorCommands } from './useLocalEditor';
 
@@ -90,6 +95,7 @@ export const Inspector = memo(function Inspector({
         <ClipInspector
           key={clip.id}
           composition={composition}
+          assets={assets}
           clip={clip}
           track={track}
           asset={asset}
@@ -123,6 +129,7 @@ function InspectorTitle({ asset, name }: { asset: LocalMediaAsset | null; name: 
 
 function ClipInspector({
   composition,
+  assets,
   clip,
   track,
   asset,
@@ -134,6 +141,7 @@ function ClipInspector({
   onRelink,
 }: {
   composition: CompositionView;
+  assets: LocalMediaAsset[];
   clip: ClipView;
   track: TrackView;
   asset: LocalMediaAsset | null;
@@ -229,7 +237,7 @@ function ClipInspector({
   const duck = effects.audio?.duckUnderBrollDb;
   const zoomed = transform.scale > 1;
   const fill =
-    asset?.width && asset.height ? fillScale({ width: asset.width, height: asset.height }, composition) : 1;
+    asset?.width && asset.height ? fillScale(cropBox({ width: asset.width, height: asset.height }, effects.crop), composition) : 1;
   const setFraming = (scale: number) => {
     setTransform({ scale });
     release();
@@ -308,7 +316,7 @@ function ClipInspector({
                   onPreview={(value) => setTransform({ y: value / 200 + 0.5 })}
                   onCommit={release}
                 />
-                {asset && asset.width && asset.kind !== 'AUDIO' && asset.bindingStatus === 'available' && (fill > 1 || zoomed) ? (
+                {asset && asset.width && asset.kind !== 'AUDIO' && asset.bindingStatus === 'available' && !effects.crop && (fill > 1 || zoomed) ? (
                   <KeepFace
                     key={clip.id}
                     clip={clip}
@@ -327,7 +335,13 @@ function ClipInspector({
                 ) : null}
               </Section>
             )}
+            {asset ? <CropFields key={`crop-${clip.id}`} clip={clip} asset={asset} effects={effects} onPreview={previewChange} onCommit={release} /> : null}
+            {effects.layout ? null : <BackgroundFields assets={assets} effects={effects} onPreview={previewChange} onCommit={release} />}
             <LayoutFields effects={effects} onPreview={previewChange} onCommit={release} clock={visuals.clock} start={clipStart(clip)} length={clipEnd(clip) - clipStart(clip)} />
+            {asset ? <HideFields key={`hide-${clip.id}`} clip={clip} asset={asset} effects={effects} onPreview={previewChange} onCommit={release} /> : null}
+            <ColorFix composition={composition} assets={assets} clip={clip} asset={asset} effects={effects} onPreview={previewChange} onCommit={release} />
+            <LightFields effects={effects} onPreview={previewChange} onCommit={release} />
+            <CurveFields effects={effects} onPreview={previewChange} onCommit={release} />
             <LookFields effects={effects} onPreview={previewChange} onCommit={release} />
             <Section title="Color" onReset={effects.color ? () => resetSection('color') : null}>
               <LookPicker

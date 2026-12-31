@@ -58,7 +58,7 @@ export async function compareEngines(
   }
   await exportVideo(page, join(dir, 'browser.mp4'));
   const snapshot = (list: TestClip[]): CompositionClipSnapshot[] =>
-    list.map(({ file, startSeconds, seconds, effects }, i) => ({ id: `${file}-${i}`, assetId: file, sourceKind: file.endsWith('.png') ? 'IMAGE' : 'VIDEO', startSeconds, durationSeconds: seconds, inPointSeconds: 0, ...effects }));
+    list.map(({ file, startSeconds, seconds, effects }, i) => ({ id: `${file}-${i}`, assetId: file, sourceKind: file.endsWith('.png') ? 'IMAGE' : 'VIDEO', startSeconds, durationSeconds: seconds, inPointSeconds: 0, ...effects, ...(effects?.hide ? { hide: { ...effects.hide, assetId: file } } : {}), ...(effects?.background && 'assetId' in effects.background ? { background: { assetId: clips[Number(effects.background.assetId.slice(5))]!.file } } : {}) }));
   await compileComposition({
     snapshot: {
       revision: 1,

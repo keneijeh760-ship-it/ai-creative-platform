@@ -107,3 +107,24 @@
   pointer-events: auto;
   touch-action: none;
 }
+/* The music that comes with the app. */
+.ed-music {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+}
+.ed-music .ed-sound {
+  height: 40px;
+}
+.ed-music-name {
+  display: grid;
+  min-width: 0;
+}
+.ed-music-name > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ed-music-name small {
+  color: var(--text-dim);
+}

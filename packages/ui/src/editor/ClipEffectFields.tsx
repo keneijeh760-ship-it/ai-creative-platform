@@ -25,9 +25,9 @@ export function LookFields({ effects, onPreview, onCommit }: Fields) {
     <Section
       title="Filter"
       onReset={
-        look
+        look?.id || look?.temperature || look?.tint
           ? () => {
-              onPreview(({ look: _look, ...rest }) => rest);
+              onPreview(({ look: { id: _id, strength: _strength, temperature: _warmth, tint: _tint, ...light } = {}, ...rest }) => ({ ...rest, look: light }));
               onCommit();
             }
           : null

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { clipSpeed, type ClipView, rationalToSeconds, type TrackView } from '@acp/contracts';
-import { retimePart, SOUND_EFFECTS, soundFileName, speechStatus, toClipCaptions, TranscriberMissingError, type TranscriptWord } from '@acp/media-local';
+import { isFiller, retimePart, SOUND_EFFECTS, soundFileName, speechStatus, toClipCaptions, TranscriberMissingError, type TranscriptWord } from '@acp/media-local';
 import type { CaptionJobInput, CaptionJobView, SpokenFile } from '@acp/ui';
 import { userFacingError } from './ipc-validation';
 import type { LocalMediaStore } from './local-media';
@@ -118,7 +118,8 @@ export class CaptionJobs {
     for (let attempt = 1; ; attempt += 1) {
       const current = await this.options.content.open(projectId);
       const clips = spokenClips(current, input.clipIds).flatMap(({ clip, track }) => {
-        const spoken = words.get(clip.assetId);
+        // Nobody wants to read "um".
+        const spoken = words.get(clip.assetId)?.filter((word) => !isFiller(word.text));
         if (track.locked || !spoken) return [];
         const speed = clipSpeed(clip);
         if (speed === 0) return [];

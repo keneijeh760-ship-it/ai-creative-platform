@@ -9,7 +9,9 @@ import { fileSize, kindLabel, shortDuration } from './composition';
 import { IconButton, MenuButton, Tabs } from './controls';
 import { CardShelf } from './CardShelf';
 import { type EffectShelf, EffectShelves } from './EffectShelves';
+import { MusicShelf } from './MusicShelf';
 import { SoundShelf } from './SoundShelf';
+import type { MusicTrack } from '../../../media-local/src/music';
 import { StickerShelf } from './StickerShelf';
 import type { Visuals } from './useVisuals';
 import { StyleShelf } from '../project/StyleShelf';
@@ -19,9 +21,10 @@ import { peakBetween } from './timelineArt';
 
 export const ASSET_DRAG_TYPE = 'application/x-acp-asset';
 
-type Shelf = 'files' | 'sounds' | 'stickers' | 'cards' | 'style' | EffectShelf;
+type Shelf = 'files' | 'music' | 'sounds' | 'stickers' | 'cards' | 'style' | EffectShelf;
 const SHELVES: { id: Shelf; label: string; title: string; icon: IconName }[] = [
   { id: 'files', label: 'Files', title: 'Media', icon: 'film' },
+  { id: 'music', label: 'Music', title: 'Music', icon: 'music' },
   { id: 'sounds', label: 'Sounds', title: 'Sound effects', icon: 'audio' },
   { id: 'text', label: 'Text', title: 'Text', icon: 'text' },
   { id: 'cards', label: 'Cards', title: 'Cards and marks', icon: 'card' },
@@ -73,6 +76,7 @@ export const MediaPool = memo(function MediaPool({
   onImport,
   onRecord,
   onDragAsset,
+  onAddMusic,
   onAddSound,
   onAddSticker,
   visuals,
@@ -89,6 +93,7 @@ export const MediaPool = memo(function MediaPool({
   /** Missing where video cannot be recorded. */
   onRecord?: () => void;
   onDragAsset: (asset: LocalMediaAsset | null) => void;
+  onAddMusic: (track: MusicTrack) => Promise<void>;
   onAddSound: (sound: SoundEffect) => Promise<void>;
   onAddSticker: (sticker: Sticker) => Promise<void>;
   visuals: Visuals;
@@ -97,7 +102,7 @@ export const MediaPool = memo(function MediaPool({
 }) {
   const { platform } = useSession();
   const [shelf, setShelf] = useState<Shelf>('files');
-  const shelves = SHELVES.filter(({ id }) => id === 'files' || (id === 'style' ? platform.projectTools : id === 'sounds' || id === 'stickers' ? platform.addLocalSound : platform.setLocalVisuals));
+  const shelves = SHELVES.filter(({ id }) => id === 'files' || (id === 'music' ? platform.loadMusic : id === 'style' ? platform.projectTools : id === 'sounds' || id === 'stickers' ? platform.addLocalSound : platform.setLocalVisuals));
   const [filter, setFilter] = useState<Filter>('ALL');
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<Sort>('recent');
@@ -135,7 +140,7 @@ export const MediaPool = memo(function MediaPool({
           </>
         ) : null}
       </header>
-      {shelf === 'sounds' ? <SoundShelf onAdd={onAddSound} voiceover={voiceover} /> : shelf === 'stickers' ? <StickerShelf onAdd={onAddSticker} /> : shelf === 'cards' ? <CardShelf visuals={visuals} assets={assets} /> : shelf === 'style' ? <StyleShelf onApply={visuals.applyLook} onPlaceLogo={visuals.placeLogo} /> : shelf === 'files' ? null : <EffectShelves key={shelf} shelf={shelf} visuals={visuals} assets={assets} />}
+      {shelf === 'music' ? <MusicShelf onAdd={onAddMusic} /> : shelf === 'sounds' ? <SoundShelf onAdd={onAddSound} voiceover={voiceover} /> : shelf === 'stickers' ? <StickerShelf onAdd={onAddSticker} /> : shelf === 'cards' ? <CardShelf visuals={visuals} assets={assets} /> : shelf === 'style' ? <StyleShelf onApply={visuals.applyLook} onPlaceLogo={visuals.placeLogo} /> : shelf === 'files' ? null : <EffectShelves key={shelf} shelf={shelf} visuals={visuals} assets={assets} />}
       {assets.length > 0 && shelf === 'files' ? (
         <>
           <Tabs

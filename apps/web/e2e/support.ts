@@ -105,7 +105,7 @@ export async function openEditor(page: Page): Promise<void> {
 
 export async function createProject(page: Page, name: string): Promise<void> {
   await page.getByRole('button', { name: /local project$/i }).first().click();
-  await page.getByLabel('Name').fill(name);
+  await page.getByRole('textbox', { name: 'Name' }).fill(name);
   await page.getByRole('button', { name: 'Create local project' }).click();
   await expect(timeline(page)).toBeVisible();
 }
@@ -173,10 +173,16 @@ export async function changeSaved(
             if (stored.clips) {
               const pictures = content.composition.tracks.filter((track: { kind: string }) => track.kind === 'VIDEO').sort((a: { role: string; sortIndex: number }, b: { role: string; sortIndex: number }) => (a.role === 'BROLL' ? 1 : 0) - (b.role === 'BROLL' ? 1 : 0) || a.sortIndex - b.sortIndex);
               const added = pictures.flatMap((track: { clips: unknown[] }) => track.clips.splice(0));
+              const sources = added.map((clip: { assetId: string }) => clip.assetId);
               stored.clips.forEach((wanted, i) => {
                 const moved = added[i];
                 moved.start = { numerator: Math.round(wanted.startSeconds * 30), denominator: 30 };
                 moved.effects = wanted.effects ?? null;
+                // Covers say which file they are of.
+                if (moved.effects?.hide) moved.effects.hide.assetId = moved.assetId;
+                // `clip:2` is the file of the third clip.
+                const around = /^clip:(\d+)$/.exec(moved.effects?.background?.assetId ?? '');
+                if (around) moved.effects.background.assetId = sources[Number(around[1])];
                 pictures[wanted.track ?? 0].clips.push(moved);
               });
             }

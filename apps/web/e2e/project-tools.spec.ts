@@ -111,7 +111,7 @@ test('the size and frame rate change and nothing moves, and a saved picture is t
   await ffmpeg('-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30:duration=3', '-vf', 'scale=out_color_matrix=bt709', '-c:v', 'libx264', ...BT709, join(dir, 'film.mp4'));
   await openEditor(page);
   await page.getByRole('button', { name: /local project$/i }).first().click();
-  await page.getByLabel('Name').fill('Format');
+  await page.getByRole('textbox', { name: 'Name' }).fill('Format');
   await page.getByLabel('Size').selectOption({ label: '1440p (2560 x 1440)' });
   await page.getByLabel('Frames a second').selectOption('60');
   await page.screenshot({ path: join(dir, 'create.png') });
@@ -121,7 +121,7 @@ test('the size and frame rate change and nothing moves, and a saved picture is t
   await addToTimeline(page, 'film.mp4');
   await media(page).getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Text' }).click();
   await page.getByRole('button', { name: 'Add Headline' }).click();
-  await expect(page.getByLabel('Text on the video')).toHaveValue('BIG NEWS');
+  await expect(page.getByRole('textbox', { name: 'Text on the video' })).toHaveValue('BIG NEWS');
   await media(page).getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Filters' }).click();
   await page.getByRole('button', { name: 'Golden hour' }).first().click();
   await page.getByRole('button', { name: /^Size and frame rate/ }).click();
@@ -209,7 +209,7 @@ test('looks, text styles and the brand are there in every project', async ({ pag
   await inspector.getByRole('tab', { name: 'Video' }).click();
   await expect(inspector.getByRole('combobox', { name: 'Filter' }).locator('option:checked')).toHaveText('Golden hour');
   await panel.getByRole('button', { name: 'Use Green price' }).click();
-  await expect(text.getByLabel('Text on the video')).toHaveValue('Your text');
+  await expect(text.getByRole('textbox', { name: 'Text on the video' })).toHaveValue('Your text');
   await panel.getByRole('button', { name: 'Bottom right' }).click();
   await expect(page.getByText('Your logo is on the whole video.')).toBeVisible();
   await panel.getByRole('button', { name: 'Top right' }).click();

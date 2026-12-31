@@ -6,14 +6,18 @@ import { parseExportOptions } from '../../../../packages/media-local/src/export-
 import { soundEffect } from '../../../../packages/media-local/src/sound-effects';
 import { stickerOf } from '../../../../packages/media-local/src/stickers';
 import type { PlatformAdapter } from '../../../../packages/ui/src/platform';
+import { musicOf } from '../../../../packages/media-local/src/music';
 import { loadSound } from '../../../../packages/ui/src/sounds';
+import { loadMusic, loadTrack } from './music';
 import { loadSticker } from '../../../../packages/ui/src/stickers';
 import { Exporter } from './exports';
 import { exportName, saveFile } from './files';
 import { MediaStore } from './media-store';
+import { SmallCopies } from './small-copies';
 import { RulePlanner } from './planner';
 import { createProjectTools } from './project-tools';
 import { projectFs } from './project-fs';
+import { Cutouts } from './cutouts';
 import { Recordings } from './recordings';
 
 const ROOT = '/projects';
@@ -27,6 +31,7 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
   const contents = new LocalProjectContentStore(projects, ROOT, projectFs);
   const media = new MediaStore();
   const exporter = new Exporter(media);
+  const copies = new SmallCopies(media);
   const planner = new RulePlanner(media);
   const runs = new Map<string, AbortController>();
 
@@ -54,11 +59,25 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
   });
   recording.usedNames = async (projectId) => (await open(projectId)).assets.map((asset) => asset.fileName);
 
+  const cutouts = new Cutouts(
+    async (projectId, assetId) => {
+      const asset = (await media.list(projectId, (await open(projectId)).assets)).find((item) => item.id === assetId);
+      if (!asset) throw new Error('That media is not in this project.');
+      return { file: (await media.fileFor(assetId)).file, asset };
+    },
+    async (projectId, file) => {
+      const asset = await media.adoptRecording(projectId, file);
+      await record(projectId, asset);
+      return asset;
+    },
+  );
+
   const addSound = async (projectId: string, soundId: string) => {
     const sound = soundEffect(soundId);
     const sticker = stickerOf(soundId);
-    if (!sound && !sticker) throw new Error('That sound or sticker is not in this version.');
-    const file = await (sticker ? loadSticker(sticker) : loadSound(sound!)).catch(() => {
+    const music = musicOf(soundId);
+    if (!sound && !sticker && !music) throw new Error('That sound or sticker is not in this version.');
+    const file = await (music ? loadTrack(music) : sticker ? loadSticker(sticker) : loadSound(sound!)).catch(() => {
       throw new Error('That file could not be loaded. Check the connection and try again.');
     });
     const asset = await media.adoptSound(projectId, file);
@@ -90,7 +109,9 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
       locked(projectId, async () => {
         // The project goes first: media without a project is only wasted space, the reverse would be lost work.
         await projectFs.rm(`${ROOT}/${projectId}`, { recursive: true });
+        const gone = await media.list(projectId, []);
         await media.deleteProject(projectId);
+        await copies.forget(gone);
         await recording.deleteProject(projectId);
       }),
     getLocalProjectContent: open,
@@ -118,6 +139,7 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
     },
     // No `speech`: this version has no speech recognition, so captions can be corrected here but not made.
     recording,
+    cutouts,
     captions: {
       set: edit('setCaptions'),
       saveSrt: async (projectId, text) => {
@@ -140,6 +162,7 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
       return added;
     },
     addLocalSound: addSound,
+    loadMusic,
     async addLocalRecording(projectId, { name, data }) {
       const asset = await media.adoptRecording(projectId, new File([data], `${name}.wav`, { type: 'audio/wav' }));
       await locked(projectId, () => contents.recordImportedAssets(projectId, [contentAsset(asset)]));
@@ -173,6 +196,7 @@ export function createWebPlatform(onProblem: (message: string) => void): Platfor
     matchLocalSound: (_projectId, assetId, otherId, near) => media.matchSound(assetId, otherId, near),
     findLocalPauses: (_projectId, assetId) => media.pauses(assetId),
     measureLocalSound: (_projectId, parts) => media.measureSound(parts),
+    smoothCopies: async (projectId, on) => copies.state(on ? await media.list(projectId, (await open(projectId)).assets) : null),
     findLocalBeats: (_projectId, assetId) => media.beats(assetId),
 
     async renderLocalComposition(projectId, _revision, composition, options) {

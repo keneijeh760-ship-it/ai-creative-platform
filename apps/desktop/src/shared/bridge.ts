@@ -1,6 +1,6 @@
 import type { ClipEffects, CompositionView, LocalCut, MediaIndex, TextTitle, TimelineMarker, LocalTimelineEditAction } from '@acp/contracts';
 import type { ExportOptions, Loudness, ProjectFormat, SoundPart, SoundSettings } from '@acp/media-local';
-import type { AgentApi, AppInfoApi, CaptionApi, CaptionSpeechApi, ClipTiming, LicenceApi, ProjectToolsApi, RecordingApi, RetimeInput, SpeechSetupApi, TimelineFill } from '@acp/ui';
+import type { AgentApi, AppInfoApi, CaptionApi, CaptionSpeechApi, ClipTiming, CutoutApi, LicenceApi, ProjectToolsApi, RecordingApi, RetimeInput, SmoothCopies, SpeechSetupApi, TimelineFill } from '@acp/ui';
 
 /** Shape of `window.acp`, the only API the renderer gets from the preload script. */
 
@@ -179,6 +179,7 @@ export interface DesktopBridge {
   getLocalProjectContent(projectId: string): Promise<LocalProjectContentView>;
   importLocalProjectMedia(projectId: string): Promise<LocalMediaAsset[]>;
   addLocalSound(projectId: string, soundId: string): Promise<LocalMediaAsset>;
+  readMusic(id: string): Promise<Uint8Array<ArrayBuffer>>;
   addLocalRecording(projectId: string, recording: { name: string; data: Uint8Array }): Promise<LocalMediaAsset>;
   addLocalClip(projectId: string, payload: unknown): Promise<LocalAddClipResultView>;
   moveLocalClip(projectId: string, payload: unknown): Promise<LocalProjectContentView>;
@@ -203,6 +204,7 @@ export interface DesktopBridge {
   agents: AgentApi;
   captions: CaptionApi & { speech: CaptionSpeechApi };
   recording: RecordingApi;
+  cutouts: CutoutApi;
   /** Null where the app has no speech program to offer. */
   speech: SpeechSetupApi | null;
   appInfo: AppInfoApi;
@@ -218,6 +220,7 @@ export interface DesktopBridge {
   measureLocalSound(projectId: string, parts: SoundPart[]): Promise<(Loudness | null)[]>;
   matchLocalSound(projectId: string, assetId: string, otherId: string, near: number): Promise<number | null>;
   findLocalPauses(projectId: string, assetId: string): Promise<{ startSeconds: number; endSeconds: number }[]>;
+  smoothCopies(projectId: string, on: boolean): Promise<SmoothCopies>;
   findLocalBeats(projectId: string, assetId: string): Promise<{ times: number[]; perMinute: number } | null>;
   setLocalClipEffects(projectId: string, payload: { clipId: string; effects: ClipEffects | null }): Promise<LocalProjectContentView>;
   setLocalTrackState(projectId: string, payload: { trackId: string; muted?: boolean; locked?: boolean }): Promise<LocalProjectContentView>;
@@ -259,6 +262,7 @@ export const IPC = {
   localProjectContentGet: 'acp:local-projects:content-get',
   localProjectMediaImport: 'acp:local-projects:media-import',
   localProjectSoundAdd: 'acp:local-projects:sound-add',
+  musicRead: 'acp:music:read',
   localProjectRecordingAdd: 'acp:local-projects:recording-add',
   localProjectAddClip: 'acp:local-projects:add-clip',
   localProjectMoveClip: 'acp:local-projects:move-clip',
@@ -292,4 +296,5 @@ export const IPC = {
   localMediaMeasure: 'acp:local-media:measure',
   localMediaMatch: 'acp:local-media:match',
   localMediaBeats: 'acp:local-media:beats',
+  localMediaCopies: 'acp:local-media:copies',
 } as const;

@@ -1,4 +1,5 @@
 import type { TextLook } from './frame-layout';
+import type { LookSettings } from './visual-effects';
 
 export type LocalMediaKind = 'VIDEO' | 'AUDIO' | 'IMAGE';
 
@@ -82,7 +83,7 @@ export interface PictureLayout {
 }
 
 export interface ClipLookSummary {
-  look?: { id?: string; strength?: number; temperature?: number; tint?: number };
+  look?: LookSettings;
   transitionIn?: { id: string; seconds: number };
   fadeInSeconds?: number;
   fadeOutSeconds?: number;

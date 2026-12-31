@@ -1,5 +1,7 @@
 import type { CompositionView } from '@acp/contracts';
 import type { LocalMediaAsset, LocalRenderJobView } from '../../../../packages/ui/src/platform';
+import { backgroundFile } from '../../../../packages/media-local/src/crop';
+import { cutoutOf } from '../../../../packages/media-local/src/cutout';
 import { type ExportOptions, exportExtension, forExport } from '../../../../packages/media-local/src/export-options';
 import { filesToListenTo } from '../../../../packages/media-local/src/volume-shape';
 import { CANCELLED, runTask } from '../engine/client';
@@ -78,13 +80,13 @@ export class Exporter {
     const frame = Math.max(0, Math.min(plan.totalFrames - 1, Math.floor(seconds * plan.fps + 0.001)));
     const picture = await runTask({ type: 'still', plan, files, frame, format });
     const name = exportName(projectName, format);
-    const type = format === 'jpg' ? { description: 'JPG picture', accept: { 'image/jpeg': ['.jpg'] } } : { description: 'PNG picture', accept: { 'image/png': ['.png'] } };
+    const type: { description: string; accept: Record<string, string[]> } = format === 'jpg' ? { description: 'JPG picture', accept: { 'image/jpeg': ['.jpg'] } } : { description: 'PNG picture', accept: { 'image/png': ['.png'] } };
     return saveFile(new File([picture], name, { type: picture.type }), name, type);
   }
 
   /** What a worker needs to draw the timeline. Refuses when a file is missing. */
   private async prepare(composition: CompositionView, assets: LocalMediaAsset[]) {
-    const used = new Set(composition.tracks.flatMap((track) => track.clips.flatMap((clip) => [clip.assetId, clip.effects?.audio?.cleanAssetId ?? []].flat())));
+    const used = new Set(composition.tracks.flatMap((track) => track.clips.flatMap((clip) => [clip.assetId, clip.effects?.audio?.cleanAssetId ?? [], cutoutOf(clip.effects)?.maskAssetId ?? [], backgroundFile(clip.effects) ?? []].flat())));
     if (used.size === 0) throw new Error('The timeline has no clips to export.');
     const offline = [...used].filter((id) => assets.find((asset) => asset.id === id)?.bindingStatus !== 'available');
     if (offline.length > 0) {

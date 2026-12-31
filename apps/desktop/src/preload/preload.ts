@@ -19,6 +19,7 @@ import {
 import { cleanIpcErrorMessage } from '../shared/ipc-error';
 import { createAgentBridge } from './agent-bridge';
 import { createCaptionBridge } from './caption-bridge';
+import { createCutoutBridge } from './cutout-bridge';
 import { createRecordingBridge } from './recording-bridge';
 import { createAppInfoBridge, createSpeechBridge } from './setup-bridge';
 import { createLicenceBridge } from './licence-bridge';
@@ -42,6 +43,7 @@ const bridge: DesktopBridge = {
   agents: createAgentBridge(invoke),
   captions: createCaptionBridge(invoke),
   recording: createRecordingBridge(invoke),
+  cutouts: createCutoutBridge(invoke),
   speech: process.platform === 'win32' ? createSpeechBridge(invoke) : null,
   appInfo: createAppInfoBridge(invoke),
   licence: createLicenceBridge(invoke),
@@ -84,6 +86,7 @@ const bridge: DesktopBridge = {
     invoke(IPC.localProjectMediaImport, parseLocalProjectId(projectId)) as Promise<LocalMediaAsset[]>,
   addLocalSound: async (projectId, soundId) =>
     invoke(IPC.localProjectSoundAdd, parseLocalProjectId(projectId), soundId) as Promise<LocalMediaAsset>,
+  readMusic: (id) => invoke(IPC.musicRead, id) as Promise<Uint8Array<ArrayBuffer>>,
   addLocalRecording: async (projectId, recording) =>
     invoke(IPC.localProjectRecordingAdd, parseLocalProjectId(projectId), recording) as Promise<LocalMediaAsset>,
   addLocalClip: async (projectId, payload) =>
@@ -178,6 +181,7 @@ const bridge: DesktopBridge = {
   measureLocalSound: (projectId, parts) => invoke(IPC.localMediaMeasure, projectId, parts) as ReturnType<DesktopBridge['measureLocalSound']>,
   matchLocalSound: (projectId, assetId, otherId, near) => invoke(IPC.localMediaMatch, projectId, assetId, otherId, near) as Promise<number | null>,
   findLocalPauses: (projectId, assetId) => invoke(IPC.localMediaPauses, projectId, assetId) as ReturnType<DesktopBridge['findLocalPauses']>,
+  smoothCopies: (projectId, on) => invoke(IPC.localMediaCopies, projectId, on) as ReturnType<DesktopBridge['smoothCopies']>,
   findLocalBeats: (projectId, assetId) =>
     invoke(IPC.localMediaBeats, projectId, assetId) as Promise<{ times: number[]; perMinute: number } | null>,
 };

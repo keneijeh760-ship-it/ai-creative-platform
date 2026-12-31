@@ -130,15 +130,15 @@ export function useVisuals({
   );
 
   const copyEffects = useCallback((effects: ClipEffects) => {
-    // Words and loudness belong to the one clip.
-    const { captions: _captions, audio: _audio, transitionIn: _transition, speed: _speed, retimed: _retimed, ...look } = effects;
+    // Words, loudness and covers belong to the one clip.
+    const { cutout: _cutout, hide: _hide, captions: _captions, audio: _audio, transitionIn: _transition, speed: _speed, retimed: _retimed, ...look } = effects;
     setCopied(look);
     onNotice('Copied. Select other clips, then Paste.');
   }, [onNotice]);
   const pasteEffects = useCallback(
     () =>
       copied &&
-      void change(selected, ({ captions, audio, transitionIn }) => ({ ...copied, ...(captions ? { captions } : {}), ...(audio ? { audio } : {}), ...(transitionIn ? { transitionIn } : {}) })),
+      void change(selected, ({ captions, audio, transitionIn, hide }) => ({ ...copied, ...(hide ? { hide } : {}), ...(captions ? { captions } : {}), ...(audio ? { audio } : {}), ...(transitionIn ? { transitionIn } : {}) })),
     [change, copied, selected],
   );
 

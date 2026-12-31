@@ -46,7 +46,7 @@ export function LineUpSound({ composition, assets, clip, linked, commands }: { c
           </>
         ) : done ? (
           `The recording fits the video now. ${done.moved < 0.001 ? 'It was already in place.' : `It moved by ${done.moved.toFixed(2)} seconds.`}`
-        ) : state && state !== 'busy' && state.status !== 'done' ? (
+        ) : state && state.status !== 'done' ? (
           MESSAGES[state.status]
         ) : linked ? (
           'Unlink this clip first, so that it can move on its own.'

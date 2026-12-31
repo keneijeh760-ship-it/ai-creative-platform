@@ -1,7 +1,7 @@
 import type { CompositionView } from '@acp/contracts';
 import { useQuery } from '@tanstack/react-query';
 import { type CSSProperties, type KeyboardEvent, memo, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { cutsForPauses, cutsForWords, findPauses, findRepeats, searchWords, type TimelineWord } from '../../../media-local/src/speech-edit';
+import { cutsForPauses, cutsForWords, findPauses, findRepeats, isFiller, searchWords, type TimelineWord } from '../../../media-local/src/speech-edit';
 import { type ShortIdea, suggestShorts } from '../../../media-local/src/speech-shorts';
 import { Icon } from '../components/icons';
 import { Button } from '../components/primitives';
@@ -355,12 +355,10 @@ const PAUSES = [0.5, 0.8, 1.5, 3] as const;
 
 function Tidy({ words, fps, onJump, onRemove, onShorten }: { words: TimelineWord[]; fps: number; onJump: (seconds: number) => void; onRemove: (chosen: ReadonlySet<string>) => Promise<void>; onShorten: (pauses: ReturnType<typeof findPauses>) => Promise<void> }) {
   const [longest, setLongest] = useState<number>(0.8);
-  /** The ones the user wants to keep. */
-  const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
-  const byKey = useMemo(() => new Map(words.map((word) => [word.key, word])), [words]);
   const pauses = useMemo(() => findPauses(words, longest), [longest, words]);
+  const fillers = useMemo(() => words.filter((word) => isFiller(word.text)).map((word) => [word.key]), [words]);
   const repeats = useMemo(() => findRepeats(words), [words]);
-  const chosen = repeats.filter((keys) => !kept.has(keys[0]!));
+  const same = { words, fps, onJump, onRemove };
   return (
     <section className="ed-section" aria-label="Clean up">
       <header>
@@ -381,39 +379,59 @@ function Tidy({ words, fps, onJump, onRemove, onShorten }: { words: TimelineWord
           {pauses.length === 0 ? 'None found' : `Shorten ${plural(pauses.length, 'pause')}`}
         </Button>
       </div>
+      <Unwanted label="Um, uh and the like" found={fillers} {...same} />
+      <Unwanted label="Words said twice in a row" found={repeats} {...same} />
+      <p className="ed-hint">Some are missed or heard wrong. Listen before you share the video.</p>
+    </section>
+  );
+}
+
+/** Words that can go, each with a tick, because some of them are meant. */
+function Unwanted({ label, found, words, fps, onJump, onRemove }: { label: string; found: string[][]; words: TimelineWord[]; fps: number; onJump: (seconds: number) => void; onRemove: (chosen: ReadonlySet<string>) => Promise<void> }) {
+  /** The ones the user wants to keep. */
+  const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
+  const places = useMemo(() => new Map(words.map((word, i) => [word.key, i])), [words]);
+  const chosen = found.filter((keys) => !kept.has(keys[0]!));
+  return (
+    <>
       <div className="tr-tidy">
-        <span>Words said twice in a row</span>
-        <Button variant="secondary" disabled={chosen.length === 0} onClick={() => void onRemove(new Set(chosen.flat()))}>
-          {repeats.length === 0 ? 'None found' : `Cut out ${chosen.length}`}
+        <span>{label}</span>
+        <Button variant="secondary" aria-label={`Cut out: ${label}`} disabled={chosen.length === 0} onClick={() => void onRemove(new Set(chosen.flat()))}>
+          {found.length === 0 ? 'None found' : `Cut out ${chosen.length}`}
         </Button>
       </div>
-      {repeats.length > 0 ? (
-        <ul className="tr-found" aria-label="Words said twice in a row">
-          {repeats.map((keys) => {
-            const first = byKey.get(keys[0]!)!;
-            const text = keys.map((key) => byKey.get(key)!.text).join(' ');
+      {found.length > 0 ? (
+        <ul className="tr-found" aria-label={label}>
+          {found.map((keys) => {
+            const key = keys[0]!;
+            const at = places.get(key)!;
+            const text = words.slice(at, at + keys.length).map((word) => word.text).join(' ');
+            // A lone "um" says little without the words next to it.
+            const next = words[at + keys.length];
             return (
-              <li key={keys[0]} className="tr-tidy">
+              <li key={key} className="tr-tidy">
                 <label className="ed-check">
                   <input
                     type="checkbox"
-                    checked={!kept.has(keys[0]!)}
+                    checked={!kept.has(key)}
                     onChange={(e) => {
-                      const next = new Set(kept);
-                      if (e.target.checked) next.delete(keys[0]!);
-                      else next.add(keys[0]!);
-                      setKept(next);
+                      const now = new Set(kept);
+                      if (e.target.checked) now.delete(key);
+                      else now.add(key);
+                      setKept(now);
                     }}
                   />
-                  {text}
+                  <span>
+                    <b>{text}</b> {next?.text}
+                  </span>
                 </label>
-                <IconButton icon="play" size={14} label={`Go to "${text}" at ${timecode(first.start, fps)}`} tip="Go there" onClick={() => onJump(first.start)} style={{ width: 24 }} />
+                <IconButton icon="play" size={14} label={`Go to "${text}" at ${timecode(words[at]!.start, fps)}`} tip="Go there" onClick={() => onJump(words[at]!.start)} />
               </li>
             );
           })}
         </ul>
       ) : null}
-    </section>
+    </>
   );
 }
 

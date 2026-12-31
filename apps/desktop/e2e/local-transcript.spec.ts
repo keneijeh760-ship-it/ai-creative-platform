@@ -25,14 +25,14 @@ const shot = async (name: string) => {
 const listenTo = (projectId: string, assetId: string) =>
   page.evaluate(
     async ([project, asset]) => {
-      const { captions } = (window as unknown as { acp: DesktopBridge }).acp;
-      let job = await captions.listen(project!, [asset!]);
+      const speech = (window as unknown as { acp: DesktopBridge }).acp.captions.speech!;
+      let job = await speech.listen(project!, [asset!]);
       while (job.status === 'RUNNING') {
         await new Promise((done) => setTimeout(done, 300));
-        job = (await captions.get(job.id)) ?? job;
+        job = (await speech.get(job.id)) ?? job;
       }
       if (job.status !== 'SUCCEEDED') throw new Error(job.error ?? job.status);
-      return (await captions.words(project!)).find((file) => file.assetId === asset)!.words!;
+      return (await speech.words(project!)).find((file) => file.assetId === asset)!.words!;
     },
     [projectId, assetId] as const,
   );

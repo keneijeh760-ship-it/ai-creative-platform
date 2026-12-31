@@ -39,7 +39,7 @@ export function parseRetimeInput(value: unknown): RetimeInput {
   const { assetId, soundAssetId, retiming, frameRate } = (value ?? {}) as Record<string, unknown>;
   const rate = RationalTime.safeParse(frameRate);
   if (!rate.success || !(rate.data.numerator / rate.data.denominator >= 1 && rate.data.numerator / rate.data.denominator <= 240)) throw new Error('Invalid frame rate');
-  return { assetId: assertAssetId(assetId), ...(soundAssetId === undefined ? {} : { soundAssetId: assertAssetId(soundAssetId) }), retiming: parseRetiming(retiming), frameRate: rate.data };
+  return { assetId: assertIpcUuid(assetId, 'Invalid media id'), ...(soundAssetId === undefined ? {} : { soundAssetId: assertIpcUuid(soundAssetId, 'Invalid media id') }), retiming: parseRetiming(retiming), frameRate: rate.data };
 }
 
 export function assertSeconds(value: unknown): number {

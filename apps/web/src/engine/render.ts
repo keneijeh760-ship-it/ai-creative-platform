@@ -16,12 +16,18 @@ import {
   VideoSampleSource,
 } from 'mediabunny';
 import { captionAt, captionLayout, titleLayout, titlePart } from '../../../../packages/media-local/src/frame-layout';
+import { cutoutOf, maskSecond } from '../../../../packages/media-local/src/cutout';
+import { MaskPicture } from '../../../../packages/ui/src/editor/cutoutPainter';
+import { backgroundFile, cropPart } from '../../../../packages/media-local/src/crop';
+import { hideSecond } from '../../../../packages/media-local/src/hide';
 import { fadeAt } from '../../../../packages/media-local/src/visual-effects';
 import { loadCaptionFonts } from '../../../../packages/ui/src/captionFonts';
 import { hasGraphic } from '../../../../packages/media-local/src/graphics';
 import { paintGraphic } from '../../../../packages/ui/src/editor/graphicPainter';
+import { paintCovers } from '../../../../packages/ui/src/editor/coverPainter';
 import { paintText } from '../../../../packages/ui/src/editor/textPainter';
 import { shapeSamples } from '../../../../packages/media-local/src/volume-shape';
+import { openGif } from '../../../../packages/ui/src/editor/gifPlayer';
 import { Limiter, OUTPUT_RATE, Resampler, TimeStretch, toStereo } from './audio-dsp';
 import { Compositor, type DrawnLayer, type Picture } from './compositor';
 import { openMedia, pictureTrack } from './media-file';
@@ -140,10 +146,10 @@ class SoundReader {
 }
 
 /** Frames of one clip in order. Holds the last picture when the source ends early, as the preview does. */
-async function* clipPictures(run: PictureRun, plan: RenderPlan, sink: VideoSampleSink, firstTimestamp: number): AsyncGenerator<Picture | null> {
+async function* clipPictures(run: PictureRun, plan: RenderPlan, sink: VideoSampleSink, firstTimestamp: number, at = (second: number) => second): AsyncGenerator<Picture | null> {
   const { clip } = run;
   const times = Array.from({ length: run.endFrame - run.startFrame }, (_, i) =>
-    Math.max(firstTimestamp, clip.inPoint + ((run.startFrame + i) / plan.fps - clip.start) * clip.speed) + FRAME_TOLERANCE,
+    Math.max(firstTimestamp, at(clip.inPoint + ((run.startFrame + i) / plan.fps - clip.start) * clip.speed)) + FRAME_TOLERANCE,
   );
   for await (const sample of sink.samplesAtTimestamps(times)) {
     if (!sample) {
@@ -160,6 +166,38 @@ async function* clipPictures(run: PictureRun, plan: RenderPlan, sink: VideoSampl
       sample.close();
     }
   }
+}
+
+/** The picture with the covers of its clip, which come before anything else is done to it. */
+function covered(picture: Picture | null, { assetId, inPoint, speed, effects }: PictureRun['clip'], still: boolean, seconds: number): Picture | null {
+  const hide = effects?.hide;
+  if (!picture || !hide?.covers.length) return picture;
+  return {
+    ...picture,
+    draw(context, x, y, width, height) {
+      picture.draw(context, x, y, width, height);
+      paintCovers(context, picture.draw, picture, hide, assetId, hideSecond(still, inPoint, seconds, speed), [x, y, width, height]);
+    },
+  };
+}
+
+/** The part of the picture that its clip keeps, which is all that the later steps know of. */
+function cropped(picture: Picture | null, { effects }: PictureRun['clip']): Picture | null {
+  if (!picture || !effects?.crop) return picture;
+  const part = cropPart(picture, effects.crop);
+  return {
+    width: picture.width * part.width,
+    height: picture.height * part.height,
+    draw(context, x, y, width, height) {
+      context.save();
+      context.beginPath();
+      context.rect(x, y, width, height);
+      context.clip();
+      const [wide, high] = [width / part.width, height / part.height];
+      picture.draw(context, x - part.x * wide, y - part.y * high, wide, high);
+      context.restore();
+    },
+  };
 }
 
 type Files = RenderTask['files'];
@@ -185,17 +223,57 @@ async function framePainter(plan: RenderPlan, files: Files, input: (assetId: str
   const compositor = new Compositor(width, height);
   /** The next picture of each run on screen. A run is read in order, one picture for each of its frames. */
   const open = new Map<number, { next: () => Promise<Picture | null>; close: () => Promise<unknown> }>();
+  const still = async (assetId: string): Promise<Picture> => {
+    let loading = stills.get(assetId);
+    if (!loading) stills.set(assetId, (loading = createImageBitmap(files[assetId]!.file)));
+    const bitmap = await loading;
+    return { width: bitmap.width, height: bitmap.height, draw: (context, x, y, w, h) => context.drawImage(bitmap, x, y, w, h) };
+  };
+  /** The masks of the clips that are cut out, read in step with their pictures. */
+  const people = new Map<number, { next: () => Promise<Picture | null>; close: () => Promise<unknown> }>();
+  const person = async (index: number, picture: Picture | null): Promise<Picture | null> => {
+    const run = plan.pictures[index]!;
+    const cutout = files[run.clip.assetId]!.kind === 'VIDEO' ? cutoutOf(run.clip.effects) : null;
+    if (!cutout) return null;
+    let found = people.get(index);
+    if (!found) {
+      const track = await pictureTrack(input(cutout.maskAssetId));
+      if (!track) throw new Error('The mask of a cut-out could not be read. Make the cut-out again.');
+      const masks = clipPictures(run, plan, new VideoSampleSink(track), await track.getFirstTimestamp(), (second) => maskSecond(cutout, second));
+      const painter = new MaskPicture();
+      found = {
+        next: async () => {
+          const mask = (await masks.next()).value;
+          if (!mask) return null;
+          const shape = painter.take((pen, wide, high) => mask.draw(pen, 0, 0, wide, high));
+          return { width: 1, height: 1, draw: (context, x, y, w, h) => context.drawImage(shape, x, y, w, h) };
+        },
+        close: () => masks.return(undefined),
+      };
+      people.set(index, found);
+    }
+    const mask = await found.next();
+    return mask && picture && { ...mask, width: picture.width, height: picture.height };
+  };
   const reader = async (index: number) => {
     let found = open.get(index);
     if (found) return found;
     const run = plan.pictures[index]!;
     const { assetId } = run.clip;
-    if (files[assetId]!.kind === 'IMAGE') {
-      let loading = stills.get(assetId);
-      if (!loading) stills.set(assetId, (loading = createImageBitmap(files[assetId]!.file)));
-      const bitmap = await loading;
-      const still: Picture = { width: bitmap.width, height: bitmap.height, draw: (context, x, y, w, h) => context.drawImage(bitmap, x, y, w, h) };
-      found = { next: async () => still, close: async () => undefined };
+    const { kind, file } = files[assetId]!;
+    const gif = kind === 'IMAGE' ? await openGif(file) : null;
+    if (gif) {
+      let shown = run.startFrame - Math.round(run.clip.start * fps);
+      found = {
+        next: async () => {
+          const picture = await gif.at(shown++, fps);
+          return { width: picture.displayWidth, height: picture.displayHeight, draw: (context, x, y, w, h) => context.drawImage(picture, x, y, w, h) };
+        },
+        close: async () => gif.close(),
+      };
+    } else if (kind === 'IMAGE') {
+      const picture = await still(assetId);
+      found = { next: async () => picture, close: async () => undefined };
     } else {
       const track = await pictureTrack(input(assetId));
       const pictures = track ? clipPictures(run, plan, new VideoSampleSink(track), await track.getFirstTimestamp()) : null;
@@ -205,6 +283,15 @@ async function framePainter(plan: RenderPlan, files: Files, input: (assetId: str
     return found;
   };
   /** Captions of the clips on screen, then the text of the project. */
+  const titles = (behind: boolean, seconds: number) => {
+    for (const title of plan.titles) {
+      if ((title.behind === true) !== behind) continue;
+      const local = seconds - title.startSeconds;
+      if (local >= 0 && local < title.durationSeconds)
+        if (hasGraphic(title)) paintGraphic(compositor.context, title, plan, width, local);
+        else paintText(compositor.context, titleLayout(plan, title.style), titlePart(title), title.style, width, local);
+    }
+  };
   const text = (layers: FrameLayer[], seconds: number) => {
     for (const { run } of layers) {
       const { clip } = plan.pictures[run]!;
@@ -214,12 +301,7 @@ async function framePainter(plan: RenderPlan, files: Files, input: (assetId: str
       if (captions && cue)
         paintText(compositor.context, captionLayout(captions.preset, plan, captions.style), cue, captions.style, width, local - cue.startSeconds);
     }
-    for (const title of plan.titles) {
-      const local = seconds - title.startSeconds;
-      if (local >= 0 && local < title.durationSeconds)
-        if (hasGraphic(title)) paintGraphic(compositor.context, title, plan, width, local);
-        else paintText(compositor.context, titleLayout(plan, title.style), titlePart(title), title.style, width, local);
-    }
+    titles(false, seconds);
   };
   let place = 0;
   return {
@@ -229,19 +311,24 @@ async function framePainter(plan: RenderPlan, files: Files, input: (assetId: str
       const drawn: DrawnLayer[] = [];
       for (const { run, ...layer } of layers) {
         const { clip } = plan.pictures[run]!;
-        drawn.push({ picture: await (await reader(run)).next(), effects: clip.effects, seconds: frame / fps - clip.start, length: clip.length, ...layer });
+        const source = await (await reader(run)).next();
+        const picture = cropped(covered(source, clip, files[clip.assetId]!.kind === 'IMAGE', frame / fps - clip.start), clip);
+        const cutout = cropped(await person(run, source), clip);
+        const around = backgroundFile(clip.effects);
+        drawn.push({ picture, cutout, behind: around ? await still(around) : null, effects: clip.effects, seconds: frame / fps - clip.start, length: clip.length, ...layer });
       }
-      compositor.draw(drawn);
+      compositor.draw(drawn, () => titles(true, frame / fps));
       text(layers, frame / fps);
-      for (const [index, item] of open) {
-        if (plan.pictures[index]!.endFrame > frame + 1) continue;
-        open.delete(index);
-        await item.close();
-      }
+      for (const readers of [open, people])
+        for (const [index, item] of readers) {
+          if (plan.pictures[index]!.endFrame > frame + 1) continue;
+          readers.delete(index);
+          await item.close();
+        }
       return compositor.canvas;
     },
     async close(): Promise<void> {
-      for (const item of open.values()) await item.close();
+      for (const item of [...open.values(), ...people.values()]) await item.close();
     },
   };
 }

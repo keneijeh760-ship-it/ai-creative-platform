@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { capitalsAreNames, keyWords } from './key-words';
-import { searchWords, type TimelineWord } from './speech-edit';
+import { isFiller, searchWords, type TimelineWord } from './speech-edit';
 import { suggestShorts } from './speech-shorts';
 
 const picked = (text: string, opens = true) => {
@@ -60,6 +60,11 @@ describe('parts for short videos', () => {
 
   it('finds nothing in a talk that is too short', () => {
     expect(suggestShorts(words.slice(0, 20))).toEqual([]);
+  });
+
+  it('knows sounds of thinking from words', () => {
+    expect(['Um,', 'uh', 'Uhm', 'er', 'Hmm.', 'mm'].every(isFiller)).toBe(true);
+    expect(['a', 'her', 'I', 'us', 'hum', 'umbrella', 'era', 'me'].some(isFiller)).toBe(false);
   });
 
   it('searches across words, without accents or capitals', () => {

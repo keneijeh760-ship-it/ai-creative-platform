@@ -23,6 +23,8 @@ import {
   forExport,
   compileLocalPreview,
   ensureProxy,
+  proxyExists,
+  proxyFile,
   extractWaveform,
   gatewayCredentialsConfigured,
   readMediaIndex,
@@ -30,6 +32,8 @@ import {
   type LocalEditProposal,
   type MediaIndex,
   type ProjectMediaMap,
+  backgroundFile,
+  cutoutOf,
   type Beats,
   detectSilence,
   findBeats,
@@ -82,7 +86,7 @@ const MAX_FINISHED_RENDERS = 5;
 const MAX_PROPOSALS = 20;
 const STALE_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_WAVEFORM_JOBS = 2;
-/** Sources this small scrub fine without a proxy. */
+/** Videos this small play smoothly without a copy. */
 const PROXY_MIN_EDGE = 960;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FRAME_FILE = /^frame-\d+\.jpg$/;
@@ -251,6 +255,10 @@ export class LocalMediaStore {
   private readonly cleaning = new Map<string, Promise<void>>();
   private waveformJobs = 0;
   private proxyQueue: Promise<void> = Promise.resolve();
+  /** Small copies that are still to be made, and those that could not be. */
+  private readonly copiesWanted = new Set<string>();
+  private readonly copiesFailed = new Set<string>();
+  private copying: AbortController | null = null;
   /** Every running piece of FFmpeg or model work, so quitting can stop all of it. */
   private readonly work = new Set<AbortController>();
   private closed = false;
@@ -572,7 +580,7 @@ export class LocalMediaStore {
     return controller;
   }
 
-  /** Resolves when the frames are ready. The scrubbing proxy is made afterwards, one file at a time. */
+  /** Resolves when the frames are ready. */
   async indexAsset(projectId: string, localAssetId: string): Promise<LocalMediaIndexView> {
     const asset = (await this.bindings(projectId)).find((item) => item.id === localAssetId);
     if (!asset) throw new Error('Local media not found');
@@ -614,26 +622,65 @@ export class LocalMediaStore {
     }
   }
 
-  private queueProxy(asset: DeviceMediaBinding): void {
-    if (asset.kind !== 'VIDEO' || Math.max(asset.width ?? 0, asset.height ?? 0) <= PROXY_MIN_EDGE) return;
-    const { id, absolutePath } = asset;
+  /**
+   * Small copies of large videos, for a preview that plays smoothly. Asking with `on` starts to make those that are
+   * missing, one at a time; without it, that stops. The export always reads the original.
+   */
+  async smoothCopies(projectId: string, on: boolean): Promise<{ ready: string[]; waiting: number }> {
+    if (!on) {
+      this.copiesWanted.clear();
+      this.copying?.abort();
+      return { ready: [], waiting: 0 };
+    }
+    const ready: string[] = [];
+    let waiting = 0;
+    for (const asset of await this.bindings(projectId)) {
+      if (asset.kind !== 'VIDEO' || asset.bindingStatus !== 'available' || Math.max(asset.width ?? 0, asset.height ?? 0) <= PROXY_MIN_EDGE) continue;
+      if (await proxyExists(this.cacheDir, asset.id)) ready.push(asset.id);
+      else if (!this.copiesFailed.has(asset.sha256)) {
+        waiting++;
+        this.queueCopy(asset);
+      }
+    }
+    return { ready, waiting };
+  }
+
+  private queueCopy({ id, absolutePath, sha256 }: DeviceMediaBinding): void {
+    if (this.copiesWanted.has(id)) return;
+    this.copiesWanted.add(id);
     this.proxyQueue = this.proxyQueue.then(async () => {
-      if (this.closed || this.byId.get(id)?.absolutePath !== absolutePath) return;
+      if (this.closed || !this.copiesWanted.has(id) || this.byId.get(id)?.absolutePath !== absolutePath) return void this.copiesWanted.delete(id);
       const controller = this.startWork();
+      this.copying = controller;
       try {
         await ensureProxy({ absolutePath, cacheDir: this.cacheDir, assetId: id, signal: controller.signal });
       } catch {
-        // Best effort: masters remain authoritative for playback and render.
+        // The original is played instead.
+        if (!controller.signal.aborted) this.copiesFailed.add(sha256);
       } finally {
+        this.copying = null;
         this.work.delete(controller);
+        this.copiesWanted.delete(id);
       }
     });
+  }
+
+  getCopyPath(assetId: string): string | null {
+    return UUID.test(assetId) && this.byId.get(assetId)?.bindingStatus === 'available' ? proxyFile(this.cacheDir, assetId) : null;
   }
 
   async getIndexView(localAssetId: string): Promise<LocalMediaIndexView | null> {
     if (!UUID.test(localAssetId)) return null;
     const index = await readMediaIndex(this.cacheDir, localAssetId);
     return index ? toIndexView(index) : null;
+  }
+
+  /** For work that reads the file itself. Stays in the main process, because it has the real path. */
+  async sourceOf(projectId: string, assetId: string): Promise<Pick<DeviceMediaBinding, 'absolutePath' | 'fileName' | 'kind' | 'frameRate' | 'durationSeconds'>> {
+    const asset = await this.binding(projectId, assetId);
+    await this.refreshBinding(asset);
+    if (asset.bindingStatus !== 'available') throw new Error(`Media is offline: ${asset.fileName}`);
+    return asset;
   }
 
   async getWaveform(projectId: string, assetId: string): Promise<LocalWaveformView | null> {
@@ -1033,7 +1080,7 @@ export class LocalMediaStore {
     const assets = await this.bindings(projectId);
     const composition = forExport(project, options);
     const renderTracks = composition.tracks.filter((track) => track.kind === 'VIDEO' || track.kind === 'AUDIO');
-    const used = new Set(renderTracks.flatMap((track) => track.clips.flatMap((clip) => [clip.assetId, clip.effects?.audio?.cleanAssetId ?? []].flat())));
+    const used = new Set(renderTracks.flatMap((track) => track.clips.flatMap((clip) => [clip.assetId, clip.effects?.audio?.cleanAssetId ?? [], cutoutOf(clip.effects)?.maskAssetId ?? [], backgroundFile(clip.effects) ?? []].flat())));
     for (const asset of [...assets]) if (used.has(asset.id)) await this.refreshBinding(asset);
     const byId = new Map(assets.filter((asset) => used.has(asset.id)).map((asset) => [asset.id, asset]));
     const id = randomUUID();
@@ -1086,6 +1133,10 @@ export class LocalMediaStore {
             audio: clip.effects?.audio ?? null,
             color: clip.effects?.color ?? null,
             look: clip.effects?.look ?? null,
+            hide: clip.effects?.hide ?? null,
+            cutout: clip.effects?.cutout ?? null,
+            crop: clip.effects?.crop ?? null,
+            background: clip.effects?.background ?? null,
             transitionIn: clip.effects?.transitionIn ?? null,
             fadeInSeconds: clip.effects?.fadeInSeconds,
             fadeOutSeconds: clip.effects?.fadeOutSeconds,

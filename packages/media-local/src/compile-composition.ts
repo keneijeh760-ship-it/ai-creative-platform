@@ -1,3 +1,7 @@
+import { type Background, backgroundFile, type Crop, cropBox } from './crop';
+import { cutoutOf } from './cutout';
+import { type Hide, hideSecond } from './hide';
+import { hideChains, hideSettings } from './hide-ffmpeg';
 import { hasShape, type Stretch, shapeSamples, speechWindows, type VolumePoint } from './volume-shape';
 import { floatWavHeader } from './wav';
 import { randomUUID } from 'node:crypto';
@@ -9,6 +13,7 @@ import { captionMeasure, copyCaptionFonts } from './caption-fonts';
 import type { ExportQuality } from './export-options';
 import { FfmpegCancelledError, runFfmpeg } from './ffmpeg';
 import { shownParts, type TextLook, type TextPart, type WordMark } from './frame-layout';
+import { toneFile, toneTables } from './tone';
 import { getMediaEngine } from './native-engine';
 import { probeMedia } from './probe';
 import {
@@ -48,6 +53,7 @@ import {
   PULSE,
   type Range,
   screenKey,
+  SHARPEN,
   spillCube,
   splitShift,
   type Transition,
@@ -101,6 +107,8 @@ export interface CompositionTitle {
   marks?: WordMark[];
   /** Makes a mark or a card of it. */
   graphic?: Graphic;
+  /** Under the people that are cut out. */
+  behind?: boolean;
 }
 
 export interface CompositionClipSnapshot {
@@ -135,6 +143,14 @@ export interface CompositionClipSnapshot {
   hasAudio?: boolean;
   /** Channel count of that stream. Probed when omitted, so mono sources keep their level in the stereo mix. */
   audioChannels?: number | null;
+  /** Covers over faces and areas of the source. */
+  hide?: Hide | null;
+  /** Cut off the source before anything else is done with it, but after its covers. */
+  crop?: Crop | null;
+  /** What shows around the clip. Not for a picture on top. */
+  background?: Background | null;
+  /** Shows only the person, by a grey video of the mask. */
+  cutout?: { maskAssetId: string; startSeconds: number; seconds: number } | null;
   /** Around a picture on top. */
   frame?: { corners?: number; border?: { color: string; width: number }; shadow?: number } | null;
   /** Of the source, as it is shown. Probed when a mask or frame needs it. */
@@ -256,7 +272,7 @@ function soundIsDetached(clip: CompositionClipSnapshot, audioClips: CompositionC
 /** A mask is round in the picture, so it has to know the shape of the picture. */
 async function fillPictureSizes(clips: CompositionClipSnapshot[], paths: Record<string, string>, signal?: AbortSignal): Promise<void> {
   for (const clip of clips) {
-    if (!clip.layout || (!clip.mask && !clip.frame) || clip.pictureSize) continue;
+    if ((!clip.hide && !clip.crop && (!clip.layout || (!clip.mask && !clip.frame))) || clip.pictureSize) continue;
     const { width, height } = await probeMedia(paths[clip.assetId]!, { signal });
     if (width && height) clip.pictureSize = { width, height };
   }
@@ -462,7 +478,13 @@ interface OpacityFiles {
   cards: { arrives: string | null; leaves: string | null };
   /** A picture of the border and shadow, with how far it goes beyond the clip. */
   rim: { file: string; margin: number } | null;
+  /** Where the covers are in every frame. */
+  hide: string | null;
+  /** The picture around the clip, in the size of the frame. */
+  behind: string | null;
 }
+
+const behindFile = (assetId: string) => `behind-${assetId.replace(/[^\w-]/g, '_')}.png`;
 
 const opacityFilter = (name: string, first: number) => `colorchannelmixer@${name}=aa=${first.toFixed(4)}`;
 
@@ -508,7 +530,7 @@ async function writeOpacityFiles(folder: string, prefix: string, input: number, 
   const keys = clip.layout ? clip.keyframes : null;
   const changing = keys?.some((key) => key.opacity !== keys[0]!.opacity);
   const flashes = clip.layout ? [] : flashesAt(clip.videoEffects, secondsAt(0));
-  const { shape, rim } = clip.layout && clip.pictureSize ? framePicture(clip.mask, clip.frame, clip.pictureSize, clip.layout, clip.frame ? FRAME_DETAIL : undefined) : { shape: null, rim: null };
+  const { shape, rim } = clip.layout && clip.pictureSize ? framePicture(clip.mask, clip.frame, cropBox(clip.pictureSize, clip.crop), clip.layout, clip.frame ? FRAME_DETAIL : undefined) : { shape: null, rim: null };
   if (rim) await fs.writeFile(join(folder, `${prefix}-rim${input}.pam`), pamFile(rim));
   const frames = range.endFrame - range.startFrame;
   const keep = async (file: string, data: string | Buffer) => {
@@ -544,6 +566,10 @@ async function writeOpacityFiles(folder: string, prefix: string, input: number, 
   };
   if (shape) await fs.writeFile(join(folder, `${prefix}-mask${input}.pgm`), pgmFile(shape));
   return {
+    behind: backgroundFile(clip) ? behindFile(backgroundFile(clip)!) : null,
+    hide: clip.hide && clip.pictureSize && clip.sourceKind !== 'IMAGE'
+      ? await keep(`${prefix}-hide${input}.cmd`, commands(frames, rate, (n) => hideSettings(clip.hide!, clip.assetId, clip.pictureSize!, `hide${input}x`, hideSecond(false, clip.inPointSeconds, secondsAt(n), clip.speed ?? 1))))
+      : null,
     cards: { arrives: await cards(incoming, arrives?.frames, 'a'), leaves: await cards(outgoing, leaves?.frames, 'l') },
     smear: smeared
       ? await keep(`${prefix}-smear${input}.cmd`, commands(frames, rate, (n) => {
@@ -574,7 +600,7 @@ async function writeOpacityFiles(folder: string, prefix: string, input: number, 
 }
 
 /** Ends in `[v<input>]`: full pictures of the frame size, see-through where the tracks below must show. */
-function pictureChain(input: number, source: PlannedSource, window: FrameWindow, canvas: Canvas, lut: string | null, opacity: OpacityFiles): string[] {
+function pictureChain(input: number, source: PlannedSource, window: FrameWindow, canvas: Canvas, { lut, tone }: { lut: string | null; tone: string | null }, opacity: OpacityFiles, mask: { input: number; source: PlannedSource; late: number } | null = null): string[] {
   const { clip } = source;
   const { width, height, rate } = canvas;
   const range = visibleRange({ startFrame: source.startFrame, endFrame: source.pictureEnd }, window);
@@ -589,12 +615,14 @@ function pictureChain(input: number, source: PlannedSource, window: FrameWindow,
     // At another speed a frame shows the newest source frame at that moment, which is what a player does.
     ...(speed === 1 ? [grid] : [`setpts=PTS/${speed || 1}-0.002/TB`, `${grid}:round=up`]),
     ...(speed === 0 ? ['tpad=stop_mode=clone:stop=-1', `trim=start_frame=${lead}:end_frame=${lead + 1}`, 'setpts=0'] : []),
+    // A GIF cannot be opened partway, so a later section of the video skips what was shown before.
+    ...(elapsed > 0 && isGif(source) ? ['tpad=stop_mode=clone:stop=-1', `trim=start_frame=${elapsed}`, 'setpts=PTS-STARTPTS'] : []),
     // Hold the last frame when the source is a still or ends early, then cut to the exact frame count.
     'tpad=stop_mode=clone:stop=-1',
     `trim=end_frame=${frames}`,
   ];
   // Transparent stills are flattened onto black, the same as the preview shows them. A picture on top keeps its shape.
-  if (clip.sourceKind === 'IMAGE') steps.push(...(layout ? ['format=gbrap'] : ['format=gbrap', 'premultiply=inplace=1']));
+  if (clip.sourceKind === 'IMAGE') steps.push(...(layout || clip.background ? ['format=gbrap'] : ['format=gbrap', 'premultiply=inplace=1']));
   steps.push("scale=w='if(eq(sar,1),iw,trunc(iw*sar/2)*2)':h=ih", 'setsar=1');
   const chains: string[] = [];
   let open = `[${input}:v:0]`;
@@ -603,14 +631,30 @@ function pictureChain(input: number, source: PlannedSource, window: FrameWindow,
     chains.push(`${open}${steps.splice(0).join(',') || 'null'}[${name}]`);
     open = `[${name}]`;
   };
+  if (clip.hide?.covers.length) {
+    // Leaving it out would show what somebody wanted hidden.
+    if (!clip.pictureSize) throw new Error('The size of a clip with a cover could not be read, so it was not exported.');
+    const still = clip.sourceKind === 'IMAGE';
+    steps.push(`scale=${clip.pictureSize.width}:${clip.pictureSize.height}`, 'setsar=1');
+    close(`hs${input}`);
+    const first = hideSecond(still, clip.inPointSeconds, toSeconds(elapsed, rate), speed);
+    chains.push(...hideChains(`hs${input}`, `hd${input}`, { hide: clip.hide, assetId: clip.assetId, size: clip.pictureSize, still, name: `hide${input}x`, first, file: opacity.hide ?? '' }));
+    open = `[hd${input}]`;
+  }
+  if (clip.crop) {
+    if (!clip.pictureSize) throw new Error('The size of a cropped clip could not be read, so it was not exported.');
+    const { x, y, width: w, height: h } = cropBox(clip.pictureSize, clip.crop);
+    steps.push(`scale=${clip.pictureSize.width}:${clip.pictureSize.height}`, 'setsar=1', `crop=${w}:${h}:${x}:${y}:exact=1`);
+  }
   const colours = () => {
     if (clip.color) steps.push(colorFilter(clip.color));
+    if (tone) steps.push(`format=${layout ? 'gbrap' : 'gbrp'}`, `lut1d=${tone}:interp=linear`);
     if (lut) steps.push(`format=${layout ? 'gbrap' : 'gbrp'}`, `lut3d=${lut}:interp=trilinear`);
     const split = effectAmount(clip.videoEffects, 'split');
     // The filter takes at most 255 pixels.
     const shift = Math.min(255, Math.round(splitShift(split) * width));
     if (shift > 0) steps.push(`format=${layout ? 'gbrap' : 'gbrp'}`, `rgbashift=rh=${-shift}:bh=${shift}:edge=smear`);
-    if (!layout && (lut || shift > 0)) steps.push(toYuv('yuv420p', canvas));
+    if (!layout && (tone || lut || shift > 0)) steps.push(toYuv('yuv420p', canvas));
   };
   if (layout) {
     // With keyframes it is made as large as it gets, and smaller from there.
@@ -627,6 +671,32 @@ function pictureChain(input: number, source: PlannedSource, window: FrameWindow,
     } else steps.push(toYuv('yuva444p', canvas));
     colours();
     steps.push('format=gbrap');
+    if (mask) {
+      const [a, b, c, m] = ['a', 'b', 'c', 'm'].map((part) => `cut${input}${part}`);
+      const held = heldLead(mask.source.clip, rate);
+      const wait = (mask.late / (speed || 1)).toFixed(6);
+      const moments = [
+        ...(speed === 1 ? [`setpts=PTS+${wait}/TB`, grid] : [`setpts=PTS/${speed || 1}+(${wait}-0.002)/TB`, `${grid}:round=up`]),
+        ...(speed === 0 ? ['tpad=stop_mode=clone:stop=-1', `trim=start_frame=${held}:end_frame=${held + 1}`, 'setpts=0'] : []),
+        ...['tpad=stop_mode=clone:stop=-1', `trim=end_frame=${frames}`, 'scale=in_range=tv:out_range=pc,format=gray'],
+      ];
+      if (clip.crop && clip.pictureSize) {
+        const { x, y, width: w, height: h } = cropBox(clip.pictureSize, clip.crop);
+        moments.push(`scale=${clip.pictureSize.width}:${clip.pictureSize.height}:flags=bilinear`, `crop=${w}:${h}:${x}:${y}:exact=1`);
+      }
+      if (layout.flipX) moments.push('hflip');
+      if (layout.flipY) moments.push('vflip');
+      close(`cut${input}`);
+      chains.push(
+        `[cut${input}]split=3[${a}][${b}][${c}]`,
+        `[${mask.input}:v:0]${moments.join(',')},setsar=1[${m}]`,
+        `[${m}][${b}]scale=rw:rh:flags=bilinear,setsar=1,format=gray[${m}2]`,
+        `[${c}]alphaextract,format=gray[${c}2]`,
+        `[${c}2][${m}2]blend=all_mode=multiply,format=gray[${c}3]`,
+      );
+      steps.push(`[${a}][${c}3]alphamerge`, 'format=gbrap');
+      open = '';
+    }
     if (opacity.mask) {
       const [a, b, c, m] = ['a', 'b', 'c', 'm'].map((part) => `k${input}${part}`);
       close(`k${input}`);
@@ -688,20 +758,35 @@ function pictureChain(input: number, source: PlannedSource, window: FrameWindow,
       open = `[f${input}]`;
     }
     // Scaled once from the source, so a zoomed picture keeps the detail the source has.
-    steps.push(`scale=${zoomedW}:${zoomedH}:force_original_aspect_ratio=decrease`, toYuv('yuv420p', canvas));
-    if (zoom > 1 || backdrop > 0) {
+    const { background } = clip;
+    steps.push(`scale=${zoomedW}:${zoomedH}:force_original_aspect_ratio=decrease`, toYuv(background && clip.sourceKind === 'IMAGE' ? 'yuva420p' : 'yuv420p', canvas));
+    if (zoom > 1 || backdrop > 0 || background) {
       // The picture sits in the middle of a frame that is `zoom` times larger, and the position picks which part of that
       // frame is shown. Overlay accepts a picture that is partly or completely outside.
       const left = Math.round((zoomedW - width) * clamp(clip.transform?.x ?? 0, 0, 1));
       const top = Math.round((zoomedH - height) * clamp(clip.transform?.y ?? 0, 0, 1));
       close(`p${input}`);
-      if (backdrop <= 0) chains.push(`color=c=black:s=${width}x${height}:r=${rate.numerator}/${rate.denominator},format=yuv420p,trim=end_frame=${frames}[q${input}]`);
+      const plain = background && 'color' in background ? `0x${background.color.slice(1)}` : 'black';
+      if (backdrop <= 0)
+        chains.push(
+          opacity.behind
+            ? `${stillPicture(opacity.behind, 'gbrp', rate, frames)},setsar=1,${toYuv('yuv420p', canvas)}[q${input}]`
+            : `color=c=${plain}:s=${width}x${height}:r=${rate.numerator}/${rate.denominator},format=gbrp,${toYuv('yuv420p', canvas)},trim=end_frame=${frames}[q${input}]`,
+        );
       steps.push(`[q${input}][p${input}]overlay=x=(${zoomedW}-w)/2-${left}:y=(${zoomedH}-h)/2-${top}:eval=init`);
       open = '';
     } else {
       steps.push(`pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black`);
     }
     colours();
+    const sharpen = effectAmount(clip.videoEffects, 'sharpen') * SHARPEN.most;
+    if (sharpen > 0) {
+      steps.push('format=gbrp');
+      close(`e${input}`);
+      chains.push(`[e${input}]split[e${input}a][e${input}b]`, `[e${input}b]gblur=sigma=${(SHARPEN.spread * width).toFixed(3)}:steps=3[e${input}c]`);
+      steps.push(`[e${input}a][e${input}c]mix=inputs=2:weights='${(1 + sharpen).toFixed(4)} ${(-sharpen).toFixed(4)}':scale=1`, toYuv('yuv420p', canvas));
+      open = '';
+    }
     const glow = effectAmount(clip.videoEffects, 'glow');
     if (glow > 0) {
       const { slope, offset } = glowLight(glow);
@@ -902,13 +987,15 @@ function captionTracks(sources: PlannedSource[], titles: CompositionTitle[], win
   return [...captions, ...texts];
 }
 
+const isGif = (source: PlannedSource) => extname(source.path).toLowerCase() === '.gif';
+
 function sourceArgs(source: PlannedSource, window: FrameWindow, rate: FrameRate): string[] {
   const range = visibleRange({ startFrame: source.startFrame, endFrame: source.pictureEnd }, window);
   // A few frames of slack so rate conversion always has the frame it needs at the end. The filters cut exactly.
   const seconds = toSeconds(range.endFrame - range.startFrame + 3, rate) + 0.1;
   if (source.clip.sourceKind === 'IMAGE') {
-    return extname(source.path).toLowerCase() === '.gif'
-      ? ['-ignore_loop', '0', '-t', seconds.toFixed(6), '-i', source.path]
+    return isGif(source)
+      ? ['-ignore_loop', '0', '-t', (seconds + toSeconds(range.startFrame - source.startFrame, rate)).toFixed(6), '-i', source.path]
       : ['-i', source.path];
   }
   const speed = source.clip.speed ?? 1;
@@ -918,6 +1005,13 @@ function sourceArgs(source: PlannedSource, window: FrameWindow, rate: FrameRate)
   }
   const seek = source.clip.inPointSeconds + toSeconds(range.startFrame - source.startFrame, rate) * speed;
   return [...(seek > 0 ? ['-ss', seek.toFixed(6)] : []), '-t', (seconds * speed).toFixed(6), '-i', source.path];
+}
+
+/** The mask of a clip as a source of its own, read at the same moments. `late` is how long its first frame has to wait, in seconds of the source. */
+function maskSource(source: PlannedSource, path: string): { mask: PlannedSource; late: number } {
+  const { startSeconds, seconds } = source.clip.cutout!;
+  const from = source.clip.inPointSeconds - startSeconds;
+  return { mask: { ...source, path, clip: { ...source.clip, inPointSeconds: clamp(from, 0, Math.max(0, seconds - 0.05)) } }, late: (source.clip.speed ?? 1) === 0 ? 0 : Math.max(0, -from) };
 }
 
 /** The filter takes 0.5 to 2 without dropping samples, so larger changes go in steps. */
@@ -995,7 +1089,10 @@ export async function compileComposition(input: CompileCompositionInput): Promis
   const clips = tracks.flatMap((track) => track.clips);
   if (clips.length === 0) throw new Error('The composition has no clips to render');
   for (const clip of clips) {
-    for (const id of [clip.assetId, clip.audio?.cleanAssetId]) if (id && !input.paths[id]) throw new Error(`Media is offline for asset ${id}`);
+    clip.cutout = clip.sourceKind === 'VIDEO' ? cutoutOf({ cutout: clip.cutout ?? undefined, layout: clip.layout ?? undefined }) : null;
+    // A border or shadow would show where the frame was, and not go round the person.
+    if (clip.cutout) clip.frame = null;
+    for (const id of [clip.assetId, clip.audio?.cleanAssetId, clip.cutout?.maskAssetId, backgroundFile(clip)]) if (id && !input.paths[id]) throw new Error(`Media is offline for asset ${id}`);
   }
   const width = evenSize(snapshot.width);
   const height = evenSize(snapshot.height);
@@ -1064,6 +1161,9 @@ export async function compileComposition(input: CompileCompositionInput): Promis
   if (soundOnly && sources.length === 0) throw new Error('There is no sound in this timeline to export.');
   const titles = soundOnly ? [] : (snapshot.titles ?? []);
   const spoken = speechWindows(speaking);
+  // Text behind people goes under the lowest track with a cut-out, the whole video through.
+  const cutTrack = tracks.findIndex((track) => track.kind === 'VIDEO' && !track.muted && track.clips.some((clip) => clip.cutout));
+  const overText = new Set(cutTrack < 0 ? [] : tracks.slice(cutTrack).flatMap((track) => track.clips));
   const duckWindows = tracks
     .filter((track) => track.kind === 'VIDEO' && track.role === 'BROLL' && !track.muted)
     // A sticker is not B-roll: nothing has to go quiet for it.
@@ -1128,6 +1228,8 @@ export async function compileComposition(input: CompileCompositionInput): Promis
 
     for (const channel of new Set(sources.flatMap(({ clip }) => (clip.layout ? (screenKey(clip.videoEffects)?.channel ?? []) : []))))
       await fs.writeFile(join(workDir, spillFile(channel)), spillCube(channel), 'utf8');
+    for (const id of new Set(sources.flatMap(({ clip, drawn }) => (drawn ? (backgroundFile(clip) ?? []) : []))))
+      await runFfmpeg(['-y', '-i', input.paths[id]!, '-vf', `format=gbrap,premultiply=inplace=1,format=gbrp,scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1`, '-frames:v', '1', join(workDir, behindFile(id))], { signal });
 
     for (const [index, section] of sections.entries()) {
       const frames = section.endFrame - section.startFrame;
@@ -1140,6 +1242,19 @@ export async function compileComposition(input: CompileCompositionInput): Promis
       ];
       let picture = 'base';
       const sounds = ['[bed]'];
+      /** Read after the sources, so that those keep their numbers. */
+      const masks: string[][] = [];
+      const burn = async (name: string, texts: AssCaptionTrack[]) => {
+        // Relative name plus cwd: no drive colons or quotes from the user's folders to escape inside the graph.
+        if (!fontsReady) {
+          await copyCaptionFonts(join(workDir, 'fonts'), families);
+          fontsReady = true;
+        }
+        await fs.writeFile(join(workDir, `${name}-${index}.ass`), buildAssDocument(texts, { width, height }, measure), 'utf8');
+        filters.push(`[${picture}]ass=${name}-${index}.ass:fontsdir=fonts[${name}]`);
+        picture = name;
+      };
+      const behind = captionTracks([], titles.filter((title) => title.behind), section, rate);
       for (const [i, source] of active.entries()) {
         if (source.drawn) {
           const range = visibleRange({ startFrame: source.startFrame, endFrame: source.pictureEnd }, section);
@@ -1152,7 +1267,17 @@ export async function compileComposition(input: CompileCompositionInput): Promis
           const matrix = lookMatrix(source.clip.look);
           const lut = matrix ? `look-${index}-${i}.cube` : null;
           if (lut) await fs.writeFile(join(workDir, lut), cubeFile(matrix!), 'utf8');
-          filters.push(...pictureChain(i, source, section, canvas, lut, await writeOpacityFiles(workDir, `opacity-${index}`, i, source, section, canvas)));
+          const tones = toneTables(source.clip.look);
+          const tone = tones ? `tone-${index}-${i}.cube` : null;
+          if (tone) await fs.writeFile(join(workDir, tone), toneFile(tones!), 'utf8');
+          let cut: Parameters<typeof pictureChain>[6] = null;
+          if (source.clip.cutout) {
+            const { mask, late } = maskSource(source, resolve(input.paths[source.clip.cutout.maskAssetId]!));
+            cut = { input: active.length + masks.length, source: mask, late };
+            masks.push(sourceArgs(mask, section, rate));
+          }
+          if (behind.length > 0 && overText.has(source.clip)) await burn('behind', behind.splice(0));
+          filters.push(...pictureChain(i, source, section, canvas, { lut, tone }, await writeOpacityFiles(workDir, `opacity-${index}`, i, source, section, canvas), cut));
           const shown = enable(Math.max(range.startFrame, source.startFrame + half), range.endFrame);
           const blend = source.clip.layout ? blendOf(source.clip.blend) : undefined;
           if (blend) {
@@ -1182,17 +1307,9 @@ export async function compileComposition(input: CompileCompositionInput): Promis
           sounds.push(`[a${i}]`);
         }
       }
-      const captions = captionTracks(active, titles, section, rate);
-      if (captions.length > 0) {
-        // Relative name plus cwd: no drive colons or quotes from the user's folders to escape inside the graph.
-        if (!fontsReady) {
-          await copyCaptionFonts(join(workDir, 'fonts'), families);
-          fontsReady = true;
-        }
-        await fs.writeFile(join(workDir, `captions-${index}.ass`), buildAssDocument(captions, { width, height }, measure), 'utf8');
-        filters.push(`[${picture}]ass=captions-${index}.ass:fontsdir=fonts[captioned]`);
-        picture = 'captioned';
-      }
+      if (behind.length > 0) await burn('behind', behind);
+      const captions = captionTracks(active, titles.filter((title) => !title.behind), section, rate);
+      if (captions.length > 0) await burn('captions', captions);
       if (soundOnly) filters.shift();
       else if (still) {
         // Through the colours of the video, so the picture is what a player shows of it. JPG has numbers of its own.
@@ -1209,6 +1326,7 @@ export async function compileComposition(input: CompileCompositionInput): Promis
         [
           '-y',
           ...active.flatMap((source) => sourceArgs(source, section, rate)),
+          ...masks.flat(),
           graphFlag,
           `graph-${index}.txt`,
           ...(soundOnly ? [] : ['-map', '[vout]']),

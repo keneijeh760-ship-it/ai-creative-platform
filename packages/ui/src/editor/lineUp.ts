@@ -7,6 +7,8 @@ const MOST_VIDEOS = 6;
 
 /** Videos on the timeline that a recording may belong to, the nearest first and each file once. */
 export function videosFor(composition: CompositionView, assets: readonly LocalMediaAsset[], recording: ClipView): ClipView[] {
+  // Faster or slower sound cannot fit.
+  if (clipSpeed(recording) !== 1) return [];
   const known = new Map(assets.map((asset) => [asset.id, asset]));
   const apart = (clip: ClipView) => Math.max(0, clipStart(clip) - clipEnd(recording), clipStart(recording) - clipEnd(clip));
   const middle = (clip: ClipView) => Math.abs(clipStart(clip) + clipEnd(clip) - clipStart(recording) - clipEnd(recording));

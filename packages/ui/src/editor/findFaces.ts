@@ -1,5 +1,6 @@
 import { type Face, FACE_PICTURE } from '../../../media-local/src/faces';
-import { type FaceMoment, pickFace, type Region, searchFaces } from '../../../media-local/src/reframe';
+import type { FaceLook } from '../../../media-local/src/hide';
+import { type FaceMoment, pickFace, type Region, searchEveryFace, searchFaces } from '../../../media-local/src/reframe';
 import type { LocalMediaAsset } from '../platform';
 import type { FaceAnswer } from './faces.worker';
 
@@ -20,13 +21,17 @@ function when(target: HTMLElement, event: string, signal: AbortSignal): Promise<
   });
 }
 
-/** Where the face is through a clip. Nothing leaves the computer and nothing about the face is kept. */
-export async function findFaces(
-  asset: LocalMediaAsset,
-  clip: { inPoint: number; seconds: number; speed: number },
-  signal: AbortSignal,
-  onProgress: (share: number) => void,
-): Promise<{ moments: FaceMoment[]; looks: number }> {
+interface Pictures {
+  size: { width: number; height: number };
+  /** Of a video. */
+  duration: number;
+  /** Shows the picture of this second of the file. */
+  seek(second: number): Promise<void>;
+  look(region: Region): Promise<Face[]>;
+}
+
+/** Opens a file and the face finder, and closes both when `work` is over. Nothing leaves the computer. */
+async function withPictures<T>(asset: LocalMediaAsset, signal: AbortSignal, work: (pictures: Pictures) => Promise<T>): Promise<T> {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = FACE_PICTURE;
   const pen = canvas.getContext('2d', { willReadFrequently: true })!;
@@ -66,33 +71,54 @@ export async function findFaces(
       size = { width: image.naturalWidth, height: image.naturalHeight };
     }
     let asked = 0;
-    const look = (region: Region): Promise<Face[]> => {
-      signal.throwIfAborted();
-      pen.fillStyle = '#000';
-      pen.fillRect(0, 0, FACE_PICTURE, FACE_PICTURE);
-      const zoom = FACE_PICTURE / region.size;
-      pen.drawImage(picture, -region.x * zoom, -region.y * zoom, size.width * zoom, size.height * zoom);
-      const { data } = pen.getImageData(0, 0, FACE_PICTURE, FACE_PICTURE);
-      return new Promise((resolve, reject) => {
-        waiting.set(++asked, { resolve, reject });
-        worker.postMessage({ id: asked, pixels: data });
-      });
-    };
-    const looks = !video || clip.speed === 0 ? 1 : Math.min(MOST_LOOKS, Math.max(2, Math.ceil(clip.seconds * LOOKS_PER_SECOND)));
+    return await work({
+      size,
+      duration: video?.duration ?? 0,
+      async seek(second) {
+        signal.throwIfAborted();
+        if (!video) return;
+        const wanted = Math.min(second, Math.max(0, video.duration - 0.05));
+        if (Math.abs(video.currentTime - wanted) <= 0.001) return;
+        const there = when(video, 'seeked', signal);
+        video.currentTime = wanted;
+        await there;
+      },
+      look(region) {
+        signal.throwIfAborted();
+        pen.fillStyle = '#000';
+        pen.fillRect(0, 0, FACE_PICTURE, FACE_PICTURE);
+        const zoom = FACE_PICTURE / region.size;
+        pen.drawImage(picture, -region.x * zoom, -region.y * zoom, size.width * zoom, size.height * zoom);
+        const { data } = pen.getImageData(0, 0, FACE_PICTURE, FACE_PICTURE);
+        return new Promise((resolve, reject) => {
+          waiting.set(++asked, { resolve, reject });
+          worker.postMessage({ id: asked, pixels: data });
+        });
+      },
+    });
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+    worker.terminate();
+    video?.removeAttribute('src');
+    video?.load();
+  }
+}
+
+/** Where the face is through a clip. Nothing about the face is kept. */
+export function findFaces(
+  asset: LocalMediaAsset,
+  clip: { inPoint: number; seconds: number; speed: number },
+  signal: AbortSignal,
+  onProgress: (share: number) => void,
+): Promise<{ moments: FaceMoment[]; looks: number }> {
+  return withPictures(asset, signal, async ({ size, seek, look }) => {
+    const looks = asset.kind === 'IMAGE' || clip.speed === 0 ? 1 : Math.min(MOST_LOOKS, Math.max(2, Math.ceil(clip.seconds * LOOKS_PER_SECOND)));
     const moments: FaceMoment[] = [];
     let last: Face | null = null;
     let deep = DEEP_LOOKS;
     for (let i = 0; i < looks; i++) {
-      signal.throwIfAborted();
       const at = looks === 1 ? 0 : (i * Math.max(0, clip.seconds - 0.05)) / (looks - 1);
-      if (video) {
-        const wanted = Math.min(clip.inPoint + at * clip.speed, Math.max(0, video.duration - 0.05));
-        if (Math.abs(video.currentTime - wanted) > 0.001) {
-          const there = when(video, 'seeked', signal);
-          video.currentTime = wanted;
-          await there;
-        }
-      }
+      await seek(clip.inPoint + at * clip.speed);
       const faces = await searchFaces(look, size, last, deep > 0 || last !== null);
       const face = pickFace(faces, last);
       if (face) {
@@ -102,10 +128,37 @@ export async function findFaces(
       onProgress((i + 1) / looks);
     }
     return { moments, looks };
-  } finally {
-    signal.removeEventListener('abort', onAbort);
-    worker.terminate();
-    video?.removeAttribute('src');
-    video?.load();
-  }
+  });
+}
+
+/** Often enough that a face cannot get far between two looks. */
+const COVER_LOOKS_PER_SECOND = 6;
+const MOST_COVER_LOOKS = 1200;
+/** Looking for small faces takes long, so it is done once a second, and whenever a face was just lost. */
+const DEEP_EVERY = 6;
+/** Also a little before and after the clip, for transitions and small trims. */
+const SPARE_SECONDS = 1;
+
+/** Every face from one second of a file to another, to cover them. */
+export function findEveryFace(asset: LocalMediaAsset, from: number, to: number, signal: AbortSignal, onProgress: (share: number) => void): Promise<FaceLook[]> {
+  return withPictures(asset, signal, async ({ size, duration, seek, look }) => {
+    const still = asset.kind === 'IMAGE';
+    const start = still ? 0 : Math.max(0, from - SPARE_SECONDS);
+    const end = still ? 0 : Math.max(start, Math.min(to + SPARE_SECONDS, duration));
+    const count = still ? 1 : Math.max(2, Math.ceil((end - start) * COVER_LOOKS_PER_SECOND) + 1);
+    if (count > MOST_COVER_LOOKS) throw new Error('This clip is too long to look through in one go. Split it into parts of less than three minutes, and cover the faces in each part.');
+    const looks: FaceLook[] = [];
+    let last: Face[] = [];
+    let lost = false;
+    for (let i = 0; i < count; i++) {
+      const at = count === 1 ? start : start + (i * (end - start)) / (count - 1);
+      await seek(at);
+      const faces = await searchEveryFace(look, size, last, lost || i % DEEP_EVERY === 0);
+      lost = faces.length < last.length;
+      last = faces;
+      looks.push({ at, faces });
+      onProgress((i + 1) / count);
+    }
+    return looks;
+  });
 }
