@@ -227,3 +227,24 @@ describe('time', () => {
     for (const px of [1, 8, 48, 120, 600]) expect(rulerSteps(px, 30).major * px).toBeGreaterThanOrEqual(84);
   });
 });
+
+describe('a copy without noise', () => {
+  const assets = [
+    { id: 'video', kind: 'VIDEO', bindingStatus: 'available' },
+    { id: 'clean', kind: 'AUDIO', bindingStatus: 'available' },
+  ] as LocalMediaAsset[];
+  const effects: ClipEffects = { audio: { cleanAssetId: 'clean', gainDb: -6 } };
+
+  it('plays instead of the sound of the clip, at the same moments', () => {
+    const { entries } = planPlayback(composition(track('v', 'VIDEO', 0, [clip('a', 1, 2, { effects, inPoint: time(0.5) })])), assets);
+    expect(entries.filter((entry) => entry.hasSound).map((entry) => [entry.clip.assetId, entry.start, entry.inPoint, entry.soundOf])).toEqual([['clean', 1, 0.5, 'a']]);
+    expect(entries.filter((entry) => entry.hasPicture).map((entry) => entry.clip.assetId)).toEqual(['video']);
+    expect(normaliseEffects(effects)).toEqual(effects);
+  });
+
+  it('replaces the clip on a sound track, and is silent when its file is gone', () => {
+    const sound = composition(track('a', 'AUDIO', 0, [clip('a', 0, 2, { effects })]));
+    expect(planPlayback(sound, assets).entries.map((entry) => [entry.clip.assetId, entry.hasSound])).toEqual([['clean', true]]);
+    expect(planPlayback(sound, assets.slice(0, 1)).entries.map((entry) => entry.hasSound)).toEqual([false]);
+  });
+});

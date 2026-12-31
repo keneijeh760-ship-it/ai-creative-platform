@@ -1,4 +1,4 @@
-import type { ProjectDetailView, WorkspaceMode } from '@acp/contracts';
+import { type ProjectDetailView, TimelineEditAction, type WorkspaceMode } from '@acp/contracts';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Badge, Button, MockBadge, Notice } from '../../../components/primitives';
 import type { ProjectCommands } from '../../../hooks/useProjectCommands';
@@ -106,7 +106,8 @@ export function AgentTab({
     });
     const saved = await commands.run<'PersistLocalEditProposal', { agentRunId: string }>('PersistLocalEditProposal', {
       instruction: body,
-      proposal: { rationaleSummary: proposal.rationaleSummary, actions: proposal.actions },
+      // The cloud takes its own kinds of edits only.
+      proposal: { rationaleSummary: proposal.rationaleSummary, actions: TimelineEditAction.array().parse(proposal.actions) },
       toolTrace: proposal.toolTrace,
       director: {
         mode: proposal.directorMode,

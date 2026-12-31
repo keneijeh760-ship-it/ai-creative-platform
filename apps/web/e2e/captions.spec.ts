@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { addCaptions, addToTimeline, createProject, importFiles, makeCountedVideo, openEditor, timeline, workFolder } from './support';
@@ -10,7 +10,6 @@ test('captions a project already has can be corrected and saved as an SRT file',
   await importFiles(page, [await makeCountedVideo(join(dir, 'talk.mp4'), 4)]);
   await addToTimeline(page, 'talk.mp4');
   await expect(timeline(page).getByText('1 clip', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Captions', exact: true })).toHaveCount(0);
   await expect(page.getByText(/Saved in this browser/)).toBeVisible();
   await addCaptions(page, [
     { startSeconds: 0, endSeconds: 1, text: 'Save mobile data' },
@@ -70,4 +69,27 @@ test('captions a project already has can be corrected and saved as an SRT file',
   await expect(text(3)).toHaveValue('Thank you');
   await panel.getByRole('button', { name: 'Close captions' }).click();
   await expect(page.getByRole('region', { name: 'Inspector', exact: true })).toBeVisible();
+});
+
+test('a caption file is opened in the browser, shown on the clip and undone in one step', async ({ page }) => {
+  const dir = await workFolder();
+  await openEditor(page);
+  await createProject(page, 'Opened words');
+  await importFiles(page, [await makeCountedVideo(join(dir, 'talk.mp4'), 4)]);
+  await addToTimeline(page, 'talk.mp4');
+  await page.getByRole('button', { name: 'Captions', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Captions', exact: true });
+  await expect(panel.getByRole('button', { name: 'Make captions' })).toHaveCount(0);
+
+  const srt = '1\r\n00:00:00,000 --> 00:00:01,000\r\nẸ káàbọ̀\r\n\r\n2\r\n00:00:01,000 --> 00:00:03,000\r\nOnly ₦500\r\n';
+  await writeFile(join(dir, 'words.srt'), srt);
+  const chooser = page.waitForEvent('filechooser');
+  await panel.getByRole('button', { name: 'Open SRT file' }).click();
+  await (await chooser).setFiles(join(dir, 'words.srt'));
+  await expect(panel.getByRole('heading', { name: '2 captions' })).toBeVisible();
+  await panel.getByRole('button', { name: /^Go to caption 2,/ }).click();
+  await expect(page.locator('.ed-caption')).toHaveText('Only ₦500');
+
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(panel.getByRole('textbox', { name: 'Text of caption 1', exact: true })).toHaveCount(0);
 });

@@ -1,16 +1,23 @@
 import {
   ClipCaptions,
   ClipEffects,
+  ClipGroup,
+  clipSpeed,
   rationalSeconds,
+  TextTitles,
+  TimelineMarkers,
+  type ClipKeyframe,
   type ClipView,
+  type CompositionView,
   type RationalTime,
   type TrackKind,
   type TrackRole,
   type TrackView,
 } from '@acp/contracts';
+import { cutPart, keyframeAt, retimePart, splitPoints } from '@acp/media-local';
 import { LocalProjectError } from './local-projects';
 import type { LocalLinkGroup, LocalProjectContent } from './local-project-content';
-import { ZERO, addRational, compareRational, subtractRational } from './local-rational';
+import { ZERO, addRational, compareRational, subtractRational, toSourceTime, toTimelineTime } from './local-rational';
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_TRACK_NAME = 80;
@@ -151,8 +158,14 @@ export interface LocalSetTrackStatePayload {
 export function parseStoredEffects(value: unknown): ClipEffects | null {
   if (value == null) return null;
   const parsed = ClipEffects.safeParse(value);
-  if (!parsed.success) throw new LocalProjectError('This local project content is corrupt and was left unchanged.', 'CORRUPT');
-  return parsed.data;
+  if (parsed.success) return parsed.data;
+  const newer = parsed.error.issues.some((issue) => issue.code === 'unrecognized_keys');
+  throw new LocalProjectError(
+    newer
+      ? 'This project was made in a newer version of ClipAide, and was left unchanged. Update ClipAide to open it.'
+      : 'This local project content is corrupt and was left unchanged.',
+    'CORRUPT',
+  );
 }
 
 export function parseSetClipEffectsPayload(value: unknown): LocalSetClipEffectsPayload {
@@ -178,6 +191,12 @@ export function parseSetTrackStatePayload(value: unknown): LocalSetTrackStatePay
   return payload;
 }
 
+/** The speed belongs to the length and the file of the clip, so other settings never change it. */
+function keepSpeed(effects: ClipEffects | null, { speed, retimed }: Pick<ClipEffects, 'speed' | 'retimed'> = {}): ClipEffects | null {
+  const { speed: _speed, retimed: _retimed, ...rest } = effects ?? {};
+  return compactEffects({ ...rest, ...(speed === undefined ? {} : { speed }), ...(retimed ? { retimed } : {}) });
+}
+
 /** Applies to this clip only. Linked partners keep their own look and level. */
 export function applySetClipEffects(
   current: LocalProjectContent,
@@ -187,7 +206,7 @@ export function applySetClipEffects(
   if (!found) throw new LocalProjectError('That clip was not found.', 'NOT_FOUND');
   if (found.track.locked) throw new LocalProjectError('That track is locked', 'INVALID_INPUT');
   return {
-    content: { ...replaceClipInContent(current, { ...found.clip, effects: payload.effects }), revision: current.revision + 1 },
+    content: { ...replaceClipInContent(current, { ...found.clip, effects: keepSpeed(payload.effects, found.clip.effects ?? undefined) }), revision: current.revision + 1 },
     inverse: { type: 'SetClipEffects', payload: { clipId: found.clip.id, effects: found.clip.effects } },
   };
 }
@@ -236,29 +255,86 @@ export function applySetTrackState(
   };
 }
 
-/** Caption cues are relative to the clip start, so a split divides them. A cue across the cut shows on both sides. */
+/** What belongs to the start of a clip stays on the left half of a split, and what belongs to its end on the right half. */
 export function splitEffects(effects: ClipEffects | null, leftDuration: RationalTime): { left: ClipEffects | null; right: ClipEffects | null } {
-  if (!effects?.captions) return { left: effects, right: effects };
+  const halves = splitTimed(effects, leftDuration);
+  const without = (half: ClipEffects | null, ends: 'fadeInSeconds' | 'fadeOutSeconds'): ClipEffects | null => {
+    if (!half) return null;
+    const next = { ...half };
+    delete next[ends];
+    if (ends === 'fadeInSeconds') delete next.transitionIn;
+    if (next.moves) {
+      const { [ends === 'fadeInSeconds' ? 'in' : 'out']: _end, ...moves } = next.moves;
+      if (Object.keys(moves).length > 0) next.moves = moves;
+      else delete next.moves;
+    }
+    if (next.audio) {
+      const audio = { ...next.audio };
+      delete audio[ends];
+      if (Object.keys(audio).length > 0) next.audio = audio;
+      else delete next.audio;
+    }
+    return compactEffects(next);
+  };
+  return { left: without(halves.left, 'fadeOutSeconds'), right: without(halves.right, 'fadeInSeconds') };
+}
+
+/** Captions and keyframes are relative to the clip start, so a split divides them. See `cutPart` for a caption across the cut. */
+export function splitTimed(effects: ClipEffects | null, leftDuration: RationalTime): { left: ClipEffects | null; right: ClipEffects | null } {
+  if (!effects?.captions && !effects?.keyframes && !effects?.audio?.points) return { left: effects, right: effects };
   const at = leftDuration.numerator / leftDuration.denominator;
-  const { captions, ...rest } = effects;
-  const withCues = (cues: typeof captions.cues): ClipEffects | null =>
-    compactEffects(cues.length > 0 ? { ...rest, captions: { ...captions, cues } } : rest);
+  if (effects.audio?.points) {
+    const { points, ...audio } = effects.audio;
+    const volume = splitPoints(points, at);
+    const { audio: _audio, ...others } = effects;
+    const halves = splitTimed(compactEffects(others), leftDuration);
+    return { left: { ...halves.left, audio: { ...audio, points: volume.left } }, right: { ...halves.right, audio: { ...audio, points: volume.right } } };
+  }
+  const { captions, keyframes, ...rest } = effects;
+  type Cues = NonNullable<typeof captions>['cues'];
+  const half = (cues: Cues, keys: ClipKeyframe[]): ClipEffects | null =>
+    compactEffects({ ...rest, ...(captions && cues.length > 0 ? { captions: { ...captions, cues } } : {}), ...(keys.length > 0 ? { keyframes: keys } : {}) });
+  const cues = captions?.cues ?? [];
+  const keys = keyframes ?? [];
+  // A key at the cut itself keeps the movement the same on both sides.
+  const cut = keys.length > 0 ? [{ ...keyframeAt(keys, at), at }] : [];
+  const later = [...(at > 0 ? cut : []), ...keys.filter((key) => key.at > at)].slice(0, MAX_KEYFRAMES);
   return {
-    left: withCues(captions.cues.filter((cue) => cue.startSeconds < at).map((cue) => ({ ...cue, endSeconds: Math.min(cue.endSeconds, at) }))),
-    right: withCues(
-      captions.cues
-        .filter((cue) => cue.endSeconds > at)
-        .map((cue) => ({ ...cue, startSeconds: Math.max(0, cue.startSeconds - at), endSeconds: cue.endSeconds - at })),
+    left: half(
+      cues.flatMap((cue) => cutPart(cue, at).before ?? []),
+      [...keys.filter((key) => key.at < at).slice(0, MAX_KEYFRAMES - 1), ...cut],
+    ),
+    right: half(
+      cues.flatMap((cue) => cutPart(cue, at).after ?? []).map((cue) => retimePart(cue, 1, -at)),
+      later.map((key) => ({ ...key, at: key.at - at })),
     ),
   };
 }
 
-/** Keeps captions on their words when the start of a clip moves inside its source. */
-export function shiftCaptions(effects: ClipEffects | null, by: RationalTime): ClipEffects | null {
-  return effects?.captions && by.numerator !== 0 ? splitEffects(effects, by).right : effects;
+const MAX_KEYFRAMES = 60;
+
+/** Stretches what is timed inside a clip along with the clip. */
+export function retimeEffects(effects: ClipEffects | null, by: number): ClipEffects | null {
+  if (!effects) return null;
+  const { captions, keyframes, audio } = effects;
+  return {
+    ...effects,
+    ...(captions ? { captions: { ...captions, cues: captions.cues.map((cue) => retimePart(cue, by)) } } : {}),
+    ...(keyframes ? { keyframes: keyframes.map((key) => ({ ...key, at: key.at * by })) } : {}),
+    ...(audio?.points ? { audio: { ...audio, points: audio.points.map((point) => ({ ...point, at: point.at * by })) } } : {}),
+  };
 }
 
-function compactEffects(effects: ClipEffects): ClipEffects | null {
+/** Keeps captions on their words, and keyframes on their moments, when the start of a clip moves inside its source. */
+export function shiftTimed(clip: ClipView, inPoint: RationalTime): ClipEffects | null {
+  const by = subtractRational(inPoint, clip.inPoint);
+  const speed = clipSpeed(clip);
+  const { effects } = clip;
+  if (by.numerator === 0 || speed === 0 || (!effects?.captions && !effects?.keyframes && !effects?.audio?.points)) return effects;
+  return splitTimed(effects, toTimelineTime(by, speed)).right;
+}
+
+export function compactEffects(effects: ClipEffects): ClipEffects | null {
   return Object.values(effects).some((value) => value !== undefined) ? effects : null;
 }
 
@@ -441,7 +517,7 @@ export interface LinkedSplitReplayIds {
 
 /**
  * Linked clips stay synchronised by timeline-to-source mapping:
- * sourceTime(t) = inPoint + (t - start). A trim may change a partner only
+ * sourceTime(t) = inPoint + (t - start) * speed. A trim may change a partner only
  * inside the timeline range actually removed or extended by the primary edit.
  * Partner media outside that range is left unchanged. If preserving that
  * invariant would require cutting a partner interior, the trim is rejected.
@@ -464,7 +540,12 @@ export function applyLinkedTrim(
   const oldEnd = addRational(found.clip.start, found.clip.duration);
   const newStart = trimmed.start;
   const newEnd = addRational(trimmed.start, trimmed.duration);
-  const slip = subtractRational(subtractRational(trimmed.inPoint, trimmed.start), subtractRational(found.clip.inPoint, found.clip.start));
+  /** How much later in the source a moment of the timeline now is, counted in timeline time. */
+  const speed = clipSpeed(found.clip);
+  const slip =
+    speed === 0
+      ? ZERO
+      : subtractRational(toTimelineTime(subtractRational(trimmed.inPoint, found.clip.inPoint), speed), subtractRational(trimmed.start, found.clip.start));
   let next = nextPrimary;
   for (const clipId of group.clipIds) {
     if (clipId === payload.clipId) continue;
@@ -475,7 +556,7 @@ export function applyLinkedTrim(
     if (compareRational(updated.start, ZERO) < 0 || compareRational(updated.duration, ZERO) <= 0 || compareRational(updated.inPoint, ZERO) < 0) {
       throw new LocalProjectError('Linked trim would break synchronisation or source boundaries.', 'INVALID_INPUT');
     }
-    assertSourceBounds(current, updated.assetId, updated.inPoint, updated.duration);
+    assertSourceBounds(current, updated.assetId, updated.inPoint, toSourceTime(updated.duration, clipSpeed(updated)));
     next = replaceClipInContent(next, updated);
   }
   return { content: { ...next, revision: current.revision + 1, linkGroups: current.linkGroups }, inverse: restoreInverse(current) };
@@ -583,12 +664,15 @@ export function restoreTimeline(current: LocalProjectContent, payload: unknown):
   const tracks = record.tracks.map(parseTrackSnapshot);
   const clipIds = new Set(tracks.flatMap((track) => track.clips.map((clip) => clip.id)));
   const linkGroups = parseLinkGroups(record.linkGroups ?? [], clipIds);
-  return {
+  const restored = {
     ...current,
     revision: current.revision + 1,
     composition: { ...current.composition, tracks },
     linkGroups,
   };
+  // Only an edit of the text records what the text was.
+  const withText = record.titles === undefined ? restored : withTitles(restored, TextTitles.parse(record.titles));
+  return record.markers === undefined ? withText : withMarkers(withText, TimelineMarkers.parse(record.markers));
 }
 
 export function syncLinkedClipIds(content: LocalProjectContent): LocalProjectContent {
@@ -609,6 +693,29 @@ export function syncLinkedClipIds(content: LocalProjectContent): LocalProjectCon
       })),
     },
   };
+}
+
+export function withTitles(content: LocalProjectContent, titles: CompositionView['titles']): LocalProjectContent {
+  const composition = { ...content.composition };
+  // A project without text is stored as it always was, so older versions can still open it.
+  if (titles?.length) composition.titles = titles;
+  else delete composition.titles;
+  return { ...content, composition };
+}
+
+export function withMarkers(content: LocalProjectContent, markers: CompositionView['markers']): LocalProjectContent {
+  const composition = { ...content.composition };
+  if (markers?.length) composition.markers = [...markers].sort((a, b) => a.atSeconds - b.atSeconds);
+  else delete composition.markers;
+  return { ...content, composition };
+}
+
+/** The group is only there when the clip is in one, so projects without groups are stored as they always were. */
+export function parseGroup(value: unknown): Pick<ClipView, 'group'> {
+  if (value === undefined) return {};
+  const parsed = ClipGroup.safeParse(value);
+  if (!parsed.success) throw new LocalProjectError('This local project content is corrupt and was left unchanged.', 'CORRUPT');
+  return { group: parsed.data };
 }
 
 export function restoreInverse(current: LocalProjectContent): Record<string, unknown> {
@@ -702,6 +809,7 @@ function trimLinkedPartner(
   let duration = clip.duration;
   let inPoint = clip.inPoint;
   let outPoint = clip.outPoint;
+  const speed = clipSpeed(clip);
   const originalEnd = addRational(clip.start, clip.duration);
   let changed = false;
 
@@ -711,7 +819,7 @@ function trimLinkedPartner(
     }
     if (compareRational(start, newStart) < 0) {
       const delta = subtractRational(newStart, start);
-      inPoint = addRational(inPoint, delta);
+      inPoint = addRational(inPoint, toSourceTime(delta, speed));
       duration = subtractRational(originalEnd, newStart);
       start = newStart;
       changed = true;
@@ -719,7 +827,7 @@ function trimLinkedPartner(
   } else if (compareRational(newStart, oldStart) < 0 && compareRational(clip.start, oldStart) === 0) {
     const delta = subtractRational(oldStart, newStart);
     start = newStart;
-    inPoint = subtractRational(inPoint, delta);
+    inPoint = subtractRational(inPoint, toSourceTime(delta, speed));
     duration = addRational(duration, delta);
     changed = true;
   } else if (compareRational(newStart, oldStart) < 0 && compareRational(clip.start, oldStart) < 0 && compareRational(originalEnd, oldStart) > 0) {
@@ -746,25 +854,34 @@ function trimLinkedPartner(
   }
 
   if (compareRational(slip, ZERO) !== 0) {
-    inPoint = addRational(inPoint, slip);
+    inPoint = addRational(inPoint, toSourceTime(slip, speed));
     changed = true;
   }
   if (!changed) return clip;
   if (outPoint != null || compareRational(slip, ZERO) !== 0 || compareRational(duration, clip.duration) !== 0 || compareRational(inPoint, clip.inPoint) !== 0) {
-    outPoint = outPoint == null && compareRational(slip, ZERO) === 0 ? null : addRational(inPoint, duration);
+    outPoint = outPoint == null && compareRational(slip, ZERO) === 0 ? null : sourceEndOf(inPoint, duration, speed);
   }
-  return { ...clip, start, duration, inPoint, outPoint, effects: shiftCaptions(clip.effects, subtractRational(inPoint, clip.inPoint)) };
+  return { ...clip, start, duration, inPoint, outPoint, effects: shiftTimed(clip, inPoint) };
 }
 
 function overlaps(start: RationalTime, end: RationalTime, rangeStart: RationalTime, rangeEnd: RationalTime): boolean {
   return compareRational(start, rangeEnd) < 0 && compareRational(rangeStart, end) < 0;
 }
 
+/** Null for a held frame, which has no end in its source. */
+export function sourceEndOf(inPoint: RationalTime, duration: RationalTime, speed: number): RationalTime | null {
+  return speed === 0 ? null : addRational(inPoint, toSourceTime(duration, speed));
+}
+
+/** The editor sends lengths in small steps, and at another speed the end of the source rarely falls on one. */
+const ROUNDING: RationalTime = { numerator: 1, denominator: 5000 };
+
+/** `length` is source time. */
 export function assertSourceBounds(
   current: LocalProjectContent,
   assetId: string,
   inPoint: RationalTime,
-  duration: RationalTime,
+  length: RationalTime,
   outPoint: RationalTime | null = null,
   message = 'Trim exceeds the source media boundaries.',
 ): void {
@@ -773,8 +890,8 @@ export function assertSourceBounds(
   // Stills can be held for any length, whatever single-frame duration a probe reports for them.
   if (asset.kind === 'IMAGE' || asset.durationSeconds == null || !(asset.durationSeconds > 0)) return;
   const mediaEnd = rationalSeconds(asset.durationSeconds);
-  const sourceEnd = outPoint ?? addRational(inPoint, duration);
-  if (compareRational(inPoint, mediaEnd) > 0 || compareRational(sourceEnd, mediaEnd) > 0) {
+  const sourceEnd = outPoint ?? addRational(inPoint, length);
+  if (compareRational(inPoint, mediaEnd) > 0 || compareRational(subtractRational(sourceEnd, ROUNDING), mediaEnd) > 0) {
     throw new LocalProjectError(message, 'INVALID_INPUT');
   }
 }
@@ -812,6 +929,7 @@ function parseClipSnapshot(value: unknown): ClipView {
     outPoint: record.outPoint == null ? null : parseRational(record.outPoint),
     label: typeof record.label === 'string' ? record.label : null,
     effects: parseStoredEffects(record.effects),
+    ...parseGroup(record.group),
   };
 }
 

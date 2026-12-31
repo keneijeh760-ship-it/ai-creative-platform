@@ -19,8 +19,12 @@ import {
 import { cleanIpcErrorMessage } from '../shared/ipc-error';
 import { createAgentBridge } from './agent-bridge';
 import { createCaptionBridge } from './caption-bridge';
-import { createAppInfoBridge, createSpeechBridge } from './setup-bridge';
+import { createCutoutBridge } from './cutout-bridge';
+import { createRecordingBridge } from './recording-bridge';
+import { createAppInfoBridge, createSpeechBridge, createSplitBridge } from './setup-bridge';
 import { createLicenceBridge } from './licence-bridge';
+import { createPostingBridge } from './posting-bridge';
+import { createProjectBridge } from './project-bridge';
 import { parseAddClipInput, parseConfirmFlag, parseLocalAddClipResult, parseLocalAssetId, parseLocalCheckpointResult, parseLocalEditInput, parseLocalHistoryView, parseLocalProjectContentView } from '../shared/local-content-view';
 import { parseLocalProjectId, parseLocalProjectList, parseLocalProjectName, parseLocalProjectView } from '../shared/local-project-view';
 
@@ -39,9 +43,14 @@ const bridge: DesktopBridge = {
   config,
   agents: createAgentBridge(invoke),
   captions: createCaptionBridge(invoke),
+  recording: createRecordingBridge(invoke),
+  cutouts: createCutoutBridge(invoke),
   speech: process.platform === 'win32' ? createSpeechBridge(invoke) : null,
+  splitting: createSplitBridge(invoke),
   appInfo: createAppInfoBridge(invoke),
   licence: createLicenceBridge(invoke),
+  posting: createPostingBridge(invoke),
+  projectTools: createProjectBridge(invoke),
   getRefreshToken: () => invoke(IPC.sessionGet) as Promise<string | null>,
   setRefreshToken: (token) => invoke(IPC.sessionSet, token) as Promise<void>,
   clearRefreshToken: () => invoke(IPC.sessionClear) as Promise<void>,
@@ -59,15 +68,15 @@ const bridge: DesktopBridge = {
     invoke(IPC.localEditCompile, projectId, proposalId) as Promise<{ previewUrl: string }>,
   exportLocalPreview: (projectId, proposalId) =>
     invoke(IPC.localEditExport, projectId, proposalId) as Promise<{ saved: boolean; path: string | null }>,
-  renderLocalComposition: (projectId, revision, composition) =>
-    invoke(IPC.localRenderStart, projectId, revision, composition) as Promise<LocalRenderJobView>,
+  renderLocalComposition: (projectId, revision, composition, options) =>
+    invoke(IPC.localRenderStart, projectId, revision, composition, options) as Promise<LocalRenderJobView>,
   getLocalRenderJob: (jobId) => invoke(IPC.localRenderGet, jobId) as Promise<LocalRenderJobView | null>,
   cancelLocalRender: (jobId) => invoke(IPC.localRenderCancel, jobId) as Promise<void>,
   exportLocalRender: (jobId) =>
     invoke(IPC.localRenderExport, jobId) as Promise<{ saved: boolean; path: string | null }>,
   listLocalProjects: async () => parseLocalProjectList(await invoke(IPC.localProjectsList)) as LocalProjectList,
-  createLocalProject: async (name, shape) =>
-    parseLocalProjectView(await invoke(IPC.localProjectsCreate, parseLocalProjectName(name), shape)) as LocalProjectManifest,
+  createLocalProject: async (name, format) =>
+    parseLocalProjectView(await invoke(IPC.localProjectsCreate, parseLocalProjectName(name), format)) as LocalProjectManifest,
   renameLocalProject: async (projectId, name) =>
     parseLocalProjectView(
       await invoke(IPC.localProjectsRename, parseLocalProjectId(projectId), parseLocalProjectName(name)),
@@ -80,6 +89,9 @@ const bridge: DesktopBridge = {
     invoke(IPC.localProjectMediaImport, parseLocalProjectId(projectId)) as Promise<LocalMediaAsset[]>,
   addLocalSound: async (projectId, soundId) =>
     invoke(IPC.localProjectSoundAdd, parseLocalProjectId(projectId), soundId) as Promise<LocalMediaAsset>,
+  readMusic: (id) => invoke(IPC.musicRead, id) as Promise<Uint8Array<ArrayBuffer>>,
+  addLocalRecording: async (projectId, recording) =>
+    invoke(IPC.localProjectRecordingAdd, parseLocalProjectId(projectId), recording) as Promise<LocalMediaAsset>,
   addLocalClip: async (projectId, payload) =>
     parseLocalAddClipResult(
       await invoke(IPC.localProjectAddClip, parseLocalProjectId(projectId), parseAddClipInput(payload)),
@@ -151,6 +163,10 @@ const bridge: DesktopBridge = {
     parseLocalProjectContentView(
       await invoke(IPC.localProjectSetTrackState, parseLocalProjectId(projectId), parseLocalEditInput(payload, 'SetTrackState')),
     ) as LocalProjectContentView,
+  setLocalVisuals: async (projectId, payload) =>
+    parseLocalProjectContentView(
+      await invoke(IPC.localProjectSetVisuals, parseLocalProjectId(projectId), parseLocalEditInput(payload, 'SetVisuals')),
+    ) as LocalProjectContentView,
   setLocalFrame: async (projectId, payload) =>
     parseLocalProjectContentView(
       await invoke(IPC.localProjectSetFrame, parseLocalProjectId(projectId), parseLocalEditInput(payload, 'SetFrame')),
@@ -163,6 +179,14 @@ const bridge: DesktopBridge = {
   cancelLocalEditAgent: (projectId) => invoke(IPC.localEditCancel, projectId) as Promise<void>,
   getLocalWaveform: (projectId, assetId) =>
     invoke(IPC.localMediaWaveform, projectId, assetId) as Promise<LocalWaveformView | null>,
+  retimeLocalMedia: (projectId, input) => invoke(IPC.localMediaRetime, projectId, input) as Promise<LocalMediaAsset>,
+  cleanLocalSound: (projectId, assetId, settings) => invoke(IPC.localMediaClean, projectId, assetId, settings) as Promise<LocalMediaAsset>,
+  measureLocalSound: (projectId, parts) => invoke(IPC.localMediaMeasure, projectId, parts) as ReturnType<DesktopBridge['measureLocalSound']>,
+  matchLocalSound: (projectId, assetId, otherId, near) => invoke(IPC.localMediaMatch, projectId, assetId, otherId, near) as Promise<number | null>,
+  findLocalPauses: (projectId, assetId) => invoke(IPC.localMediaPauses, projectId, assetId) as ReturnType<DesktopBridge['findLocalPauses']>,
+  smoothCopies: (projectId, on) => invoke(IPC.localMediaCopies, projectId, on) as ReturnType<DesktopBridge['smoothCopies']>,
+  findLocalBeats: (projectId, assetId) =>
+    invoke(IPC.localMediaBeats, projectId, assetId) as Promise<{ times: number[]; perMinute: number } | null>,
 };
 
 contextBridge.exposeInMainWorld('acp', bridge);

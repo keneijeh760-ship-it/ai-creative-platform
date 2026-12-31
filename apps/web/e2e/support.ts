@@ -44,9 +44,9 @@ export async function readCounters(path: string): Promise<number[]> {
   });
 }
 
-/** A still as small RGB pixels, without the bottom part where captions go. */
-export async function readPixels(path: string): Promise<Buffer> {
-  const { stdout } = await run('ffmpeg', ['-v', 'error', '-i', path, '-vf', 'scale=320:180:flags=area,crop=320:130:0:0,format=rgb24', '-f', 'rawvideo', '-'], {
+/** A still as small RGB pixels, without the bottom part where captions go unless `whole` is set. */
+export async function readPixels(path: string, whole = false): Promise<Buffer> {
+  const { stdout } = await run('ffmpeg', ['-v', 'error', '-i', path, '-vf', `scale=320:180:flags=area,crop=320:${whole ? 180 : 130}:0:0,format=rgb24`, '-f', 'rawvideo', '-'], {
     encoding: 'buffer',
     maxBuffer: 1 << 26,
   });
@@ -105,7 +105,7 @@ export async function openEditor(page: Page): Promise<void> {
 
 export async function createProject(page: Page, name: string): Promise<void> {
   await page.getByRole('button', { name: /local project$/i }).first().click();
-  await page.getByLabel('Name').fill(name);
+  await page.getByRole('textbox', { name: 'Name' }).fill(name);
   await page.getByRole('button', { name: 'Create local project' }).click();
   await expect(timeline(page)).toBeVisible();
 }
@@ -142,6 +142,15 @@ export async function addCaptions(
   page: Page,
   cues = [{ startSeconds: 0, endSeconds: 2, text: 'Caption in the export' }],
 ): Promise<void> {
+  await changeSaved(page, { cues });
+}
+
+/** Many texts are quicker to put in the saved project than to make by hand. */
+export async function changeSaved(
+  page: Page,
+  /** `clips` are in the order they were added. `track` moves one to another picture track, counted from the first. */
+  change: { cues?: unknown[]; titles?: unknown[]; clips?: { track?: number; startSeconds: number; effects?: unknown }[] },
+): Promise<void> {
   await page.evaluate(async (stored) => {
     const database = await new Promise<IDBDatabase>((done, fail) => {
       const request = indexedDB.open('clipaide');
@@ -159,12 +168,32 @@ export async function addCaptions(
             const file = (read.target as IDBRequest<{ data: string; mtimeMs: number }>).result;
             const content = JSON.parse(file.data);
             const clip = content.composition.tracks[0].clips[0];
-            clip.effects = { ...clip.effects, captions: { preset: 'hormozi_pop', cues: stored } };
+            if (stored.cues) clip.effects = { ...clip.effects, captions: { preset: 'hormozi_pop', cues: stored.cues } };
+            if (stored.titles) content.composition.titles = stored.titles;
+            if (stored.clips) {
+              const pictures = content.composition.tracks.filter((track: { kind: string }) => track.kind === 'VIDEO').sort((a: { role: string; sortIndex: number }, b: { role: string; sortIndex: number }) => (a.role === 'BROLL' ? 1 : 0) - (b.role === 'BROLL' ? 1 : 0) || a.sortIndex - b.sortIndex);
+              const added = pictures.flatMap((track: { clips: unknown[] }) => track.clips.splice(0));
+              const sources = added.map((clip: { assetId: string }) => clip.assetId);
+              stored.clips.forEach((wanted, i) => {
+                const moved = added[i];
+                moved.start = { numerator: Math.round(wanted.startSeconds * 30), denominator: 30 };
+                moved.effects = wanted.effects ?? null;
+                // Covers say which file they are of.
+                if (moved.effects?.hide) moved.effects.hide.assetId = moved.assetId;
+                // `clip:2` is the file of the third clip.
+                const around = /^clip:(\d+)$/.exec(moved.effects?.background?.assetId ?? '');
+                if (around) moved.effects.background.assetId = sources[Number(around[1])];
+                // `file:mask.mp4` is media of the project that is on no track.
+                const mask = /^file:(.+)$/.exec(moved.effects?.cutout?.maskAssetId ?? '')?.[1];
+                if (mask) moved.effects.cutout.maskAssetId = content.assets.find((asset: { fileName: string }) => asset.fileName === mask).id;
+                pictures[wanted.track ?? 0].clips.push(moved);
+              });
+            }
             files.put({ ...file, data: JSON.stringify(content) }, key);
           };
         }
       };
     });
     database.close();
-  }, cues);
+  }, change);
 }

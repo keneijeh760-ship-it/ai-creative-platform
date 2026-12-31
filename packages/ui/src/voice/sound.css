@@ -1,0 +1,130 @@
+/* The bar that is there for as long as the microphone is on. */
+.ed-voiceover {
+  position: fixed;
+  z-index: 41;
+  bottom: 20px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-lg);
+  background: var(--s3);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+  transform: translateX(-50%);
+}
+.ed-voiceover-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--danger);
+  animation: ed-voiceover-dot 1.2s ease-in-out infinite;
+}
+@keyframes ed-voiceover-dot {
+  50% {
+    opacity: 0.35;
+  }
+}
+.ed-voiceover-time {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ed-voiceover-level {
+  width: 64px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--hover);
+}
+.ed-voiceover-level > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+.ed-record {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* Beats over a clip. */
+.tl-beats {
+  position: absolute;
+  z-index: 2;
+  bottom: 2px;
+  overflow: visible;
+  pointer-events: none;
+}
+.tl-beats path {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+/* More choices than fit next to a label. */
+.ed-voices {
+  flex-wrap: wrap;
+}
+.ed-volume-point {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+}
+/* The volume of a selected clip, drawn over it. */
+.tl-volume {
+  position: absolute;
+  z-index: 2;
+  top: 8px;
+  bottom: 8px;
+  pointer-events: none;
+}
+.tl-volume svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.tl-volume polyline {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.tl-volume-point {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border: 2px solid var(--text);
+  border-radius: 50%;
+  background: var(--accent);
+  cursor: move;
+  pointer-events: auto;
+  touch-action: none;
+}
+/* The music that comes with the app. */
+.ed-music {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+}
+.ed-music .ed-sound {
+  height: 40px;
+}
+.ed-music-name {
+  display: grid;
+  min-width: 0;
+}
+.ed-music-name > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ed-music-name small {
+  color: var(--text-dim);
+}

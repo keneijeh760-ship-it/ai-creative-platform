@@ -1,0 +1,115 @@
+.modal:has(.po-places) {
+  width: min(680px, 94vw);
+}
+/* The form has its own buttons at its end. */
+.modal:has(.po-form) > .modal-footer:empty {
+  display: none;
+}
+.po-places {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.po-places button {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.po-places button[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+.po-places span {
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.po-account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.po-account > p:first-child {
+  flex: 1 1 240px;
+  margin: 0;
+}
+.po-account .field-hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+.po-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.po-form {
+  display: grid;
+  gap: 12px;
+}
+.po-form p {
+  margin: 0;
+}
+.po-top {
+  display: grid;
+  grid-template-columns: minmax(120px, 200px) 1fr;
+  gap: 12px;
+}
+.po-top video {
+  width: 100%;
+  max-height: 220px;
+  background: #000;
+}
+.po-form fieldset {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.po-form legend {
+  margin-bottom: 4px;
+  padding: 0;
+  font-weight: 500;
+}
+.po-tick {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.po-tick[data-off] {
+  color: var(--text-muted);
+}
+.po-tick small {
+  display: block;
+  color: var(--text-muted);
+}
+.po-brand {
+  display: grid;
+  gap: 6px;
+  padding-left: 24px;
+}
+.po-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.po-actions [role='status'] {
+  flex: 1;
+  color: var(--text-muted);
+}

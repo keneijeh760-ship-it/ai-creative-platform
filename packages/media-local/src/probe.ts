@@ -10,6 +10,8 @@ export interface ProbeResult {
   durationSeconds: number | null;
   frameRate: string | null;
   codec: string | null;
+  /** The matrix a video names, such as `bt709`. */
+  colorSpace?: string | null;
   /** True when the file has a decodable audio stream. */
   hasAudio: boolean;
   audioChannels: number | null;
@@ -81,6 +83,7 @@ export async function probeMedia(
       avg_frame_rate?: string;
       r_frame_rate?: string;
       channels?: number;
+      color_space?: string;
     }>;
   };
   const streams = parsed.streams ?? [];
@@ -111,6 +114,7 @@ export async function probeMedia(
       durationSeconds: Number.isFinite(duration) ? duration : null,
       frameRate: parseFrameRate(video.avg_frame_rate ?? video.r_frame_rate),
       codec: video.codec_name ?? null,
+      colorSpace: video.color_space ?? null,
       hasAudio: Boolean(audio),
       audioChannels: audio?.channels ?? null,
     };

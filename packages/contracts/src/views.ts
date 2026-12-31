@@ -1,3 +1,4 @@
+import type { ClipGroup, TimelineMarker } from './cutting';
 import { z } from 'zod';
 import type {
   ActorType,
@@ -19,7 +20,7 @@ import type {
 } from './enums';
 import type { BriefContent, BriefInterpretation } from './creative';
 import type { ProjectPermission } from './permissions';
-import type { ClipEffects, EditProposalPayload, RationalTime } from './timeline';
+import type { ClipEffects, EditProposalPayload, RationalTime, TextTitle } from './timeline';
 
 export const CreateProjectRequest = z
   .object({
@@ -210,6 +211,8 @@ export interface ClipView {
   outPoint: RationalTime | null;
   label: string | null;
   effects: ClipEffects | null;
+  /** Left out while the clip is in no group. */
+  group?: ClipGroup;
 }
 
 export interface TrackView {
@@ -230,6 +233,10 @@ export interface CompositionView {
   width: number;
   height: number;
   tracks: TrackView[];
+  /** Left out while the project has none. */
+  titles?: TextTitle[];
+  /** Left out while the project has none. */
+  markers?: TimelineMarker[];
 }
 
 export interface EditProposalView {

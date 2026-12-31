@@ -5,6 +5,10 @@ import {
   DEFAULT_COMPOSITION_FPS,
   DEFAULT_STILL_DURATION,
   rationalSeconds,
+  TextTitles,
+  TimelineMarkers,
+  ClipEffects,
+  clipSpeed,
   type ClipView,
   type CommandPayload,
   type CompositionView,
@@ -14,6 +18,7 @@ import {
   type TrackView,
 } from '@acp/contracts';
 import { DEFAULT_FRAME_SHAPE, frameShape, type FrameSize } from '@acp/media-local';
+import type { ProjectVersionView } from '@acp/ui';
 import { assertLocalProjectId, LocalProjectError, type LocalProjectStore } from './local-projects';
 import {
   applyAddTrack,
@@ -39,19 +44,26 @@ import {
   parseReorderTracksPayload,
   parseSetClipEffectsPayload,
   parseSetTrackStatePayload,
+  parseGroup,
   parseStoredEffects,
   parseUnlinkClipsPayload,
   parseSetCaptionsPayload,
   restoreInverse,
   withCaptions,
   restoreTimeline,
-  shiftCaptions,
+  shiftTimed,
+  sourceEndOf,
   splitEffects,
+  withMarkers,
+  withTitles,
   syncLinkedClipIds,
 } from './local-timeline-ops';
 import { applyEditActions, parseEditBatchPayload } from './local-edit-batch';
-import { applySetFrame, parseFrameShape, parseSetFramePayload, withFrameSize } from './local-frame-shape';
-import { ZERO, addRational, compareRational, subtractRational } from './local-rational';
+import { applySetVisuals, parseSetVisualsPayload } from './local-visuals';
+import { applySetFrame, parseProjectFormat, parseSetFramePayload, withFormat, withFrameSize } from './local-frame-shape';
+import { applyLogo, parseLogoCorner } from './local-logo';
+import { type LocalVersions, MAX_VERSIONS, parseVersionName, parseVersions, withVersion } from './local-versions';
+import { ZERO, addRational, compareRational, subtractRational, toSourceTime, toTimelineTime } from './local-rational';
 
 export const LOCAL_CONTENT_SCHEMA_VERSION = 1;
 export const LOCAL_JOURNAL_SCHEMA_VERSION = 1;
@@ -448,27 +460,40 @@ export class LocalProjectContentStore {
         throw new LocalProjectError('The timeline changed after this edit was prepared. Nothing was applied, so make the request again.', 'INVALID_INPUT');
       }
       const next = applyEditActions(current, payload.actions, this.createId);
-      return { content: { ...next, revision: current.revision + 1 }, inverse: restoreInverse(current) };
+      const inverse = restoreInverse(current);
+      const text = payload.actions.some((action) => action.type === 'AddText' || action.type === 'RemoveText');
+      return {
+        content: { ...next, revision: current.revision + 1 },
+        inverse: text ? { ...inverse, payload: { ...(inverse.payload as object), titles: current.composition.titles ?? [] } } : inverse,
+      };
     });
   }
 
-  /**
-   * Gives a new project its shape. This is part of creating it, so it is recorded but is not an undo step. The default
-   * shape writes nothing.
-   */
-  async startWithShape(projectIdInput: unknown, shapeInput: unknown): Promise<LocalProjectContent> {
+  /** Gives a new project its shape, size and frame rate. The defaults write nothing. */
+  async startWithFormat(projectIdInput: unknown, formatInput: unknown): Promise<LocalProjectContent> {
+    const format = parseProjectFormat(formatInput);
+    return this.start(projectIdInput, (empty) => withFormat(empty, format));
+  }
+
+  /** Fills a new project with the timeline of another one. `content` already has media ids of its own. */
+  async startAsCopy(projectIdInput: unknown, content: LocalProjectContent): Promise<LocalProjectContent> {
+    return this.start(projectIdInput, ({ projectId }) => ({ ...content, projectId }));
+  }
+
+  /** This is part of creating the project, so it is recorded but is not an undo step. */
+  private async start(projectIdInput: unknown, fill: (empty: LocalProjectContent) => LocalProjectContent): Promise<LocalProjectContent> {
     const projectId = assertLocalProjectId(projectIdInput);
-    const shape = parseFrameShape(shapeInput);
     return this.serial(projectId, async () => {
       await this.projects.get(projectId);
       await this.recover(projectId);
       const current = await this.readOrBootstrap(projectId);
       if (current.revision !== 0) throw new LocalProjectError('This project was already started.', 'INVALID_INPUT');
-      if (shape === DEFAULT_FRAME_SHAPE) return current;
+      const filled = fill(current);
+      if (JSON.stringify(filled.composition) === JSON.stringify(current.composition) && filled.assets.length === 0) return current;
       await this.commit(
         projectId,
         current,
-        { ...withFrameSize(current, frameShape(shape)!), revision: 1 },
+        { ...filled, revision: 1 },
         // The journal format is fixed. This record type is the one for changes that are not undo steps.
         { commandType: 'RecordLocalAssets', payload: { assetIds: [] }, inverse: { type: 'RemoveLocalAssets', payload: { assetIds: [] } } },
         { kind: 'none' },
@@ -496,6 +521,108 @@ export class LocalProjectContentStore {
         current,
         content,
         { commandType: 'ApplyEditBatch', payload: { baseRevision: payload.baseRevision, actions: [] }, inverse: restoreInverse(current) },
+        { kind: 'edit' },
+      );
+      return this.readValidContent(projectId);
+    });
+  }
+
+  async versions(projectIdInput: unknown): Promise<ProjectVersionView[]> {
+    const projectId = assertLocalProjectId(projectIdInput);
+    return this.serial(projectId, async () => {
+      await this.projects.get(projectId);
+      return versionViews(await this.readVersions(projectId));
+    });
+  }
+
+  /** Keeps the whole timeline under a name, next to the journal. The history goes on as before. */
+  async saveVersion(projectIdInput: unknown, nameInput: unknown): Promise<ProjectVersionView[]> {
+    const projectId = assertLocalProjectId(projectIdInput);
+    const name = parseVersionName(nameInput);
+    return this.serial(projectId, async () => {
+      await this.projects.get(projectId);
+      await this.recover(projectId);
+      const content = await this.readOrBootstrap(projectId);
+      const saved = await this.readVersions(projectId);
+      if (saved.versions.length >= MAX_VERSIONS) throw new LocalProjectError(`A project can have ${MAX_VERSIONS} saved versions. Delete one first.`, 'INVALID_INPUT');
+      saved.versions.push({ id: this.createId(), name, createdAt: new Date().toISOString(), content });
+      return this.writeVersions(projectId, saved);
+    });
+  }
+
+  async removeVersion(projectIdInput: unknown, versionId: unknown): Promise<ProjectVersionView[]> {
+    const projectId = assertLocalProjectId(projectIdInput);
+    return this.serial(projectId, async () => {
+      await this.projects.get(projectId);
+      const saved = await this.readVersions(projectId);
+      return this.writeVersions(projectId, { ...saved, versions: saved.versions.filter((version) => version.id !== versionId) });
+    });
+  }
+
+  /** Puts a saved version on the timeline as one undo step, stored like a change of shape. */
+  async restoreVersion(projectIdInput: unknown, versionId: unknown): Promise<LocalProjectContent> {
+    const projectId = assertLocalProjectId(projectIdInput);
+    return this.serial(projectId, async () => {
+      await this.projects.get(projectId);
+      await this.recover(projectId);
+      const current = await this.readOrBootstrap(projectId);
+      const version = (await this.readVersions(projectId)).versions.find((item) => item.id === versionId);
+      if (!version) throw new LocalProjectError('That version is no longer there.', 'NOT_FOUND');
+      const content = withVersion(current, version);
+      if (JSON.stringify(content.composition) === JSON.stringify(current.composition)) return current;
+      return this.replace(projectId, current, content);
+    });
+  }
+
+  /** The logo in a corner over the whole video, as one undo step. */
+  async placeLogo(projectIdInput: unknown, assetId: string, cornerInput: unknown): Promise<LocalProjectContent> {
+    const projectId = assertLocalProjectId(projectIdInput);
+    const corner = parseLogoCorner(cornerInput);
+    return this.serial(projectId, async () => {
+      await this.projects.get(projectId);
+      await this.recover(projectId);
+      const current = await this.readOrBootstrap(projectId);
+      return this.replace(projectId, current, { ...applyLogo(current, assetId, corner, this.createId), revision: current.revision + 1 });
+    });
+  }
+
+  /** Stored like a change of shape, because the journal format has no record type for it. */
+  private async replace(projectId: string, current: LocalProjectContent, content: LocalProjectContent): Promise<LocalProjectContent> {
+    const inverse = restoreInverse(current);
+    const { titles = [], markers = [] } = current.composition;
+    await this.commit(
+      projectId,
+      current,
+      content,
+      {
+        commandType: 'ApplyEditBatch',
+        payload: { baseRevision: current.revision, actions: [] },
+        inverse: { ...inverse, payload: { ...(inverse.payload as object), titles, markers } },
+      },
+      { kind: 'edit' },
+    );
+    return this.readValidContent(projectId);
+  }
+
+  /**
+   * Text on the video and the look of several clips, as one undo step. Stored like a change of shape, because the journal
+   * format has no record type for it either.
+   */
+  async setVisuals(projectIdInput: unknown, payloadInput: unknown): Promise<LocalProjectContent> {
+    const projectId = assertLocalProjectId(projectIdInput);
+    const payload = parseSetVisualsPayload(payloadInput);
+    return this.serial(projectId, async () => {
+      await this.projects.get(projectId);
+      await this.recover(projectId);
+      const current = await this.readOrBootstrap(projectId);
+      if (payload.baseRevision !== current.revision) throw new LocalProjectError('The timeline changed at the same time. Try that again.', 'INVALID_INPUT');
+      const { content, inverse } = applySetVisuals(current, payload, this.createId);
+      if (JSON.stringify(content.composition) === JSON.stringify(current.composition)) return current;
+      await this.commit(
+        projectId,
+        current,
+        content,
+        { commandType: 'ApplyEditBatch', payload: { baseRevision: payload.baseRevision, actions: [] }, inverse },
         { kind: 'edit' },
       );
       return this.readValidContent(projectId);
@@ -949,6 +1076,16 @@ export class LocalProjectContentStore {
     await this.replaceFile(this.projectDir(projectId), 'checkpoint.json', `${JSON.stringify(checkpoint, null, 2)}\n`, (raw) => parseCheckpoint(raw, projectId));
   }
 
+  private async readVersions(projectId: string): Promise<LocalVersions> {
+    const path = join(this.projectDir(projectId), 'versions.json');
+    return (await this.exists(path)) ? parseVersions(await this.io.readFile(path, 'utf8'), projectId) : { schemaVersion: 1, projectId, versions: [] };
+  }
+
+  private async writeVersions(projectId: string, saved: LocalVersions): Promise<ProjectVersionView[]> {
+    await this.replaceFile(this.projectDir(projectId), 'versions.json', `${JSON.stringify(saved)}\n`, (raw) => parseVersions(raw, projectId));
+    return versionViews(saved);
+  }
+
   private async writeContent(projectId: string, content: LocalProjectContent): Promise<void> {
     await this.replaceFile(this.projectDir(projectId), 'content.json', `${JSON.stringify(content, null, 2)}\n`, (raw) => parseContent(raw, projectId));
   }
@@ -1044,6 +1181,9 @@ export class LocalProjectContentStore {
     }
   }
 }
+
+/** The newest first, without the timelines. */
+const versionViews = ({ versions }: LocalVersions): ProjectVersionView[] => versions.map(({ id, name, createdAt }) => ({ id, name, createdAt })).reverse();
 
 export function emptyContent(projectId: string, createId: () => string = () => randomUUID()): LocalProjectContent {
   return {
@@ -1155,7 +1295,7 @@ function applyRecoveredHistory(journal: LocalProjectJournal): void {
   }
 }
 
-export type LocalAddClipPayload = CommandPayload<'AddClip'> & { trackId?: string; label?: string };
+export type LocalAddClipPayload = CommandPayload<'AddClip'> & { trackId?: string; label?: string; effects?: ClipEffects };
 
 export function parseAddClipPayload(value: unknown): Omit<LocalAddClipPayload, 'trackKind'> & { trackKind?: TrackKind } {
   if (!value || typeof value !== 'object') throw new LocalProjectError('Invalid AddClip payload', 'INVALID_INPUT');
@@ -1175,6 +1315,11 @@ export function parseAddClipPayload(value: unknown): Omit<LocalAddClipPayload, '
   if (record.duration !== undefined) payload.duration = parseRational(record.duration, 'Invalid clip duration');
   if (record.inPoint !== undefined) payload.inPoint = parseRational(record.inPoint, 'Invalid clip in point');
   if (record.outPoint !== undefined) payload.outPoint = parseRational(record.outPoint, 'Invalid clip out point');
+  if (record.effects !== undefined) {
+    const effects = ClipEffects.safeParse(record.effects);
+    if (!effects.success) throw new LocalProjectError('Invalid clip effects', 'INVALID_INPUT');
+    payload.effects = effects.data;
+  }
   return payload;
 }
 
@@ -1232,7 +1377,7 @@ export function applyAddClip(
     inPoint,
     outPoint: payload.outPoint ?? null,
     label: payload.label ?? asset.fileName,
-    effects: null,
+    effects: payload.effects ?? null,
   };
   const composition: CompositionView = {
     ...current.composition,
@@ -1451,7 +1596,21 @@ function parseComposition(value: unknown): CompositionView {
     width: record.width as number,
     height: record.height as number,
     tracks: (record.tracks as unknown[]).map(parseTrack),
+    ...parseTitles(record.titles),
+    ...parseMarkers(record.markers),
   };
+}
+
+function parseTitles(value: unknown): Pick<CompositionView, 'titles'> {
+  if (value === undefined) return {};
+  const parsed = TextTitles.safeParse(value);
+  return parsed.success ? { titles: parsed.data } : invalidContent();
+}
+
+function parseMarkers(value: unknown): Pick<CompositionView, 'markers'> {
+  if (value === undefined) return {};
+  const parsed = TimelineMarkers.safeParse(value);
+  return parsed.success ? { markers: parsed.data } : invalidContent();
 }
 
 function parseTrack(value: unknown): TrackView {
@@ -1487,6 +1646,7 @@ function parseClip(value: unknown): ClipView {
     outPoint: record.outPoint == null ? null : parseRational(record.outPoint, 'This local project content is corrupt and was left unchanged.'),
     label: typeof record.label === 'string' ? record.label : null,
     effects: parseStoredEffects(record.effects),
+    ...parseGroup(record.group),
   };
 }
 
@@ -1647,22 +1807,24 @@ export function applyTrimClip(
   const inPoint = payload.inPoint ?? found.clip.inPoint;
   let duration = payload.duration ?? found.clip.duration;
   let outPoint = payload.outPoint === undefined ? found.clip.outPoint : payload.outPoint;
-  if (payload.inPoint && payload.duration === undefined && payload.outPoint === undefined) {
+  const speed = clipSpeed(found.clip);
+  if (speed === 0 && payload.outPoint != null) throw new LocalProjectError('A still frame has no source range. Change its length instead.', 'INVALID_INPUT');
+  if (speed !== 0 && payload.inPoint && payload.duration === undefined && payload.outPoint === undefined) {
     // Moving only the in point trims the head, so the source out point stays where it was.
-    outPoint = addRational(found.clip.inPoint, found.clip.duration);
-    duration = subtractRational(outPoint, inPoint);
+    outPoint = sourceEndOf(found.clip.inPoint, found.clip.duration, speed)!;
+    duration = toTimelineTime(subtractRational(outPoint, inPoint), speed);
   }
-  if (payload.outPoint != null && payload.duration === undefined) duration = subtractRational(payload.outPoint, inPoint);
-  if (payload.duration && payload.outPoint === undefined) outPoint = addRational(inPoint, duration);
-  if (payload.outPoint != null && payload.duration && compareRational(payload.duration, subtractRational(payload.outPoint, inPoint)) !== 0) {
+  if (payload.outPoint != null && payload.duration === undefined) duration = toTimelineTime(subtractRational(payload.outPoint, inPoint), speed);
+  if (payload.duration && payload.outPoint === undefined) outPoint = sourceEndOf(inPoint, duration, speed);
+  if (payload.outPoint != null && payload.duration && compareRational(toSourceTime(payload.duration, speed), subtractRational(payload.outPoint, inPoint)) !== 0) {
     throw new LocalProjectError('Trim duration must match the source in and out points.', 'INVALID_INPUT');
   }
   if (compareRational(start, ZERO) < 0) throw new LocalProjectError('Invalid timeline position', 'INVALID_INPUT');
   if (compareRational(duration, ZERO) <= 0) throw new LocalProjectError('Clip duration must be greater than zero', 'INVALID_INPUT');
   if (compareRational(inPoint, ZERO) < 0) throw new LocalProjectError('Invalid clip in point', 'INVALID_INPUT');
   if (outPoint && compareRational(outPoint, inPoint) <= 0) throw new LocalProjectError('Clip duration must be greater than zero', 'INVALID_INPUT');
-  assertSourceBounds(current, found.clip.assetId, inPoint, duration, outPoint);
-  const effects = shiftCaptions(found.clip.effects, subtractRational(inPoint, found.clip.inPoint));
+  assertSourceBounds(current, found.clip.assetId, inPoint, toSourceTime(duration, speed), outPoint);
+  const effects = shiftTimed(found.clip, inPoint);
   const trimmed: ClipView = { ...found.clip, start, duration, inPoint, outPoint, effects };
   // Captions cut off with the start of a clip cannot be worked out again from its times, so undo needs the whole clip.
   if (effects !== found.clip.effects) return { content: replaceClip(current, trimmed), inverse: restoreInverse(current) };
@@ -1699,13 +1861,14 @@ export function applySplitClip(
   if (compareRational(leftDuration, ZERO) <= 0 || compareRational(rightDuration, ZERO) <= 0) {
     throw new LocalProjectError('Split point must be inside the clip', 'INVALID_INPUT');
   }
-  const rightInPoint = addRational(found.clip.inPoint, leftDuration);
+  const speed = clipSpeed(found.clip);
+  const rightInPoint = addRational(found.clip.inPoint, toSourceTime(leftDuration, speed));
   const rightClipId = assertUuid(rightClipIdInput ?? createId(), 'Invalid clip id');
   if (current.composition.tracks.some((track) => track.clips.some((clip) => clip.id === rightClipId))) {
     throw new LocalProjectError('A clip with this id already exists.', 'DUPLICATE');
   }
   const effects = splitEffects(found.clip.effects, leftDuration);
-  const left: ClipView = { ...found.clip, duration: leftDuration, outPoint: rightInPoint, effects: effects.left };
+  const left: ClipView = { ...found.clip, duration: leftDuration, outPoint: speed === 0 ? null : rightInPoint, effects: effects.left };
   const right: ClipView = {
     ...found.clip,
     id: rightClipId,
@@ -1783,12 +1946,12 @@ function applyInverse(current: LocalProjectContent, inverse: Record<string, unkn
 }
 
 /**
- * Every record holds the full result of its edit, so the size before an edit is in the record that came before it. A
+ * Every record holds the full result of its edit, so the size and frame rate before an edit are in the record that came before it. A
  * project without any record is one that was created in the default shape. Null when that history was lost.
  */
-function frameSizeBefore(journal: LocalProjectJournal, operation: LocalJournalOperation): FrameSize | null {
+function frameSizeBefore(journal: LocalProjectJournal, operation: LocalJournalOperation): (FrameSize & { frameRate: RationalTime }) | null {
   const previous = journal.operations.find((item) => item.status === 'committed' && item.revision === operation.baseRevision);
-  return previous?.nextContent.composition ?? (operation.baseRevision === 0 ? frameShape(DEFAULT_FRAME_SHAPE)! : null);
+  return previous?.nextContent.composition ?? (operation.baseRevision === 0 ? { ...frameShape(DEFAULT_FRAME_SHAPE)!, frameRate: DEFAULT_COMPOSITION_FPS } : null);
 }
 
 function reapplyOperation(current: LocalProjectContent, operation: LocalJournalOperation, createId: () => string): LocalProjectContent {
@@ -1830,8 +1993,8 @@ function reapplyOperation(current: LocalProjectContent, operation: LocalJournalO
   if (operation.commandType === 'ApplyEditBatch' || operation.commandType === 'SetCaptions') {
     // The recorded result already holds every generated id, so redo never replays the actions.
     const { composition, linkGroups } = operation.nextContent;
-    const { width, height, tracks } = composition;
-    return { ...current, composition: { ...current.composition, width, height, tracks }, linkGroups };
+    const { width, height, frameRate, tracks, titles, markers } = composition;
+    return withMarkers(withTitles({ ...current, composition: { ...current.composition, width, height, frameRate, tracks }, linkGroups }, titles), markers);
   }
   throw new LocalProjectError('The latest undone edit cannot be redone.', 'INVALID_INPUT');
 }

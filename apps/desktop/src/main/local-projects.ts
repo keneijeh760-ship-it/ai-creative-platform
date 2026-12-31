@@ -194,6 +194,11 @@ export class LocalProjectStore {
     return this.readValid(projectId);
   }
 
+  /** Takes back a project that could not be finished. */
+  async discard(projectIdInput: unknown): Promise<void> {
+    await this.io.rm(this.projectDir(assertLocalProjectId(projectIdInput)), { recursive: true, force: true });
+  }
+
   /** The manifest only changes on rename, so timeline edits are dated from the content file. */
   private async lastEditedAt(projectId: string, manifestUpdatedAt: string): Promise<string> {
     const stat = await this.io.stat(join(this.projectDir(projectId), 'content.json')).catch(() => null);

@@ -1,5 +1,9 @@
+import { SOUND_EFFECTS, soundEffect } from './sound-effects';
+import { FILTERS, MOTIONS, TRANSITIONS, VIDEO_EFFECTS } from './visual-effects';
 import type {
+  EffectsPatch,
   LocalEditAction,
+  PictureLayout,
   LocalTrackRole,
   ProjectMediaMap,
   TimelineAction,
@@ -32,6 +36,32 @@ export function trackEnd(track: TimelineTrack): number {
 
 export function isMediaAction(action: LocalEditAction): action is Exclude<LocalEditAction, TimelineAction> {
   return action.type === 'KeepSegment' || action.type === 'InsertBroll' || action.type === 'OrderClips';
+}
+
+/** Where the clips and the text end. */
+export function timelineEnd(timeline: TimelineSummary): number {
+  return timeline.tracks.reduce((end, track) => Math.max(end, trackEnd(track)), 0);
+}
+
+const known = (items: readonly { id: string }[], id: string) => items.some((item) => item.id === id);
+const names = (items: readonly { id: string }[]) => items.map((item) => item.id).join(', ');
+
+function layoutProblem({ x, y, scale }: PictureLayout): string | null {
+  return x < -1 || x > 2 || y < -1 || y > 2 || scale < 0.02 || scale > 4 ? 'the place must be 0 to 1 and the size 0.02 to 4.' : null;
+}
+
+/** Why a change of the look is not possible, or null. A saved project may hold names from a newer version; an edit may not. */
+function patchProblem({ look, transitionIn, motion, videoEffects, layout, fadeInSeconds, fadeOutSeconds }: EffectsPatch): string | null {
+  if (look?.id !== undefined && !known(FILTERS, look.id)) return `there is no filter "${look.id}". Filters: ${names(FILTERS)}.`;
+  if (look?.strength !== undefined && !(look.strength >= 0 && look.strength <= 1)) return 'the strength must be 0 to 1.';
+  if (transitionIn && !known(TRANSITIONS, transitionIn.id)) return `there is no transition "${transitionIn.id}". Transitions: ${names(TRANSITIONS)}.`;
+  if (transitionIn && !(transitionIn.seconds >= 0.05 && transitionIn.seconds <= 5)) return 'a transition takes 0.05 to 5 seconds.';
+  if (motion && !known(MOTIONS, motion)) return `there is no movement "${motion}". Movements: ${names(MOTIONS)}.`;
+  const effect = videoEffects?.find((item) => !known(VIDEO_EFFECTS, item.id));
+  if (effect) return `there is no effect "${effect.id}". Effects: ${names(VIDEO_EFFECTS)}.`;
+  if (videoEffects?.some(({ amount }) => !(amount >= 0 && amount <= 1))) return 'the amount must be 0 to 1.';
+  if ([fadeInSeconds, fadeOutSeconds].some((value) => value != null && !(value > 0 && value <= 10))) return 'a fade takes up to 10 seconds.';
+  return layout ? layoutProblem(layout) : null;
 }
 
 /** Source length in the millisecond precision the project store checks against. Null for stills and unknown lengths. */
@@ -71,6 +101,7 @@ export function validateTimelineActions(
   const draft: TimelineSummary = {
     ...timeline,
     tracks: timeline.tracks.map((track) => ({ ...track, clips: track.clips.map((clip) => ({ ...clip })) })),
+    texts: [...(timeline.texts ?? [])],
   };
   let created = 0;
   const newId = () => `new-${++created}`;
@@ -140,7 +171,7 @@ export function validateTimelineActions(
       case 'TrimClip': {
         const { clip } = need(action.clipId);
         const from = action.inSeconds ?? clip.inPointSeconds;
-        withinSource(clip.assetId, from, from + action.durationSeconds);
+        withinSource(clip.assetId, from, from + (action.durationSeconds * (clip.speed ?? 1) || EPSILON * 2));
         const longer = action.durationSeconds > clip.durationSeconds + EPSILON;
         clip.inPointSeconds = from;
         clip.durationSeconds = action.durationSeconds;
@@ -174,7 +205,7 @@ export function validateTimelineActions(
           linkedClipId: null,
           startSeconds: action.atSeconds,
           durationSeconds: clip.durationSeconds - left,
-          inPointSeconds: clip.inPointSeconds + left,
+          inPointSeconds: clip.inPointSeconds + left * (clip.speed ?? 1),
         });
         clip.durationSeconds = left;
         break;
@@ -215,11 +246,84 @@ export function validateTimelineActions(
             pieces.push({ ...clip, durationSeconds: from - clip.startSeconds });
           if (end > to + EPSILON) {
             const id = pieces.length > 0 ? newId() : clip.id;
-            const inPointSeconds = clip.inPointSeconds + (to - clip.startSeconds);
+            const inPointSeconds = clip.inPointSeconds + (to - clip.startSeconds) * (clip.speed ?? 1);
             pieces.push({ ...clip, id, startSeconds: from, durationSeconds: end - to, inPointSeconds });
           }
           return pieces;
         });
+        break;
+      }
+      case 'SetEffects': {
+        const { track, clip } = need(action.clipId);
+        if (track.kind !== 'VIDEO') fail('this effect needs a clip on a video track.');
+        const problem = patchProblem(action.effects);
+        if (problem) fail(problem);
+        const { transitionIn } = action.effects;
+        if (transitionIn && !track.clips.some((item) => item.id !== clip.id && Math.abs(clipEnd(item) - clip.startSeconds) < 0.02))
+          fail('a transition needs a clip that ends where this one starts.');
+        break;
+      }
+      case 'SetSpeed': {
+        const { track, clip } = need(action.clipId);
+        if (!(action.speed >= 0.25 && action.speed <= 4)) fail('the speed must be 0.25 to 4.');
+        if (clip.speed === 0) fail('a still frame has no speed.');
+        if (assets.find((asset) => asset.id === clip.assetId)?.kind === 'IMAGE') fail('a picture has no speed.');
+        const partner = clip.linkedClipId ? findTimelineClip(draft, clip.linkedClipId) : null;
+        const end = clipEnd(clip);
+        const members = partner ? [clip, partner.clip] : [clip];
+        const lead = clip.startSeconds;
+        for (const member of members) {
+          const change = (member.speed ?? 1) / action.speed;
+          member.startSeconds = lead + (member.startSeconds - lead) * change;
+          member.durationSeconds *= change;
+          member.speed = action.speed;
+        }
+        const by = clipEnd(clip) - end;
+        for (const moved of new Set([track, ...(partner ? [partner.track] : [])]))
+          for (const item of moved.clips) if (!members.includes(item) && item.startSeconds >= end - EPSILON) item.startSeconds += by;
+        break;
+      }
+      case 'InsertOnTop': {
+        const asset = assets.find((item) => item.id === action.assetId) ?? fail(`media ${action.assetId} is not in this project.`);
+        if (asset.kind === 'AUDIO') fail(`${asset.fileName} has no picture.`);
+        const track = needTrack((trackForRole(draft, 'BROLL') ?? fail('the project has no B-roll track for it.')).id);
+        if (action.startSeconds < 0) fail('it starts before the timeline.');
+        withinSource(asset.id, action.inSeconds, action.outSeconds);
+        const problem = layoutProblem(action.layout);
+        if (problem) fail(problem);
+        const clip = {
+          id: newId(),
+          assetId: asset.id,
+          linkedClipId: null,
+          startSeconds: action.startSeconds,
+          durationSeconds: action.outSeconds - action.inSeconds,
+          inPointSeconds: action.inSeconds,
+          label: asset.fileName,
+        };
+        noOverlap(track, clip);
+        track.clips.push(clip);
+        break;
+      }
+      case 'AddText': {
+        const { startSeconds, durationSeconds, text, style } = action;
+        if (!text.trim() || text.length > 300) fail('the text must have 1 to 300 letters.');
+        if (startSeconds < 0 || durationSeconds < 0.1) fail('the time is empty or before the timeline.');
+        if (startSeconds >= timelineEnd(draft) - EPSILON) fail('it starts after the end of the video.');
+        const { size, color, position } = style ?? {};
+        if (size !== undefined && (size < 0.4 || size > 4)) fail('the size must be 0.4 to 4.');
+        if (color !== undefined && !/^#[0-9a-f]{6}$/i.test(color)) fail('the color must look like #ffe14d.');
+        if (position && [position.x, position.y].some((value) => value < 0 || value > 1)) fail('the place must be 0 to 1.');
+        draft.texts!.push({ id: newId(), startSeconds, durationSeconds, text });
+        break;
+      }
+      case 'RemoveText': {
+        if (!draft.texts!.some((item) => item.id === action.textId)) fail(`text ${action.textId} is not on the video.`);
+        draft.texts = draft.texts!.filter((item) => item.id !== action.textId);
+        break;
+      }
+      case 'AddSound': {
+        if (!soundEffect(action.soundId)) fail(`there is no sound "${action.soundId}". Sounds: ${names(SOUND_EFFECTS)}.`);
+        if (action.startSeconds < 0) fail('it starts before the timeline.');
         break;
       }
       case 'ApplyPrimitive': {
@@ -278,8 +382,9 @@ export function resolveTimelineActions(
     const candidates = track.clips.filter(
       (clip) =>
         clip.assetId === assetId &&
+        clip.speed !== 0 &&
         from >= clip.inPointSeconds - EPSILON &&
-        to <= clip.inPointSeconds + clip.durationSeconds + EPSILON,
+        to <= clip.inPointSeconds + clip.durationSeconds * (clip.speed ?? 1) + EPSILON,
     );
     const target =
       candidates.find((clip) => clip.id === selectedClipId) ??
@@ -307,14 +412,15 @@ export function resolveTimelineActions(
       if (keep.inSeconds > cursor + EPSILON) cuts.push({ start: cursor, end: keep.inSeconds });
       cursor = Math.max(cursor, keep.outSeconds);
     }
-    const sourceEnd = target.inPointSeconds + target.durationSeconds;
+    const speed = target.speed ?? 1;
+    const sourceEnd = target.inPointSeconds + target.durationSeconds * speed;
     if (sourceEnd > cursor + EPSILON) cuts.push({ start: cursor, end: sourceEnd });
     for (const cut of cuts.reverse()) {
       resolved.push({
         type: 'RippleDeleteRange',
         trackId: track.id,
-        startSeconds: target.startSeconds + (cut.start - target.inPointSeconds),
-        durationSeconds: cut.end - cut.start,
+        startSeconds: target.startSeconds + (cut.start - target.inPointSeconds) / speed,
+        durationSeconds: (cut.end - cut.start) / speed,
       });
     }
   }

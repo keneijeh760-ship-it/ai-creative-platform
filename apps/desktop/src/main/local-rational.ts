@@ -22,6 +22,19 @@ export function subtractRational(a: RationalTime, b: RationalTime): RationalTime
   return reduce(an * bd - bn * ad, ad * bd);
 }
 
+/** Speeds have at most three decimals. */
+const SPEED_UNITS = 1000;
+
+/** Source time that goes by in a length of timeline. */
+export function toSourceTime(length: RationalTime, speed: number): RationalTime {
+  return reduce(BigInt(length.numerator) * BigInt(Math.round(speed * SPEED_UNITS)), BigInt(length.denominator) * BigInt(SPEED_UNITS));
+}
+
+/** Timeline that a length of source takes. A held frame uses no source, so there is no answer for it. */
+export function toTimelineTime(length: RationalTime, speed: number): RationalTime {
+  return reduce(BigInt(length.numerator) * BigInt(SPEED_UNITS), BigInt(length.denominator) * BigInt(Math.round(speed * SPEED_UNITS)));
+}
+
 export function compareRational(a: RationalTime, b: RationalTime): number {
   const [an, ad, bn, bd] = parts(a, b);
   const difference = an * bd - bn * ad;

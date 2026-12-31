@@ -214,6 +214,24 @@ describe('M14 local director', () => {
       }
     });
 
+    it('takes effects, text and sounds from a model', () => {
+      const parsed = VisionProposalSchema.parse({
+        rationaleSummary: 'ok',
+        actions: [
+          { type: 'Filter', clipId: 'clip-1', filter: 'sepia', strength: null },
+          { type: 'Transition', clipId: 'clip-1', transition: null, seconds: null },
+          { type: 'AddText', text: ' Hi ', startSeconds: 0, durationSeconds: 2, x: 0.5, y: 0.2, size: 2, color: '#ffe14d', font: null, animation: 'rise' },
+          { type: 'AddSound', soundId: 'crowdlaugh', startSeconds: 1 },
+        ],
+      });
+      expect(parsed.actions.map(toLocalEditAction)).toEqual([
+        { type: 'SetEffects', clipId: 'clip-1', effects: { look: { id: 'sepia' } } },
+        { type: 'SetEffects', clipId: 'clip-1', effects: { transitionIn: null } },
+        { type: 'AddText', text: 'Hi', startSeconds: 0, durationSeconds: 2, style: { size: 2, position: { x: 0.5, y: 0.2 }, color: '#ffe14d', animation: 'rise' } },
+        { type: 'AddSound', soundId: 'crowdlaugh', startSeconds: 1 },
+      ]);
+    });
+
     it('accepts model output in the published schema', () => {
       const parsed = VisionProposalSchema.parse({
         rationaleSummary: 'ok',

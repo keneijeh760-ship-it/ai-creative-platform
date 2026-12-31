@@ -15,8 +15,13 @@ import {
   ToolRefusal,
   z,
 } from '@acp/agent-runtime';
-import { CaptionPreset, type ClipCaptions, type TimelineEditAction } from '@acp/contracts';
+import { CaptionPreset, type ClipCaptions, type LocalTimelineEditAction } from '@acp/contracts';
 import {
+  EDIT_RECIPE_LIST,
+  EDITING_TASTE,
+  editRecipe,
+  EFFECT_INSTRUCTIONS,
+  FILTERS,
   isMediaAction,
   MAX_TIMELINE_ACTIONS,
   type LocalEditAction,
@@ -24,7 +29,9 @@ import {
   planTimelineEdit,
   probeMedia,
   type ProjectMediaMap,
+  MOTIONS,
   resolveTimelineActions,
+  soundEffect,
   TimelineProposalActions,
   type TimelineSummary,
   toClipCaptions,
@@ -32,10 +39,12 @@ import {
   toLocalEditAction,
   trackEnd,
   trackForRole,
+  TRANSITIONS,
   type TranscriptLine,
   type TranscriptWord,
   validateTimelineActions,
 } from '@acp/media-local';
+import { bringSounds } from '../local-batch-sounds';
 import { applyEditActions } from '../local-edit-batch';
 import type { LocalMediaStore } from '../local-media';
 import { timelineSummary, toTimelineEditActions } from '../local-media-director';
@@ -54,6 +63,8 @@ export interface ToolDeps {
   writers: KeyedLock;
   /** For example "OpenAI or Anthropic, through Vercel AI Gateway". */
   receiver: string;
+  /** Brings a sound of the app into the project. */
+  addSound?(soundId: string): Promise<{ id: string }>;
   onProjectChange(): void;
 }
 
@@ -77,17 +88,20 @@ const hashText = (text: string): string => createHash('sha256').update(text, 'ut
 /** The timeline without its ids, to tell whether an edit happened. */
 export function timelineSignature(content: LocalProjectContent): string {
   const captions = new Map(content.composition.tracks.flatMap((track) => track.clips.map((clip) => [clip.id, clip.effects?.captions ?? null])));
-  return contentHash(
-    timelineSummary(content).tracks.map((track) => [track.role, track.clips.map((clip) => [clip.assetId, clip.startSeconds, clip.durationSeconds, clip.inPointSeconds, clip.transform ?? null, clip.color ?? null, captions.get(clip.id) ?? null])]),
-  );
+  const { tracks, texts } = timelineSummary(content);
+  // What came later is added only where it is used, so tasks from an older version can still be checked.
+  return contentHash([
+    ...tracks.map((track) => [track.role, track.clips.map((clip) => [clip.assetId, clip.startSeconds, clip.durationSeconds, clip.inPointSeconds, clip.transform ?? null, clip.color ?? null, captions.get(clip.id) ?? null, ...(clip.effects ? [clip.effects] : [])])]),
+    ...(texts ? [texts.map(({ id: _id, ...text }) => text)] : []),
+  ]);
 }
 
 function compactInput(content: LocalProjectContent, timeline: TimelineSummary): CompactInput {
-  return { frameRate: timeline.frameRate, tracks: timeline.tracks, assets: content.assets.map(({ id, fileName, kind, durationSeconds }) => ({ id, fileName, kind, durationSeconds: kind === 'IMAGE' ? null : durationSeconds })) };
+  return { frameRate: timeline.frameRate, tracks: timeline.tracks, texts: timeline.texts, assets: content.assets.map(({ id, fileName, kind, durationSeconds }) => ({ id, fileName, kind, durationSeconds: kind === 'IMAGE' ? null : durationSeconds })) };
 }
 
 /** One plain line per edit, written by the app from the checked edit and not by the model. */
-export function describeEdits(actions: TimelineEditAction[], content: LocalProjectContent): string[] {
+export function describeEdits(actions: LocalTimelineEditAction[], content: LocalProjectContent): string[] {
   const at = (time?: { numerator: number; denominator: number }) => (time ? seconds(time.numerator / time.denominator) : 'the end');
   const names = new Map(content.assets.map((asset) => [asset.id, asset.fileName]));
   const clips = new Map(content.composition.tracks.flatMap((track) => track.clips.map((clip) => [clip.id, `${names.get(clip.assetId) ?? 'a clip'} at ${at(clip.start)}`])));
@@ -104,9 +118,27 @@ export function describeEdits(actions: TimelineEditAction[], content: LocalProje
       case 'InsertClipSegment': return `Insert ${names.get(action.assetId) ?? 'media'} at ${at(action.start)}`;
       case 'AddClip': return `Add ${names.get(action.assetId) ?? 'media'} at ${at(action.start)}`;
       case 'ApplyPrimitive': return `${{ punch_in: 'Zoom in on', color: 'Adjust the colour of', duck: 'Lower the sound of' }[action.name as 'punch_in' | 'color' | 'duck'] ?? 'Change'} ${clip(action.clipId)}`;
+      case 'SetEffects': return `${describeLook(action.effects)} ${clip(action.clipId)}`;
+      case 'SetSpeed': return `Play ${clip(action.clipId)} at ${Number(action.speed.toFixed(2))}x speed`;
+      case 'InsertOnTop': return `Put ${names.get(action.assetId) ?? 'media'} on top of the video at ${at(action.start)}`;
+      case 'AddText': return `Add the text "${action.text}" at ${seconds(action.startSeconds)} for ${seconds(action.durationSeconds)}`;
+      case 'RemoveText': return `Remove the text "${content.composition.titles?.find((title) => title.id === action.textId)?.text ?? ''}"`;
+      case 'AddSound': return `Add the sound ${soundEffect(action.soundId)?.label ?? ''} at ${at(action.start)}`;
       default: return 'Change a cut';
     }
   });
+}
+
+function describeLook(effects: Extract<LocalTimelineEditAction, { type: 'SetEffects' }>['effects']): string {
+  const { look, transitionIn, motion } = effects;
+  const label = (items: readonly { id: string; label: string }[], id: string) => items.find((item) => item.id === id)?.label ?? id;
+  const parts = [
+    look === null ? 'take the filter off' : look?.id ? `put the ${label(FILTERS, look.id)} filter on` : '',
+    transitionIn === null ? 'remove the transition into' : transitionIn ? `add ${label(TRANSITIONS, transitionIn.id)} going into` : '',
+    motion === null ? 'take the movement off' : motion ? `add ${label(MOTIONS, motion)} to` : '',
+  ].filter(Boolean);
+  const text = parts.join(' and ') || 'change the look of';
+  return text[0]!.toUpperCase() + text.slice(1);
 }
 
 export const AGENT_SYSTEM = [
@@ -118,9 +150,12 @@ export const AGENT_SYSTEM = [
   'read_timeline returns a revision number. Edits must name that revision. If an edit is refused because the timeline changed, read it again and redo the edit.',
   'Prefer edit_by_rule when its examples fit, because it is exact and needs fewer steps. Use as few steps and words as you can.',
   'To make a video from spoken clips: list_folder, copy_files if copies are wanted, import_media, transcribe_media, assemble_clips, add_captions, export_video.',
-  'When you choose spoken lines: put them in the order that makes sense, whatever the file names say. Use each point once and take the last complete take. Leave out broken-off sentences, mistakes, remarks about the recording and anything off the subject. Keep the greeting first and the closing words to the viewer last.',
+  'When you choose spoken lines: put them in the order that makes sense, whatever the file names say. Use each point once and take the last complete take. Leave out broken-off sentences, mistakes, remarks about the recording and anything off the subject. Keep the greeting first and the closing words to the viewer last, unless a recipe you read opens another way.',
   'You cannot see pictures or hear sound, and you have no web access. transcribe_media is the only way to know what is said. Say so when a task needs that. Never claim a result that a tool did not confirm.',
+  'If the user leaves the choices to you, read one recipe with read_recipe before you edit, follow the TASTE rules below as far as your tools allow, and say in finish what you assumed. For an exact request, skip the recipe and do only what was asked.',
+  'You have no beat times. Never say or suggest that you watched, listened to or judged the picture, the music or the way someone speaks.',
   'Timeline format: "clip media start-end @source-in +linked-clip", times in seconds. m, t and c are the ids of media, tracks and clips.',
+  EDITING_TASTE,
 ].join('\n');
 
 function tool<T extends z.ZodType>(definition: Omit<AgentTool<z.infer<T>>, 'schema'> & { schema: T }): AgentTool {
@@ -155,7 +190,7 @@ export function createTools(deps: ToolDeps): AgentTool[] {
     const stale = (now: number) => new ToolRefusal(`The timeline changed and is now revision ${now}. Nothing was applied. Read it again and redo the edit.`);
     if (current.revision !== revision) throw stale(current.revision);
     const assets = current.assets.map(({ id, fileName, kind, durationSeconds }) => ({ id, fileName, kind, index: null, durationSeconds }));
-    let actions: TimelineEditAction[];
+    let actions: LocalTimelineEditAction[];
     let next: LocalProjectContent;
     try {
       const planned = resolveTimelineActions(prepare({ timeline, assets, aliases }), timeline, assets, null);
@@ -177,9 +212,20 @@ export function createTools(deps: ToolDeps): AgentTool[] {
     return deps.writers.run(projectId, context.signal, async () => {
       const now = await content.open(projectId);
       if (now.revision !== revision) throw stale(now.revision);
-      const signature = timelineSignature(next);
-      await context.commit({ revision, signature });
-      const applied = await content.applyBatch(projectId, { baseRevision: revision, actions });
+      const batch = await bringSounds(
+        { baseRevision: revision, actions },
+        {
+          open: () => content.open(projectId),
+          addSound: (soundId) => {
+            if (!deps.addSound) throw new ToolRefusal('Sounds of the app cannot be added here.');
+            return deps.addSound(soundId);
+          },
+        },
+      );
+      const ready = batch.actions === actions ? next : applyEditActions(await content.open(projectId), batch.actions, randomUUID);
+      const signature = timelineSignature(ready);
+      await context.commit({ revision: batch.baseRevision, signature });
+      const applied = await content.applyBatch(projectId, batch);
       deps.onProjectChange();
       return editOutcome(applied.revision, after, signature);
     });
@@ -224,6 +270,18 @@ export function createTools(deps: ToolDeps): AgentTool[] {
       },
     }),
     tool({
+      name: 'read_recipe',
+      description: `Read how one kind of video is usually edited, for a request that leaves the choices to you. Kinds: ${EDIT_RECIPE_LIST}.`,
+      schema: z.object({ kind: z.string().max(60) }),
+      label: (input) => `Read the editing guide: ${input.kind}`,
+      run: async (input) => {
+        const recipe = editRecipe(input.kind.trim().toLowerCase());
+        // Not a bad proposal, so it never moves the task up to the dearer model.
+        if (!recipe) throw new ToolRefusal(`There is no recipe called ${JSON.stringify(input.kind)}. Pick the closest of these, or go on without one: ${EDIT_RECIPE_LIST}.`);
+        return { text: recipe };
+      },
+    }),
+    tool({
       name: 'read_media_index',
       description: 'Find the silent parts of a media file, in source times. Analyses the file on this computer first when needed.',
       schema: z.object({ mediaId: z.string() }),
@@ -240,7 +298,7 @@ export function createTools(deps: ToolDeps): AgentTool[] {
     tool({
       name: 'edit_timeline',
       description:
-        'Change the timeline. The edits are tried out first and refused if one is not possible. RemoveClip leaves a gap; RippleDeleteRange closes it (list ranges from last to first). PunchIn scale 1.05 to 4, x and y 0 to 1. Color neutral is 0, 1, 1. Duck gainDb -40 to -1. At most 40 edits.',
+        'Change the timeline. The edits are tried out first and refused if one is not possible. RemoveClip leaves a gap; RippleDeleteRange closes it (list ranges from last to first). PunchIn scale 1.05 to 4, x and y 0 to 1. Color neutral is 0, 1, 1. Duck gainDb -40 to -1. At most 40 edits. ' + EFFECT_INSTRUCTIONS,
       schema: z.object({ revision: z.number().int(), actions: TimelineProposalActions }),
       label: (input) => `Edit the timeline (${input.actions.length} ${input.actions.length === 1 ? 'edit' : 'edits'})`,
       run: (input, context) => applyEdits(input.revision, ({ aliases }) => input.actions.map((action) => aliases.expand(toLocalEditAction(action))), context),

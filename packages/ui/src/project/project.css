@@ -1,0 +1,176 @@
+/* Project list: a third button on a card. */
+.home-card > .ed-icon-btn + .ed-icon-btn + .ed-icon-btn {
+  right: 64px;
+}
+.home-card .home-name,
+.home-card .home-meta {
+  padding-right: 96px;
+}
+
+.format-choice {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.versions-new {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+.versions-new .field {
+  flex: 1;
+}
+.versions {
+  max-height: 320px;
+  margin: 12px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.versions li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.versions-name {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+}
+.versions-name strong {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.versions-name small {
+  color: var(--text-muted);
+}
+
+/* My style */
+.save-look {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+.save-look .input {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.save-look .ed-hint {
+  flex-basis: 100%;
+}
+.style-logo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: var(--s3);
+}
+.style-logo img {
+  max-width: 140px;
+  max-height: 56px;
+  object-fit: contain;
+}
+.style-corners {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.style-colors,
+.style-fonts,
+.style-looks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.style-colors {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+.style-colors li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+}
+.style-colors li::before {
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: var(--swatch);
+  content: '';
+}
+.style-colors span {
+  flex: 1;
+}
+.style-fonts li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.style-fonts span {
+  flex: 1;
+  overflow: hidden;
+  font-size: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.style-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.style-add input {
+  width: 36px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: none;
+}
+.style-looks li {
+  display: flex;
+  align-items: center;
+}
+.style-looks .ed-inline-input {
+  flex: 1;
+  min-width: 0;
+}
+.style-look {
+  flex: 1;
+  overflow: hidden;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.style-look:hover {
+  background: var(--hover);
+}
+/* Brand colors make the row longer. */
+.ed-color > span {
+  flex-wrap: wrap;
+}
+.ed-color span button {
+  min-width: 18px;
+}

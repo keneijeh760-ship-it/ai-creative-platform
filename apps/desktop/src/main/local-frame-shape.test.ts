@@ -29,7 +29,7 @@ async function setup(shape?: string) {
   const projects = new LocalProjectStore(root);
   await projects.createAt(PROJECT, 'Shape');
   const store = new LocalProjectContentStore(projects, root);
-  if (shape) await store.startWithShape(PROJECT, shape);
+  if (shape) await store.startWithFormat(PROJECT, { shape });
   const reopen = () => new LocalProjectContentStore(new LocalProjectStore(root), root);
   const setFrame = async (change: Record<string, unknown>) =>
     store.setFrame(PROJECT, { baseRevision: (await store.open(PROJECT)).revision, ...change });
@@ -49,7 +49,7 @@ describe('frame shape', () => {
     const { store, reopen, setFrame } = await setup('9:16');
     assert.deepEqual(size(await reopen().open(PROJECT)), [1080, 1920]);
     assert.equal((await store.history(PROJECT)).canUndo, false);
-    await assert.rejects(store.startWithShape(PROJECT, '1:1'), /already started/);
+    await assert.rejects(store.startWithFormat(PROJECT, { shape: '1:1' }), /already started/);
     assert.deepEqual(size(await setFrame({ shape: '1:1' })), [1080, 1080]);
     assert.deepEqual(size(await store.undo(PROJECT)), [1080, 1920]);
     assert.equal((await store.history(PROJECT)).canUndo, false);
@@ -105,7 +105,7 @@ describe('frame shape', () => {
 
   it('refuses other sizes and stale requests', async () => {
     const { store, setFrame } = await setup();
-    for (const change of [{ shape: '4:3' }, { shape: null }, { framing: 'stretch' }, {}]) await assert.rejects(setFrame(change), /Choose/);
+    for (const change of [{ shape: '7:3' }, { shape: null }, { framing: 'stretch' }, {}]) await assert.rejects(setFrame(change), /Choose/);
     await assert.rejects(store.setFrame(PROJECT, { baseRevision: 7, shape: '1:1' }), /changed at the same time/);
     assert.deepEqual(size(await store.open(PROJECT)), [1920, 1080]);
   });

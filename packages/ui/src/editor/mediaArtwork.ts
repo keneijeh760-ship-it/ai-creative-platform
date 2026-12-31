@@ -8,7 +8,7 @@ export interface FilmFrame {
 }
 
 const framesKey = (assetId: string) => ['local-media-frames', assetId] as const;
-const waveformKey = (assetId: string) => ['local-media-waveform', assetId] as const;
+export const waveformKey = (assetId: string) => ['local-media-waveform', assetId] as const;
 
 /** Each sample pairs with the preview URL at its index. Hosts that list none serve frame keys from the local media scheme. */
 export function filmFrames(
@@ -91,6 +91,7 @@ export function useWaveform(
 export function clearArtwork(queryClient: QueryClient, assetId: string): void {
   void queryClient.resetQueries({ queryKey: framesKey(assetId) });
   void queryClient.resetQueries({ queryKey: waveformKey(assetId) });
+  void queryClient.resetQueries({ queryKey: ['local-media-pauses'] });
 }
 
 // Decoded thumbnails shared by every timeline canvas. Bounded so long sessions do not grow without limit.

@@ -2,6 +2,7 @@ import { rationalToSeconds } from '@acp/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
 import { DEFAULT_FRAME_SHAPE, FRAME_SHAPES, type FrameShapeId } from '../../../media-local/src/frame-layout';
+import { atSize, PROJECT_FRAME_RATES, PROJECT_SIZES, projectFrameRate, projectSize, type ProjectFrameRate, type ProjectSize } from '../../../media-local/src/project-format';
 import { clipEnd, clipStart, displayTracks, shortDuration } from '../editor/composition';
 import { IconButton, TooltipLayer } from '../editor/controls';
 import { filmFrames, frameAt } from '../editor/mediaArtwork';
@@ -12,7 +13,7 @@ import { useSession } from '../session';
 import { AboutDialog } from '../setup/AboutDialog';
 import { LicenceDialog } from '../licence/LicenceDialog';
 import { Icon } from '../components/icons';
-import { Button, Field, Modal, Notice, Spinner, TextInput, formatDate } from '../components/primitives';
+import { Button, Field, Modal, Notice, Select, Spinner, TextInput, formatDate } from '../components/primitives';
 
 export function localProjectsAvailable(platform: PlatformAdapter): boolean {
   return Boolean(
@@ -65,6 +66,11 @@ export function LocalProjectsScreen({
     queryFn: () => platform.listLocalProjects!(),
   });
 
+  const copy = useMutation({
+    mutationFn: (projectId: string) => platform.projectTools!.copy(projectId),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.localProjects }),
+  });
+
   return (
     <div className="app home">
       <header className="app-header">
@@ -106,6 +112,8 @@ export function LocalProjectsScreen({
           </Button>
         </div>
         {notice ? <Notice tone="info">{notice}</Notice> : null}
+        {copy.isError ? <Notice tone="error">{describeError(copy.error)}</Notice> : null}
+        {copy.data ? <Notice tone="success">{`Copied as ${copy.data.name}. The original did not change.`}</Notice> : null}
         {projects.isPending ? <Spinner label="Loading local projects" /> : null}
         {projects.isError ? <Notice tone="error">{describeError(projects.error)}</Notice> : null}
         {projects.data?.issues.map((issue) => (
@@ -133,6 +141,7 @@ export function LocalProjectsScreen({
                 project={project}
                 onOpen={() => onOpen(project.projectId)}
                 onRename={() => setRenaming(project)}
+                onCopy={platform.projectTools ? () => !copy.isPending && copy.mutate(project.projectId) : undefined}
                 onDelete={platform.deleteLocalProject ? () => setDeleting(project) : undefined}
               />
             ))}
@@ -180,11 +189,13 @@ function LocalProjectCard({
   project,
   onOpen,
   onRename,
+  onCopy,
   onDelete,
 }: {
   project: LocalProjectManifest;
   onOpen: () => void;
   onRename: () => void;
+  onCopy?: (() => void) | undefined;
   onDelete?: () => void;
 }) {
   const { platform } = useSession();
@@ -254,6 +265,7 @@ function LocalProjectCard({
         </span>
       </button>
       <IconButton icon="edit" size={14} label={`Rename ${project.name}`} tip="Rename" onClick={onRename} />
+      {onCopy ? <IconButton icon="copy" size={14} label={`Copy ${project.name}`} tip="Copy" onClick={onCopy} /> : null}
       {onDelete ? (
         <IconButton icon="trash" size={14} label={`Delete ${project.name}`} tip="Delete" onClick={onDelete} />
       ) : null}
@@ -271,8 +283,11 @@ function CreateLocalProjectDialog({
   const { platform } = useSession();
   const [name, setName] = useState('');
   const [shape, setShape] = useState<FrameShapeId>(DEFAULT_FRAME_SHAPE);
+  const [size, setSize] = useState<ProjectSize>(1080);
+  const [frameRate, setFrameRate] = useState<ProjectFrameRate>(30);
+  const frame = FRAME_SHAPES.find((item) => item.id === shape)!;
   const create = useMutation({
-    mutationFn: () => platform.createLocalProject!(name.trim() || 'Untitled Project', shape),
+    mutationFn: () => platform.createLocalProject!(name.trim() || 'Untitled Project', { shape, size, frameRate }),
     onSuccess: (project) => onCreated(project.projectId),
   });
 
@@ -330,7 +345,32 @@ function CreateLocalProjectDialog({
             </label>
           ))}
         </fieldset>
-        <p className="field-hint">You can change the shape later in the editor.</p>
+        <div className="format-choice">
+          <Field label="Size">
+            {(id) => (
+              <Select id={id} value={size} onChange={(e) => setSize(projectSize(Number(e.target.value))!)}>
+                {PROJECT_SIZES.map((item) => {
+                  const { width, height } = atSize(frame, item.id);
+                  return (
+                    <option key={item.id} value={item.id}>
+                      {`${item.label} (${width} x ${height})`}
+                    </option>
+                  );
+                })}
+              </Select>
+            )}
+          </Field>
+          <Field label="Frames a second">
+            {(id) => (
+              <Select id={id} value={frameRate} onChange={(e) => setFrameRate(projectFrameRate(Number(e.target.value))!)}>
+                {PROJECT_FRAME_RATES.map((rate) => (
+                  <option key={rate}>{rate}</option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        </div>
+        <p className="field-hint">You can change all of this later in the editor.</p>
       </form>
     </Modal>
   );

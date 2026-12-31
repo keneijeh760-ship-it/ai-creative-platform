@@ -119,11 +119,12 @@ export async function createAgentService(options: {
   userData: string;
   media: LocalMediaStore;
   content: LocalProjectContentStore;
+  addSound(projectId: string, soundId: string): Promise<{ id: string }>;
   window: () => BrowserWindow | null;
   licence: LicenceService;
   aiServerUrl: string | null;
 }): Promise<AgentSetup> {
-  const { userData, media, content, window, licence, aiServerUrl } = options;
+  const { userData, media, content, addSound, window, licence, aiServerUrl } = options;
   const files = new AgentFiles(join(userData, 'agents'));
   const settings = await files.loadSettings();
   const scripted = scriptedClient();
@@ -151,6 +152,7 @@ export async function createAgentService(options: {
     limits: local ? { callTimeoutMs: 300_000, maxOutputTokens: 600, maxHistoryTokens: 2_200 } : undefined,
     media,
     content,
+    addSound,
     dialogs: {
       pickFolder: () =>
         ask(async (parent) => {

@@ -3,6 +3,7 @@
  * reaches +12 dB. Falls back to element volume when Web Audio is unavailable.
  */
 let context: AudioContext | null = null;
+let speaker: GainNode | null = null;
 const gains = new WeakMap<HTMLMediaElement, GainNode>();
 
 function audioContext(): AudioContext | null {
@@ -15,17 +16,31 @@ function audioContext(): AudioContext | null {
   return context;
 }
 
+/** Everything the preview plays goes through here, so that it can be silent while a voice is recorded. */
+function speakers(output: AudioContext): GainNode {
+  if (!speaker) {
+    speaker = output.createGain();
+    speaker.connect(output.destination);
+  }
+  return speaker;
+}
+
+export function silencePreview(silent: boolean): void {
+  const output = audioContext();
+  if (output) speakers(output).gain.value = silent ? 0 : 1;
+}
+
 export function connectGain(element: HTMLMediaElement): void {
   const output = audioContext();
   if (!output) return;
   const existing = gains.get(element);
   if (existing) {
-    existing.connect(output.destination);
+    existing.connect(speakers(output));
     return;
   }
   const gain = output.createGain();
   gain.gain.value = 0;
-  output.createMediaElementSource(element).connect(gain).connect(output.destination);
+  output.createMediaElementSource(element).connect(gain).connect(speakers(output));
   gains.set(element, gain);
 }
 

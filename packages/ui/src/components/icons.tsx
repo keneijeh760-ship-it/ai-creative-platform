@@ -72,6 +72,13 @@ const glyphs = {
   film: (
     <path d="M5 4.5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1ZM8 4.5v15M16 4.5v15M4 9.5h4M4 14.5h4M16 9.5h4M16 14.5h4" />
   ),
+  music: (
+    <>
+      <circle cx="7" cy="17.5" r="2.5" />
+      <circle cx="17" cy="15.5" r="2.5" />
+      <path d="M9.5 17.5V6.5l10-2v11" />
+    </>
+  ),
   audio: <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3" />,
   image: (
     <>
@@ -114,10 +121,13 @@ const glyphs = {
   chevronDown: <path d="m6 9.5 6 6 6-6" />,
   chevronRight: <path d="m9.5 6 6 6-6 6" />,
   arrowUp: <path d="M12 19V5M6 11l6-6 6 6" />,
+  camera: <path d="M4.5 6.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM14.5 10.5l6-3v9l-6-3" />,
+  screen: <path d="M4.5 5h15a1 1 0 0 1 1 1v9.5a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM12 16.5v3M8.5 19.5h7" />,
   mic: (
     <path d="M12 4a2.8 2.8 0 0 0-2.8 2.8v4.7a2.8 2.8 0 0 0 5.6 0V6.8A2.8 2.8 0 0 0 12 4ZM6 11.5a6 6 0 0 0 12 0M12 17.5v3" />
   ),
   captions: <path d="M5 5.5h14a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1ZM7.5 12H11M14 12h2.5M7.5 15.2h2.2M12.7 15.2h3.8" />,
+  transcript: <path d="M5 4.5h14v15H5zM8 8.5h3.5M14 8.5h2M8 12h2M12.5 12H16M8 15.5h5" />,
   assistant: (
     <path d="M4 6.5h10M4 12h5.5M4 17.5h7M17 9.5l1.2 3.3 3.3 1.2-3.3 1.2L17 18.5l-1.2-3.3-3.3-1.2 3.3-1.2L17 9.5Z" />
   ),
@@ -137,6 +147,23 @@ const glyphs = {
   clock: <path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16ZM12 7.5V12l3 2" />,
   markIn: <path d="M14 5H9.5v14H14M13 12h6" />,
   markOut: <path d="M10 5h4.5v14H10M11 12H5" />,
+  text: <path d="M5 7.5V5h14v2.5M12 5v14M9 19h6" />,
+  filter: (
+    <>
+      <circle cx="9" cy="9.5" r="5" />
+      <circle cx="15" cy="9.5" r="5" />
+      <circle cx="12" cy="14.8" r="5" />
+    </>
+  ),
+  transition: <path d="M4 5.5h7v13H4zM13 5.5h7v13h-7M8 12h8M13.5 9.5 16 12l-2.5 2.5" />,
+  effects: <path d="M11 4.5 12.8 10l5.5 1.8-5.5 1.8L11 19l-1.8-5.4L3.7 11.8 9.2 10 11 4.5ZM18.5 4v4M16.5 6h4M19 16.5v3M17.5 18h3" />,
+  sticker: <path d="M12.5 4H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-5.5M12.5 4 20 11.5M12.5 4v4.5a3 3 0 0 0 3 3H20" />,
+  card: <path d="M4 6h16v12H4zM7.5 10l1.5 1.5 2.5-3M14 10.5h3.5M7.5 15h10" />,
+  template: <path d="M4.5 5h15v5h-15zM4.5 13h6.5v6H4.5zM14 13h5.5v6H14z" />,
+  deleteGap: <path d="M5 6h14M9.5 6V4h5v2M7 6l.6 7.5h8.8L17 6M3 19h7M7.5 16.5 10 19l-2.5 2.5M21 19h-7M16.5 16.5 14 19l2.5 2.5" />,
+  marker: <path d="M7 4.5h10v9.5l-5 5.5-5-5.5V4.5Z" />,
+  copy: <path d="M9 8.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM5 15.5v-10a1 1 0 0 1 1-1h9" />,
+  closeGaps: <path d="M3.5 6v12M20.5 6v12M6 12h4.5M8.5 9.5 11 12l-2.5 2.5M18 12h-4.5M15.5 9.5 13 12l2.5 2.5" />,
   menu: <path d="M4.5 7h15M4.5 12h15M4.5 17h15" />,
 } satisfies Record<string, ReactNode>;
 

@@ -1,4 +1,4 @@
-import type { CaptionCue, CaptionPreset } from '@acp/contracts';
+import type { CaptionCue, CaptionPreset, TextStyle } from '@acp/contracts';
 import { rationalToSeconds } from '@acp/contracts';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -6,7 +6,7 @@ import { describeError } from '../errors';
 import type { LocalProjectContentView } from '../platform';
 import { queryKeys } from '../queryKeys';
 import { useSession } from '../session';
-import type { CueChange } from './captions';
+import { type CueChange, fromSrt, placeCaptions } from './captions';
 import type { CaptionJobInput, CaptionJobView } from './captionTypes';
 import { normaliseEffects } from './composition';
 import type { LocalEditorCommands } from './useLocalEditor';
@@ -102,21 +102,61 @@ export function useCaptions(projectId: string, commands: LocalEditorCommands, re
   );
 
   const setStyle = useCallback(
-    (preset: CaptionPreset) =>
+    /** Null takes the style away, and leaves what the preset looks like. */
+    (change: { preset?: CaptionPreset; style?: TextStyle | null }) =>
       inTurn(async (content) => {
         const clips = content.composition.tracks
           .filter((track) => !track.locked)
           .flatMap((track) => track.clips)
           .flatMap((clip) => {
             const captions = clip.effects?.captions;
-            return captions && captions.preset !== preset ? [{ clipId: clip.id, captions: { ...captions, preset } }] : [];
+            if (!captions) return [];
+            const next = { ...captions, preset: change.preset ?? captions.preset };
+            if (change.style) next.style = change.style;
+            else if (change.style === null) delete next.style;
+            return JSON.stringify(next) === JSON.stringify(captions) ? [] : [{ clipId: clip.id, captions: next }];
           });
         return clips.length > 0 && (await commands.setCaptions(clips)) !== null;
       }),
     [commands, inTurn],
   );
 
-  return { job, starting, problem, make, cancel, edit, setStyle };
+  /** Changes the captions of every clip in one step. Resolves true when something changed. */
+  const editAll = useCallback(
+    (change: (cues: CaptionCue[]) => CaptionCue[]) =>
+      inTurn(async (content) => {
+        const clips = content.composition.tracks
+          .filter((track) => !track.locked)
+          .flatMap((track) => track.clips)
+          .flatMap((clip) => {
+            const captions = clip.effects?.captions;
+            if (!captions) return [];
+            const cues = change(captions.cues);
+            return JSON.stringify(cues) === JSON.stringify(captions.cues) ? [] : [{ clipId: clip.id, captions: { ...captions, cues } }];
+          });
+        return clips.length > 0 && (await commands.setCaptions(clips)) !== null;
+      }),
+    [commands, inTurn],
+  );
+
+  /** Takes the place of the captions these clips have. Resolves to the number that were placed. */
+  const importSrt = useCallback(
+    async (file: string, preset: CaptionPreset) => {
+      let placed = 0;
+      await inTurn(async (content) => {
+        const found = placeCaptions(fromSrt(file), content.composition);
+        const style = content.composition.tracks.flatMap((track) => track.clips).find((clip) => clip.effects?.captions?.style)?.effects?.captions?.style;
+        if (found.length === 0) return false;
+        const done = (await commands.setCaptions(found.map(({ clipId, cues }) => ({ clipId, captions: { preset, cues, ...(style ? { style } : {}) } })))) !== null;
+        if (done) placed = found.reduce((sum, { cues }) => sum + cues.length, 0);
+        return done;
+      });
+      return placed;
+    },
+    [commands, inTurn],
+  );
+
+  return { importSrt, job, starting, problem, make, cancel, edit, editAll, setStyle };
 }
 
 export type CaptionTools = ReturnType<typeof useCaptions>;

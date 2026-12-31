@@ -83,8 +83,11 @@ export const at = (value: number) => ({ numerator: Math.round(value * 1000), den
 export const allClips = (content: LocalProjectContentView): LocalClip[] =>
   content.composition.tracks.flatMap((track) => track.clips);
 
+/** The parts of the bridge that are one function, not a group of them. */
+type BridgeMethod = { [K in keyof DesktopBridge]: DesktopBridge[K] extends (...args: never[]) => unknown ? K : never }[keyof DesktopBridge];
+
 /** Calls one bridge method and returns either its value or the error message the renderer would see. */
-export async function callBridge<K extends Exclude<keyof DesktopBridge, 'config' | 'agents' | 'captions' | 'speech' | 'appInfo' | 'licence'>>(
+export async function callBridge<K extends BridgeMethod>(
   page: Page,
   method: K,
   ...args: Parameters<DesktopBridge[K]>
@@ -103,7 +106,7 @@ export async function callBridge<K extends Exclude<keyof DesktopBridge, 'config'
 }
 
 /** Like callBridge, but fails the test when the call is rejected. */
-export async function bridge<K extends Exclude<keyof DesktopBridge, 'config' | 'agents' | 'captions' | 'speech' | 'appInfo' | 'licence'>>(
+export async function bridge<K extends BridgeMethod>(
   page: Page,
   method: K,
   ...args: Parameters<DesktopBridge[K]>

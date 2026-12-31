@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import {
   identitiesMatch,
   identityIsConfident,
@@ -17,8 +17,14 @@ import {
   AiSdkVisionDirector,
   type CachedAnswer,
   compileComposition,
+  DEFAULT_EXPORT,
+  exportExtension,
+  type ExportOptions,
+  forExport,
   compileLocalPreview,
   ensureProxy,
+  proxyExists,
+  proxyFile,
   extractWaveform,
   gatewayCredentialsConfigured,
   readMediaIndex,
@@ -26,15 +32,34 @@ import {
   type LocalEditProposal,
   type MediaIndex,
   type ProjectMediaMap,
+  backgroundFile,
+  cutoutOf,
+  type Beats,
   detectSilence,
-  fitWordsToSound,
+  findBeats,
   transcribe,
   type TranscriptWord,
   type WaveformPeaks,
+  copyName,
+  type Loudness,
+  filesToListenTo,
+  listenTo,
+  matchSounds,
+  measureSound,
+  probeMedia,
+  quietLevel,
+  type SilenceRange,
+  type SoundPart,
+  type SoundSettings,
+  type SplitFile,
+  retimedName,
+  writeCleanSound,
+  writeRetimedCopy,
 } from '@acp/media-local';
 import type { CompositionView } from '@acp/contracts';
+import type { FrameRequest, RetimeInput } from '@acp/ui';
 import { userFacingError } from './ipc-validation';
-import { timelineSummary, toTimelineEditActions } from './local-media-director';
+import { coveredFiles, timelineSummary, toTimelineEditActions } from './local-media-director';
 import type { LocalContentAsset, LocalProjectContent } from './local-project-content';
 import { LocalProjectError } from './local-projects';
 import type {
@@ -57,12 +82,12 @@ type DeviceMediaBinding = LocalMediaAsset & {
 
 const EDIT_CANCELLED = 'Edit request cancelled';
 /** Part of the render cache key. Raise it when the renderer changes what it produces. */
-const RENDERER_VERSION = 4;
+const RENDERER_VERSION = 5;
 const MAX_FINISHED_RENDERS = 5;
 const MAX_PROPOSALS = 20;
 const STALE_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_WAVEFORM_JOBS = 2;
-/** Sources this small scrub fine without a proxy. */
+/** Videos this small play smoothly without a copy. */
 const PROXY_MIN_EDGE = 960;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FRAME_FILE = /^frame-\d+\.jpg$/;
@@ -193,6 +218,8 @@ export interface LocalMediaProjectContext {
 
 interface RenderJob {
   view: LocalRenderJobView;
+  /** Settles when the job is over, however it ended. */
+  over: Promise<void>;
   projectId: string;
   outputPath: string;
   controller: AbortController;
@@ -226,8 +253,13 @@ export class LocalMediaStore {
   private transcriptQueue: Promise<unknown> = Promise.resolve();
   private readonly waveforms = new Map<string, Promise<WaveformPeaks | null>>();
   private readonly waveformQueue: Array<() => void> = [];
+  private readonly cleaning = new Map<string, Promise<void>>();
   private waveformJobs = 0;
   private proxyQueue: Promise<void> = Promise.resolve();
+  /** Small copies that are still to be made, and those that could not be. */
+  private readonly copiesWanted = new Set<string>();
+  private readonly copiesFailed = new Set<string>();
+  private copying: AbortController | null = null;
   /** Every running piece of FFmpeg or model work, so quitting can stop all of it. */
   private readonly work = new Set<AbortController>();
   private closed = false;
@@ -334,8 +366,8 @@ export class LocalMediaStore {
     return this.importPaths(projectId, result.filePaths);
   }
 
-  /** Keeps every file that works. Throws only when none did. */
-  async importPaths(projectId: string, paths: string[]): Promise<LocalMediaAsset[]> {
+  /** Keeps every file that works. Throws only when none did. `name` is for a file of the app with a name of its own. */
+  async importPaths(projectId: string, paths: string[], name?: string): Promise<LocalMediaAsset[]> {
     const existing = await this.bindings(projectId);
     const added = new Set<DeviceMediaBinding>();
     const failures: string[] = [];
@@ -358,7 +390,7 @@ export class LocalMediaStore {
         id,
         projectId,
         locality: 'LOCAL_ONLY',
-        fileName,
+        fileName: name ?? fileName,
         bindingStatus: 'available',
         absolutePath,
         mtimeMs: inspection.mtimeMs,
@@ -549,7 +581,7 @@ export class LocalMediaStore {
     return controller;
   }
 
-  /** Resolves when the frames are ready. The scrubbing proxy is made afterwards, one file at a time. */
+  /** Resolves when the frames are ready. */
   async indexAsset(projectId: string, localAssetId: string): Promise<LocalMediaIndexView> {
     const asset = (await this.bindings(projectId)).find((item) => item.id === localAssetId);
     if (!asset) throw new Error('Local media not found');
@@ -579,7 +611,6 @@ export class LocalMediaStore {
     try {
       const index = await buildMediaIndex({ assetId: asset.id, absolutePath: asset.absolutePath, cacheDir: this.cacheDir, thumbFps: 1, signal });
       asset.indexStatus = 'ready';
-      this.queueProxy(asset);
       return index;
     } catch (error) {
       const failure = userFacingError(error);
@@ -591,26 +622,65 @@ export class LocalMediaStore {
     }
   }
 
-  private queueProxy(asset: DeviceMediaBinding): void {
-    if (asset.kind !== 'VIDEO' || Math.max(asset.width ?? 0, asset.height ?? 0) <= PROXY_MIN_EDGE) return;
-    const { id, absolutePath } = asset;
+  /**
+   * Small copies of large videos, for a preview that plays smoothly. Asking with `on` starts to make those that are
+   * missing, one at a time; without it, that stops. The export always reads the original.
+   */
+  async smoothCopies(projectId: string, on: boolean): Promise<{ ready: string[]; waiting: number }> {
+    if (!on) {
+      this.copiesWanted.clear();
+      this.copying?.abort();
+      return { ready: [], waiting: 0 };
+    }
+    const ready: string[] = [];
+    let waiting = 0;
+    for (const asset of await this.bindings(projectId)) {
+      if (asset.kind !== 'VIDEO' || asset.bindingStatus !== 'available' || Math.max(asset.width ?? 0, asset.height ?? 0) <= PROXY_MIN_EDGE) continue;
+      if (await proxyExists(this.cacheDir, asset.id)) ready.push(asset.id);
+      else if (!this.copiesFailed.has(asset.sha256)) {
+        waiting++;
+        this.queueCopy(asset);
+      }
+    }
+    return { ready, waiting };
+  }
+
+  private queueCopy({ id, absolutePath, sha256 }: DeviceMediaBinding): void {
+    if (this.copiesWanted.has(id)) return;
+    this.copiesWanted.add(id);
     this.proxyQueue = this.proxyQueue.then(async () => {
-      if (this.closed || this.byId.get(id)?.absolutePath !== absolutePath) return;
+      if (this.closed || !this.copiesWanted.has(id) || this.byId.get(id)?.absolutePath !== absolutePath) return void this.copiesWanted.delete(id);
       const controller = this.startWork();
+      this.copying = controller;
       try {
         await ensureProxy({ absolutePath, cacheDir: this.cacheDir, assetId: id, signal: controller.signal });
       } catch {
-        // Best effort: masters remain authoritative for playback and render.
+        // The original is played instead.
+        if (!controller.signal.aborted) this.copiesFailed.add(sha256);
       } finally {
+        this.copying = null;
         this.work.delete(controller);
+        this.copiesWanted.delete(id);
       }
     });
+  }
+
+  getCopyPath(assetId: string): string | null {
+    return UUID.test(assetId) && this.byId.get(assetId)?.bindingStatus === 'available' ? proxyFile(this.cacheDir, assetId) : null;
   }
 
   async getIndexView(localAssetId: string): Promise<LocalMediaIndexView | null> {
     if (!UUID.test(localAssetId)) return null;
     const index = await readMediaIndex(this.cacheDir, localAssetId);
     return index ? toIndexView(index) : null;
+  }
+
+  /** For work that reads the file itself. Stays in the main process, because it has the real path. */
+  async sourceOf(projectId: string, assetId: string): Promise<Pick<DeviceMediaBinding, 'absolutePath' | 'fileName' | 'kind' | 'frameRate' | 'durationSeconds'>> {
+    const asset = await this.binding(projectId, assetId);
+    await this.refreshBinding(asset);
+    if (asset.bindingStatus !== 'available') throw new Error(`Media is offline: ${asset.fileName}`);
+    return asset;
   }
 
   async getWaveform(projectId: string, assetId: string): Promise<LocalWaveformView | null> {
@@ -626,6 +696,142 @@ export class LocalMediaStore {
     }
     const waveform = await pending;
     return waveform && { assetId, ...waveform };
+  }
+
+  async findBeats(projectId: string, assetId: string): Promise<Beats | null> {
+    const asset = await this.binding(projectId, assetId);
+    if (asset.kind === 'IMAGE' || asset.hasAudio === false) return null;
+    await this.refreshBinding(asset);
+    if (asset.bindingStatus !== 'available') throw new Error(`Media is offline: ${asset.fileName}`);
+    const controller = new AbortController();
+    if (this.closed) controller.abort();
+    this.work.add(controller);
+    try {
+      return await findBeats(asset.absolutePath, { signal: controller.signal });
+    } finally {
+      this.work.delete(controller);
+    }
+  }
+
+  /** A better copy of the sound, as media of its own. Asking again gives the same copy. */
+  async cleanSound(projectId: string, assetId: string, settings: SoundSettings, folder: string, split?: SplitFile): Promise<LocalMediaAsset> {
+    const asset = await this.binding(projectId, assetId);
+    await this.refreshBinding(asset);
+    if (asset.bindingStatus !== 'available') throw new Error(`Media is offline: ${asset.fileName}`);
+    const target = join(folder, asset.sha256.slice(0, 16), copyName(asset.fileName, settings));
+    let pending = this.cleaning.get(target);
+    if (!pending) {
+      pending = (async () => {
+        const kept = await fs.stat(target).catch(() => null);
+        if (kept?.size) return;
+        await fs.mkdir(dirname(target), { recursive: true });
+        const controller = new AbortController();
+        if (this.closed) controller.abort();
+        this.work.add(controller);
+        try {
+          await writeCleanSound(asset.absolutePath, target, { signal: controller.signal, settings, split });
+        } finally {
+          this.work.delete(controller);
+        }
+      })().finally(() => this.cleaning.delete(target));
+      this.cleaning.set(target, pending);
+    }
+    await pending;
+    return (await this.importPaths(projectId, [target]))[0]!;
+  }
+
+  /** A piece of a file along a speed curve, or backwards, as media of its own. Asking again gives the same copy. */
+  async retime(projectId: string, { assetId, soundAssetId, retiming, frameRate }: RetimeInput, folder: string): Promise<LocalMediaAsset> {
+    const [asset, sound] = await Promise.all([assetId, soundAssetId ?? assetId].map((id) => this.binding(projectId, id)));
+    for (const item of [asset!, sound!]) {
+      await this.refreshBinding(item);
+      if (item.bindingStatus !== 'available') throw new Error(`Media is offline: ${item.fileName}`);
+    }
+    if (asset!.kind === 'IMAGE') throw new Error('A picture has no speed.');
+    const key = createHash('sha256').update(JSON.stringify([retiming, frameRate, sound!.sha256])).digest('hex').slice(0, 12);
+    const target = join(folder, asset!.sha256.slice(0, 16), key, retimedName(asset!.fileName, retiming, asset!.kind === 'AUDIO' ? 'wav' : 'mp4'));
+    let pending = this.cleaning.get(target);
+    if (!pending) {
+      pending = (async () => {
+        if ((await fs.stat(target).catch(() => null))?.size) return;
+        await fs.mkdir(dirname(target), { recursive: true });
+        const controller = this.startWork();
+        try {
+          await writeRetimedCopy(asset!.absolutePath, target, retiming, { rate: frameRate, signal: controller.signal, ...(soundAssetId ? { soundFrom: sound!.absolutePath } : {}) });
+        } finally {
+          this.work.delete(controller);
+        }
+      })().finally(() => this.cleaning.delete(target));
+      this.cleaning.set(target, pending);
+    }
+    await pending;
+    return (await this.importPaths(projectId, [target]))[0]!;
+  }
+
+  /** The quiet moments in the sound of a file. The preview asks for the same ones, so both get quieter at the same time. */
+  async findPauses(projectId: string, assetId: string): Promise<SilenceRange[]> {
+    const waveform = await this.getWaveform(projectId, assetId);
+    if (!waveform) return [];
+    const asset = await this.binding(projectId, assetId);
+    const file = join(this.cacheDir, 'pauses', `${asset.sha256}.json`);
+    try {
+      const cached = JSON.parse(await fs.readFile(file, 'utf8')) as SilenceRange[];
+      if (Array.isArray(cached) && cached.every((pause) => Number.isFinite(pause.startSeconds) && Number.isFinite(pause.endSeconds))) return cached;
+    } catch {
+      // Not cached yet, or damaged: listen again.
+    }
+    const controller = this.startWork();
+    try {
+      const peak = waveform.peaks.reduce((most, value) => Math.max(most, value), 0);
+      const pauses = await detectSilence(asset.absolutePath, quietLevel(peak), 0.4, { signal: controller.signal, durationSeconds: waveform.durationSeconds });
+      await fs.mkdir(dirname(file), { recursive: true });
+      await writeAtomic(file, JSON.stringify(pauses));
+      return pauses;
+    } finally {
+      this.work.delete(controller);
+    }
+  }
+
+  /** Where the sound of one file starts in that of another. Null when they did not hear the same. */
+  async matchSound(projectId: string, assetId: string, otherId: string, near: number): Promise<number | null> {
+    const controller = this.startWork();
+    const { signal } = controller;
+    try {
+      const heard: Int16Array[] = [];
+      for (const id of [assetId, otherId]) {
+        const asset = await this.binding(projectId, id);
+        await this.refreshBinding(asset);
+        if (asset.bindingStatus !== 'available') throw new Error(`Media is offline: ${asset.fileName}`);
+        if (asset.kind === 'IMAGE' || asset.hasAudio === false) return null;
+        heard.push(await listenTo(asset.absolutePath, { signal }));
+      }
+      // Lets everything else the app does come in between.
+      const pause = async () => {
+        await new Promise((next) => setImmediate(next));
+        signal.throwIfAborted();
+      };
+      return (await matchSounds(heard[0]!, heard[1]!, near, pause))?.offset ?? null;
+    } finally {
+      this.work.delete(controller);
+    }
+  }
+
+  /** How loud parts of files are, one after the other. */
+  async measureSound(projectId: string, parts: SoundPart[]): Promise<(Loudness | null)[]> {
+    const controller = this.startWork();
+    const { signal } = controller;
+    try {
+      const measured: (Loudness | null)[] = [];
+      for (const { assetId, from, seconds } of parts) {
+        const asset = await this.binding(projectId, assetId);
+        await this.refreshBinding(asset);
+        if (asset.bindingStatus !== 'available') throw new Error(`Media is offline: ${asset.fileName}`);
+        measured.push(asset.kind === 'IMAGE' || asset.hasAudio === false ? null : await measureSound(asset.absolutePath, { from, seconds }, { signal }));
+      }
+      return measured;
+    } finally {
+      this.work.delete(controller);
+    }
   }
 
   /** What is said in a file, written down on this computer and kept per file content. */
@@ -663,6 +869,26 @@ export class LocalMediaStore {
     }
   }
 
+  /** What was written down before. Null when nobody has listened to this file yet. */
+  async readTranscript(projectId: string, assetId: string): Promise<TranscriptWord[] | null> {
+    const asset = await this.binding(projectId, assetId);
+    return asset.kind === 'IMAGE' || asset.hasAudio === false ? [] : this.cachedTranscript(asset.sha256);
+  }
+
+  /** The number goes up when words or times get better, so that older ones are not used again. */
+  private transcriptFile(sha256: string): string {
+    return join(this.cacheDir, 'transcripts', `${sha256}.3.json`);
+  }
+
+  private async cachedTranscript(sha256: string): Promise<TranscriptWord[] | null> {
+    try {
+      const cached = JSON.parse(await fs.readFile(this.transcriptFile(sha256), 'utf8')) as TranscriptWord[];
+      return Array.isArray(cached) && cached.every((word) => typeof word.text === 'string' && Number.isFinite(word.startSeconds) && Number.isFinite(word.endSeconds)) ? cached : null;
+    } catch {
+      return null;
+    }
+  }
+
   private startTranscript(key: string, absolutePath: string): TranscriptRun {
     const controller = new AbortController();
     const listeners: TranscriptRun['listeners'] = new Set();
@@ -679,22 +905,17 @@ export class LocalMediaStore {
   }
 
   private async readOrTranscribe(sha256: string, absolutePath: string, controller: AbortController, onProgress: (fraction: number) => void): Promise<TranscriptWord[]> {
-    const dir = join(this.cacheDir, 'transcripts');
-    const file = join(dir, `${sha256}.json`);
-    try {
-      const cached = JSON.parse(await fs.readFile(file, 'utf8')) as TranscriptWord[];
-      if (Array.isArray(cached) && cached.every((word) => typeof word.text === 'string' && Number.isFinite(word.startSeconds) && Number.isFinite(word.endSeconds))) return cached;
-    } catch {
-      // Not cached yet, or damaged: listen again.
-    }
+    const file = this.transcriptFile(sha256);
+    const dir = dirname(file);
+    const cached = await this.cachedTranscript(sha256);
+    if (cached) return cached;
     if (this.closed) controller.abort();
     if (controller.signal.aborted) throw new Error('Cancelled');
     this.work.add(controller);
     try {
       const words = await transcribe(absolutePath, dir, { signal: controller.signal, onProgress });
-      const fitted = fitWordsToSound(words, await detectSilence(absolutePath, -35, 0.25, { signal: controller.signal }));
-      await writeAtomic(file, JSON.stringify(fitted));
-      return fitted;
+      await writeAtomic(file, JSON.stringify(words));
+      return words;
     } finally {
       this.work.delete(controller);
     }
@@ -723,6 +944,19 @@ export class LocalMediaStore {
       if (next) next();
       else this.waveformJobs -= 1;
     }
+  }
+
+  /** The same files for a copy of a project, under the new ids. Only the list is new. */
+  async copyProject(from: string, to: string, ids: ReadonlyMap<string, string>): Promise<void> {
+    const copies = await this.bindings(to);
+    for (const asset of await this.bindings(from)) {
+      const id = ids.get(asset.id);
+      if (!id) continue;
+      const copy: DeviceMediaBinding = { ...asset, id, projectId: to, previewUrl: `acplocal://media/${id}`, indexStatus: 'idle', indexError: null };
+      copies.push(copy);
+      this.byId.set(id, copy);
+    }
+    await this.saveProject(to);
   }
 
   cancelEditAgent(projectId: string): void {
@@ -761,6 +995,7 @@ export class LocalMediaStore {
     if (assets.length === 0) throw new Error('Import local media before running the local edit agent');
     const content = await this.projectContent(projectId);
     const timeline = content && timelineSummary(content);
+    const covered = content ? coveredFiles(content) : new Set<string>();
     const used = new Set(timeline?.tracks.flatMap((track) => track.clips.map((clip) => clip.assetId)));
     const mapAssets: ProjectMediaMap['assets'] = [];
     for (const asset of [...assets]) {
@@ -776,7 +1011,7 @@ export class LocalMediaStore {
         id: asset.id,
         fileName: asset.fileName,
         kind: asset.kind,
-        index,
+        index: index && covered.has(asset.id) ? { ...index, frames: [] } : index,
         durationSeconds: asset.kind === 'IMAGE' ? null : asset.durationSeconds,
       });
     }
@@ -837,16 +1072,26 @@ export class LocalMediaStore {
     return this.saveCopy(entry.previewPath, 'local-edit-preview.mp4', parent);
   }
 
-  async startCompositionRender(projectId: string, revision: number, composition: CompositionView): Promise<LocalRenderJobView> {
+  /** The picture of one moment, made by the same steps as the export. Asks where to save it. */
+  async saveFrame(projectId: string, composition: CompositionView, still: FrameRequest, parent: BrowserWindow | null): Promise<{ saved: boolean }> {
+    const { id } = await this.startCompositionRender(projectId, 0, composition, DEFAULT_EXPORT, still);
+    const job = this.renderJobs.get(id)!;
+    await job.over;
+    if (job.view.status !== 'SUCCEEDED') throw new Error(job.view.error ?? 'The picture could not be made.');
+    return { saved: (await this.exportRender(id, parent)).saved };
+  }
+
+  async startCompositionRender(projectId: string, revision: number, project: CompositionView, options: ExportOptions = DEFAULT_EXPORT, still?: FrameRequest): Promise<LocalRenderJobView> {
     const assets = await this.bindings(projectId);
+    const composition = forExport(project, options);
     const renderTracks = composition.tracks.filter((track) => track.kind === 'VIDEO' || track.kind === 'AUDIO');
-    const used = new Set(renderTracks.flatMap((track) => track.clips.map((clip) => clip.assetId)));
+    const used = new Set(renderTracks.flatMap((track) => track.clips.flatMap((clip) => [clip.assetId, clip.effects?.audio?.cleanAssetId ?? [], cutoutOf(clip.effects)?.maskAssetId ?? [], backgroundFile(clip.effects) ?? []].flat())));
     for (const asset of [...assets]) if (used.has(asset.id)) await this.refreshBinding(asset);
     const byId = new Map(assets.filter((asset) => used.has(asset.id)).map((asset) => [asset.id, asset]));
     const id = randomUUID();
     const controller = this.startWork();
     const view: LocalRenderJobView = { id, status: 'RUNNING', progress: 0, previewUrl: null, error: null };
-    const job: RenderJob = { view, projectId, outputPath: '', controller };
+    const job: RenderJob = { view, over: Promise.resolve(), projectId, outputPath: '', controller };
     this.renderJobs.set(id, job);
     const finish = (change: Partial<LocalRenderJobView>): LocalRenderJobView => {
       Object.assign(view, change);
@@ -861,10 +1106,10 @@ export class LocalMediaStore {
       return finish({ status: 'FAILED', error: `Media is offline: ${names.join(', ')}. Relink it or remove its clips.` });
     }
     const fingerprint = createHash('sha256')
-      .update(JSON.stringify([RENDERER_VERSION, composition, [...byId.values()].map((asset) => [asset.id, asset.sha256]).sort()]))
+      .update(JSON.stringify([RENDERER_VERSION, options, ...(still ? [still] : []), composition, [...byId.values()].map((asset) => [asset.id, asset.sha256]).sort()]))
       .digest('hex')
       .slice(0, 24);
-    const outputPath = join(this.cacheDir, 'renders', fingerprint, 'composition.mp4');
+    const outputPath = join(this.cacheDir, 'renders', fingerprint, `composition.${still?.format ?? exportExtension(options)}`);
     job.outputPath = outputPath;
     const succeed = () => finish({ status: 'SUCCEEDED', progress: 100, previewUrl: `acplocal://preview/${id}` });
     const snapshot = {
@@ -872,6 +1117,7 @@ export class LocalMediaStore {
       width: composition.width,
       height: composition.height,
       frameRate: composition.frameRate.numerator / composition.frameRate.denominator,
+      titles: composition.titles,
       tracks: renderTracks.map((track) => ({
         kind: track.kind as 'VIDEO' | 'AUDIO',
         role: track.role,
@@ -891,6 +1137,23 @@ export class LocalMediaStore {
             captions: clip.effects?.captions ?? null,
             audio: clip.effects?.audio ?? null,
             color: clip.effects?.color ?? null,
+            look: clip.effects?.look ?? null,
+            hide: clip.effects?.hide ?? null,
+            cutout: clip.effects?.cutout ?? null,
+            crop: clip.effects?.crop ?? null,
+            background: clip.effects?.background ?? null,
+            transitionIn: clip.effects?.transitionIn ?? null,
+            fadeInSeconds: clip.effects?.fadeInSeconds,
+            fadeOutSeconds: clip.effects?.fadeOutSeconds,
+            motion: clip.effects?.motion,
+            videoEffects: clip.effects?.videoEffects,
+            layout: clip.effects?.layout ?? null,
+            speed: clip.effects?.speed,
+            keyframes: clip.effects?.keyframes,
+            moves: clip.effects?.moves ?? null,
+            blend: clip.effects?.blend,
+            mask: clip.effects?.mask,
+            frame: clip.effects?.frame,
             hasAudio: source.hasAudio,
             audioChannels: source.audioChannels,
           };
@@ -901,17 +1164,22 @@ export class LocalMediaStore {
     const render = async () => {
       const cached = await fs.stat(outputPath).catch(() => null);
       if (!cached?.size) {
+        const pauses: Record<string, SilenceRange[]> = {};
+        for (const assetId of still ? [] : filesToListenTo(renderTracks)) pauses[assetId] = await this.findPauses(projectId, assetId);
         await compileComposition({
-          snapshot,
+          snapshot: { ...snapshot, pauses },
           paths,
           outFile: outputPath,
+          quality: options.quality,
+          soundOnly: options.kind === 'SOUND',
+          still,
           signal: controller.signal,
           onProgress: (progress) => (view.progress = Math.min(99, Math.max(view.progress, Math.floor(progress)))),
         });
       }
       succeed();
     };
-    void render().catch((error: unknown) => {
+    job.over = render().catch((error: unknown) => {
       const cancelled = controller.signal.aborted;
       finish({ status: cancelled ? 'CANCELLED' : 'FAILED', error: cancelled ? null : userFacingError(error).message });
     });
@@ -968,12 +1236,21 @@ export class LocalMediaStore {
     const job = this.renderJobs.get(id);
     if (!job || job.view.status !== 'SUCCEEDED') throw new Error('Local render is not ready');
     const name = await this.projectContext?.name(job.projectId).catch(() => '');
-    return this.saveCopy(job.outputPath, exportFileName(name ?? ''), parent);
+    return this.saveCopy(job.outputPath, exportFileName(name ?? '', extname(job.outputPath).slice(1)), parent);
+  }
+
+  /** For direct posting. Stays in the main process. */
+  async finishedVideo(id: string): Promise<{ path: string; size: number; seconds: number; width: number; height: number }> {
+    const job = this.renderJobs.get(id);
+    if (!job || job.view.status !== 'SUCCEEDED' || extname(job.outputPath) !== '.mp4') throw new Error('Export the video first.');
+    const [{ size }, probe] = await Promise.all([fs.stat(job.outputPath), probeMedia(job.outputPath)]);
+    return { path: job.outputPath, size, seconds: probe.durationSeconds ?? 0, width: probe.width ?? 0, height: probe.height ?? 0 };
   }
 
   /** Never returns the chosen path: absolute paths stay out of the renderer. */
   private async saveCopy(source: string, defaultPath: string, parent: BrowserWindow | null): Promise<{ saved: boolean; path: null }> {
-    const options = { defaultPath, filters: [{ name: 'MP4', extensions: ['mp4'] }] };
+    const extension = extname(source).slice(1);
+    const options = { defaultPath, filters: [{ name: extension.toUpperCase(), extensions: [extension] }] };
     const result = parent ? await dialog.showSaveDialog(parent, options) : await dialog.showSaveDialog(options);
     if (result.canceled || !result.filePath) return { saved: false, path: null };
     await this.copyExport(source, result.filePath);

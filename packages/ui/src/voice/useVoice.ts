@@ -1,20 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { describeError } from '../errors';
 import { useSession } from '../session';
+import { microphoneProblem } from './microphone';
 import { EndOfSpeech } from './voiceCommand';
 
 export type VoiceState = 'idle' | 'listening' | 'writing';
 
 const STEP_MS = 100;
-
-function microphoneProblem(error: unknown): string {
-  const name = error instanceof Error ? error.name : '';
-  if (name === 'NotAllowedError')
-    return 'Windows does not let this app use the microphone. Allow it under Settings, Privacy and security, Microphone.';
-  if (name === 'NotFoundError') return 'No microphone was found. Connect one and try again.';
-  if (name === 'NotReadableError') return 'The microphone is in use by another app.';
-  return describeError(error);
-}
 
 /**
  * Records one spoken phrase and has it written down on this computer. It stops by itself when the speaker stops.

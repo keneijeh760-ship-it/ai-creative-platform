@@ -1,3 +1,6 @@
+import type { TextLook } from './frame-layout';
+import type { LookSettings } from './visual-effects';
+
 export type LocalMediaKind = 'VIDEO' | 'AUDIO' | 'IMAGE';
 
 export interface SilenceRange {
@@ -59,7 +62,36 @@ export type TimelineAction =
   | { type: 'RippleDeleteRange'; trackId: string; startSeconds: number; durationSeconds: number }
   | { type: 'ApplyPrimitive'; name: 'punch_in'; clipId: string; params: { scale: number; x: number; y: number } }
   | { type: 'ApplyPrimitive'; name: 'color'; clipId: string; params: { brightness: number; contrast: number; saturation: number } }
-  | { type: 'ApplyPrimitive'; name: 'duck'; clipId: string; params: { gainDb: number } };
+  | { type: 'ApplyPrimitive'; name: 'duck'; clipId: string; params: { gainDb: number } }
+  /** What is left out stays as it is, and null takes it away. */
+  | { type: 'SetEffects'; clipId: string; effects: EffectsPatch }
+  /** 1 is normal, 0.5 half as fast. What comes after the clip moves along. */
+  | { type: 'SetSpeed'; clipId: string; speed: number }
+  | { type: 'InsertOnTop'; assetId: string; startSeconds: number; inSeconds: number; outSeconds: number; layout: PictureLayout }
+  | { type: 'AddText'; startSeconds: number; durationSeconds: number; text: string; style?: TextLook }
+  | { type: 'RemoveText'; textId: string }
+  | { type: 'AddSound'; soundId: string; startSeconds: number };
+
+export interface PictureLayout {
+  x: number;
+  y: number;
+  scale: number;
+  rotation?: number;
+  opacity?: number;
+  flipX?: boolean;
+  flipY?: boolean;
+}
+
+export interface ClipLookSummary {
+  look?: LookSettings;
+  transitionIn?: { id: string; seconds: number };
+  fadeInSeconds?: number;
+  fadeOutSeconds?: number;
+  motion?: string;
+  videoEffects?: { id: string; amount: number }[];
+  layout?: PictureLayout;
+}
+export type EffectsPatch = { [K in keyof ClipLookSummary]?: ClipLookSummary[K] | null };
 
 export type LocalEditAction = MediaEditAction | TimelineAction;
 
@@ -75,6 +107,10 @@ export interface TimelineClip {
   label: string | null;
   transform?: { scale: number; x: number; y: number } | null;
   color?: { brightness: number; contrast: number; saturation: number } | null;
+  /** Seconds of the source in one second of the timeline. 1 when left out, and 0 for a held frame. */
+  speed?: number;
+  /** Filter, transition and the like. Left out when the clip has none. */
+  effects?: ClipLookSummary;
 }
 
 export interface TimelineTrack {
@@ -92,6 +128,8 @@ export interface TimelineTrack {
 export interface TimelineSummary {
   frameRate: number;
   tracks: TimelineTrack[];
+  /** Left out when there is no text on the video. */
+  texts?: { id: string; startSeconds: number; durationSeconds: number; text: string }[];
 }
 
 export interface LocalEditProposal {

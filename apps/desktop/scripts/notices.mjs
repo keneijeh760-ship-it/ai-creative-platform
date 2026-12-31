@@ -56,8 +56,18 @@ export function noticesText(files, ffmpegVersion) {
 
   const fontFolder = resolve(desktop, '../../packages/media-local/fonts');
   const fonts = readdirSync(fontFolder)
-    .filter((name) => name.endsWith('-OFL.txt'))
-    .map((name) => `${RULE}\n${name.replace('-OFL.txt', '')}, a caption font\nLicence: SIL Open Font License 1.1\n${RULE}\n\n${readFileSync(join(fontFolder, name), 'utf8').trim()}\n`);
+    .filter((name) => /-(OFL|Apache)\.txt$/.test(name))
+    .map((name) => `${RULE}\n${name.replace(/-(OFL|Apache)\.txt$/, '')}, a caption font\nLicence: ${name.endsWith('-OFL.txt') ? 'SIL Open Font License 1.1' : 'Apache License 2.0'}\n${RULE}\n\n${readFileSync(join(fontFolder, name), 'utf8').trim()}\n`);
+
+  fonts.push(`${RULE}\nBlazeFace short range, the model that finds faces\nLicence: Apache License 2.0\n${RULE}\n\n${readFileSync(resolve(desktop, '../../packages/media-local/models/BlazeFace-Apache.txt'), 'utf8').trim()}\n`);
+  const person = resolve(desktop, '../../packages/media-local/models/person');
+  fonts.push(`${RULE}\nMediaPipe Tasks Vision 1.5.0 and the selfie multiclass model, which cut people out\nLicence: Apache License 2.0. Changed for ClipAide: the code that sent usage records was removed.\n${RULE}\n\n${['LICENSE.txt', 'NOTICE.txt'].map((name) => readFileSync(join(person, name), 'utf8').trim()).join('\n\n')}\n`);
+
+  const split = resolve(desktop, '../../packages/media-local/models/split');
+  fonts.push(`${RULE}\nONNX Runtime Web and Spleeter, which separate voice and music\nLicence: MIT\n${RULE}\n\n${['LICENSE.txt', 'NOTICE.txt'].map((name) => readFileSync(join(split, name), 'utf8').trim()).join('\n\n')}\n`);
+
+  // The same list that the browser version shows.
+  fonts.push(`${RULE}\nMusic\nLicence: CC0 1.0, public domain\n${RULE}\n\n${readFileSync(resolve(desktop, '../web/public/music-licences.txt'), 'utf8').trim()}\n`);
 
   return [
     'THIRD PARTY NOTICES FOR CLIPAIDE',

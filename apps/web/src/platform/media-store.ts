@@ -1,7 +1,11 @@
 import type { LocalContentAsset } from '../../../desktop/src/main/local-project-content';
-import type { LocalMediaAsset, LocalMediaIndexView, LocalWaveformView } from '../../../../packages/ui/src/platform';
+import type { LocalMediaAsset, LocalMediaIndexView, LocalWaveformView, RetimeInput } from '../../../../packages/ui/src/platform';
 import { runTask } from '../engine/client';
 import type { FrameSamples, MediaFacts } from '../engine/protocol';
+import type { Loudness } from '../../../../packages/media-local/src/loudness';
+import { parseRetiming, retimedName } from '../../../../packages/media-local/src/speed-curve';
+import { quietLevel } from '../../../../packages/media-local/src/volume-shape';
+import { copyName, type SoundPart, type SoundSettings } from '../../../../packages/media-local/src/voice';
 import { type AudioAnalysis, keepRanges } from '../engine/silence';
 import { readStored, removeStored } from '../engine/storage';
 import { deleteValues, readAll, readValue, writeValue } from './database';
@@ -74,6 +78,11 @@ export class MediaStore {
     return this.adopt(projectId, same?.id ?? crypto.randomUUID(), { file, handle: null }, await inspect(file));
   }
 
+  /** Sound made in the editor. Every recording is its own file. */
+  async adoptRecording(projectId: string, file: File): Promise<LocalMediaAsset> {
+    return this.adopt(projectId, crypto.randomUUID(), { file, handle: null }, await inspect(file));
+  }
+
   /** Asks to reopen the original first. Only when that is refused or it is gone does the person have to find it. */
   async relink(projectId: string, asset: LocalContentAsset): Promise<RelinkResult> {
     const record = (await readValue<MediaRecord>('media', asset.id)) ?? missingRecord(projectId, asset);
@@ -124,9 +133,77 @@ export class MediaStore {
     return analysis && { assetId, durationSeconds: analysis.durationSeconds, peaks: analysis.peaks };
   }
 
+  /** A better copy of the sound. The same source and settings give the same copy, which is then kept once. */
+  async cleanSound(projectId: string, assetId: string, settings: SoundSettings): Promise<LocalMediaAsset> {
+    const record = await this.record(assetId);
+    const sound = await runTask({ type: 'clean', file: await this.open(record), settings });
+    if (!sound) throw new Error('This file has no sound.');
+    return this.adoptSound(projectId, new File([sound], copyName(record.fileName, settings), { type: 'audio/wav' }));
+  }
+
+  /** A piece of a file along a speed curve, or backwards. The same piece and curve give the same copy, which is then kept once. */
+  async retime(projectId: string, { assetId, soundAssetId, retiming, frameRate }: RetimeInput): Promise<LocalMediaAsset> {
+    const record = await this.record(assetId);
+    if (record.kind === 'IMAGE') throw new Error('A picture has no speed.');
+    const soundFrom = soundAssetId ? await this.open(await this.record(soundAssetId)) : null;
+    const target = { folder: FOLDER, name: `retime-${crypto.randomUUID()}` };
+    try {
+      const { extension } = await runTask({
+        ...{ type: 'retime' as const, file: await this.open(record), soundFrom, retiming: parseRetiming(retiming) },
+        ...{ fps: frameRate.numerator / frameRate.denominator, target },
+      });
+      const made = await readStored(target.folder, target.name);
+      if (!made) throw new Error('The browser removed the copy. Free some disk space and try again.');
+      return await this.adoptSound(projectId, new File([made], retimedName(record.fileName, retiming, extension), { type: extension === 'mp4' ? 'video/mp4' : 'audio/wav' }));
+    } finally {
+      await removeStored(target.folder, target.name).catch(() => undefined);
+    }
+  }
+
+  /** The quiet moments in a sound. The preview and the export ask for the same ones, so both get quieter at the same time. */
+  async pauses(assetId: string): Promise<AudioAnalysis['silenceRanges']> {
+    const record = await this.record(assetId);
+    const audio = await this.audio(record);
+    if (!audio) return [];
+    const quietDb = quietLevel(audio.peaks.reduce((most, value) => Math.max(most, value), 0));
+    if (quietDb >= -30) return audio.silenceRanges;
+    let found = this.quiet.get(record.sha256);
+    if (!found) {
+      found = this.open(record).then(async (file) => (await runTask({ type: 'analyse', file, quietDb }))?.silenceRanges ?? []);
+      this.quiet.set(record.sha256, found);
+      found.catch(() => this.quiet.delete(record.sha256));
+    }
+    return found;
+  }
+
+  async measureSound(parts: SoundPart[]): Promise<(Loudness | null)[]> {
+    const measured: (Loudness | null)[] = [];
+    for (const assetId of new Set(parts.map((part) => part.assetId))) {
+      const places = parts.flatMap((part, i) => (part.assetId === assetId ? [i] : []));
+      const found = await runTask({ type: 'measure', file: await this.open(await this.record(assetId)), parts: places.map((i) => parts[i]!) });
+      places.forEach((place, i) => (measured[place] = found[i]!));
+    }
+    return measured;
+  }
+
+  async matchSound(assetId: string, otherId: string, near: number): Promise<number | null> {
+    const [first, second] = await Promise.all([this.record(assetId), this.record(otherId)]);
+    if (!first.hasAudio || !second.hasAudio) return null;
+    return runTask({ type: 'match', file: await this.open(first), other: await this.open(second), near });
+  }
+
+  async beats(assetId: string) {
+    return runTask({ type: 'beats', file: await this.open(await this.record(assetId)) });
+  }
+
   async fileFor(assetId: string): Promise<{ file: File; hasAudio: boolean; kind: MediaFacts['kind'] }> {
     const record = await this.record(assetId);
     return { file: await this.open(record), hasAudio: record.hasAudio, kind: record.kind };
+  }
+
+  /** Whether any project still has this content. */
+  async keeps(sha256: string): Promise<boolean> {
+    return (await readAll<MediaRecord>('media')).some((record) => record.sha256 === sha256);
   }
 
   async deleteProject(projectId: string): Promise<void> {
@@ -139,8 +216,23 @@ export class MediaStore {
     await deleteValues('analysis', hashes);
     for (const { id, source } of own) {
       this.forgetUrl(id);
-      if (source?.type === 'copy') await removeStored(FOLDER, source.name);
+      await this.release(source);
     }
+  }
+
+  /** The same media under new ids in another project. Both read the same stored files. */
+  async copyProject(from: string, to: string, ids: ReadonlyMap<string, string>): Promise<void> {
+    for (const record of await readAll<MediaRecord>('media')) {
+      const id = record.projectId === from ? ids.get(record.id) : undefined;
+      if (id) await writeValue('media', id, { ...record, id, projectId: to });
+    }
+  }
+
+  /** Removes a stored file, unless a copy of the project still plays it. Call this after the record is gone. */
+  private async release(source: Source | null | undefined): Promise<void> {
+    if (source?.type !== 'copy') return;
+    const used = (await readAll<MediaRecord>('media')).some((record) => record.source?.type === 'copy' && record.source.name === source.name);
+    if (!used) await removeStored(FOLDER, source.name);
   }
 
   private async record(assetId: string): Promise<MediaRecord> {
@@ -210,9 +302,12 @@ export class MediaStore {
       if (copy) await removeStored(FOLDER, name).catch(() => undefined);
       throw error;
     }
-    if (previous?.source?.type === 'copy') await removeStored(FOLDER, previous.source.name).catch(() => undefined);
+    await this.release(previous?.source).catch(() => undefined);
     return this.view(record);
   }
+
+  /** The pauses of quiet recordings, by content. */
+  private readonly quiet = new Map<string, Promise<AudioAnalysis['silenceRanges']>>();
 
   /** One soundtrack at a time: each is decoded from start to end. */
   private audio(record: MediaRecord): Promise<AudioAnalysis | null> {
@@ -267,8 +362,7 @@ export class MediaStore {
 
 async function inspect(file: File): Promise<MediaFacts> {
   const kind = kindOf(file.name);
-  if (/\.gif$/i.test(file.name)) throw new Error('Animated GIFs only work in the Windows app. Convert it to MP4 to use it here.');
-  if (!kind) throw new Error('This file type is not supported. Use MP4, MOV, MKV, WebM, MP3, WAV, AAC, M4A, FLAC, PNG, JPEG or WebP.');
+  if (!kind) throw new Error('This file type is not supported. Use MP4, MOV, MKV, WebM, MP3, WAV, AAC, M4A, FLAC, PNG, JPEG, WebP or GIF.');
   if (file.size === 0) throw new Error('The file is empty.');
   return runTask({ type: 'probe', file, kind });
 }

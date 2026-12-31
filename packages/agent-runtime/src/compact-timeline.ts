@@ -8,6 +8,15 @@ export interface CompactClip {
   inPointSeconds: number;
   transform?: { scale: number; x: number; y: number } | null;
   color?: { brightness: number; contrast: number; saturation: number } | null;
+  /** 1 when left out, and 0 for a held frame. */
+  speed?: number;
+  effects?: {
+    look?: { id?: string; strength?: number };
+    transitionIn?: { id: string; seconds: number };
+    motion?: string;
+    videoEffects?: { id: string; amount: number }[];
+    layout?: { x: number; y: number; scale: number };
+  };
 }
 
 export interface CompactTrack {
@@ -33,6 +42,8 @@ export interface CompactInput {
   frameRate: number;
   tracks: CompactTrack[];
   assets: CompactAsset[];
+  /** Text on the video. */
+  texts?: { id: string; startSeconds: number; durationSeconds: number; text: string }[];
   /** Only clips that touch this stretch are listed. Leave out for the whole timeline. */
   window?: { startSeconds: number; endSeconds: number } | null;
   /** Non-silent ranges are long, so they are sent only when the request is about sound or pauses. */
@@ -83,11 +94,12 @@ export class IdAliases {
 }
 
 /** The same project always gets the same short ids, whichever part of it is sent. */
-export function aliasesFor(input: Pick<CompactInput, 'tracks' | 'assets'>): IdAliases {
+export function aliasesFor(input: Pick<CompactInput, 'tracks' | 'assets' | 'texts'>): IdAliases {
   const aliases = new IdAliases();
   aliases.add('m', input.assets.map((asset) => asset.id));
   aliases.add('t', input.tracks.map((track) => track.id));
   aliases.add('c', input.tracks.flatMap((track) => track.clips.map((clip) => clip.id)));
+  aliases.add('x', (input.texts ?? []).map((text) => text.id));
   return aliases;
 }
 
@@ -101,6 +113,13 @@ function clipLine(clip: CompactClip, aliases: IdAliases): string {
   if (clip.linkedClipId) parts.push(`+${aliases.short(clip.linkedClipId)}`);
   if (clip.transform && clip.transform.scale !== 1) parts.push(`zoom ${clip.transform.scale}`);
   if (clip.color) parts.push(`color ${clip.color.brightness}/${clip.color.contrast}/${clip.color.saturation}`);
+  if (clip.speed !== undefined && clip.speed !== 1) parts.push(clip.speed === 0 ? 'held frame' : `speed ${clip.speed}x`);
+  const { look, transitionIn, motion, videoEffects, layout } = clip.effects ?? {};
+  if (look?.id) parts.push(`filter ${look.id}`);
+  if (transitionIn) parts.push(`transition ${transitionIn.id} ${time(transitionIn.seconds)}`);
+  if (motion) parts.push(`motion ${motion}`);
+  if (videoEffects?.length) parts.push(`effects ${videoEffects.map((effect) => effect.id).join('/')}`);
+  if (layout) parts.push(`on top at ${time(layout.x)}/${time(layout.y)} size ${time(layout.scale)}`);
   return parts.join(' ');
 }
 
@@ -133,10 +152,12 @@ export function compactTimeline(input: CompactInput): { text: string; aliases: I
     // Only the sound that is used by a listed clip can matter.
     const used = input.tracks.flatMap((track) => track.clips.filter((clip) => clip.assetId === asset.id && inWindow(clip)));
     const ranges = asset.keepRanges.filter((range) =>
-      used.some((clip) => range.startSeconds < clip.inPointSeconds + clip.durationSeconds && range.endSeconds > clip.inPointSeconds),
+      used.some((clip) => range.startSeconds < clip.inPointSeconds + clip.durationSeconds * (clip.speed ?? 1) && range.endSeconds > clip.inPointSeconds),
     );
     const more = ranges.length > MAX_RANGES ? ` and ${ranges.length - MAX_RANGES} more` : '';
     return `${line} not silent: ${ranges.slice(0, MAX_RANGES).map((range) => `${time(range.startSeconds)}-${time(range.endSeconds)}`).join(' ')}${more}`;
   });
-  return { text: [`${time(input.frameRate)} fps`, 'Media', ...mediaLines, 'Tracks', ...trackLines].join('\n'), aliases, omittedClips };
+  const texts = (input.texts ?? []).filter((text) => !window || (text.startSeconds < window.endSeconds && text.startSeconds + text.durationSeconds > window.startSeconds));
+  const textLines = texts.length > 0 ? ['Text on the video', ...texts.map((text) => `${aliases.short(text.id)} ${time(text.startSeconds)}-${time(text.startSeconds + text.durationSeconds)} ${name(text.text)}`)] : [];
+  return { text: [`${time(input.frameRate)} fps`, 'Media', ...mediaLines, 'Tracks', ...trackLines, ...textLines].join('\n'), aliases, omittedClips };
 }

@@ -1,5 +1,7 @@
-import type { TrackView } from '@acp/contracts';
+import type { TextTitle, TrackView } from '@acp/contracts';
+import { musicKey, type MusicTrack } from '../../../media-local/src/music';
 import type { SoundEffect } from '../../../media-local/src/sound-effects';
+import { type Sticker, stickerKey } from '../../../media-local/src/stickers';
 import type { LocalMediaAsset } from '../platform';
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAgents } from '../agent/useAgents';
@@ -8,6 +10,8 @@ import { AssistantPanel } from '../editor/AssistantPanel';
 import { assistantThreads } from '../editor/assistantThread';
 import { captionTarget } from '../editor/captions';
 import { CaptionsPanel } from '../editor/CaptionsPanel';
+import { TranscriptPanel } from '../editor/TranscriptPanel';
+import { useTranscript } from '../editor/useTranscript';
 import {
   clipEnd,
   clipStart,
@@ -18,26 +22,45 @@ import {
   trackSpans,
 } from '../editor/composition';
 import { TooltipLayer } from '../editor/controls';
+import { GroupDialog, ReplaceDialog } from '../editor/CutDialogs';
+import { FindCutsDialog } from '../editor/FindCutsDialog';
 import { ExportDialog } from '../editor/ExportDialog';
 import { Inspector } from '../editor/Inspector';
 import { Resizer, usePanelLayout } from '../editor/layout';
+import { useMarkers } from '../editor/markers';
 import { MediaPool } from '../editor/MediaPool';
 import { LiveValue, PlaybackClock } from '../editor/playback';
 import type { LiveEffects } from '../editor/ProgramMonitor';
 import { ShortcutsDialog, useShortcuts } from '../editor/shortcuts';
-import type { SourceRange } from '../editor/SourceMonitor';
+import type { SourceMoment, SourceRange } from '../editor/SourceMonitor';
 import { Timeline, type TimelineHandle, type TimelineTool } from '../editor/Timeline';
 import { TopBar } from '../editor/TopBar';
 import { useAssistant } from '../editor/useAssistant';
 import { useCaptions } from '../editor/useCaptions';
 import { useExport } from '../editor/useExport';
 import { useLocalEditor } from '../editor/useLocalEditor';
+import { usePauses } from '../editor/usePauses';
+import { useSmoothCopies } from '../editor/useSmoothCopies';
+import { useVisuals } from '../editor/useVisuals';
+import { hasGraphic } from '../../../media-local/src/graphics';
+import { GraphicInspector } from '../editor/GraphicInspector';
+import { TextInspector } from '../editor/TextInspector';
 import { useTimelineActions } from '../editor/useTimelineActions';
 import { type FrameChange, Viewer, type ViewerMode } from '../editor/Viewer';
 import { describeError } from '../errors';
+import type { FrameFormat, ProjectVersionView } from '../project/types';
+import { VersionsDialog } from '../project/VersionsDialog';
 import { useSession } from '../session';
+import { useVoiceover } from '../voice/useVoiceover';
+import { VoiceoverBar } from '../voice/VoiceoverBar';
+import { placeRecording } from '../record/placeRecording';
+import { RecordDialog } from '../record/RecordDialog';
+import type { SavedPart } from '../record/types';
+import { UnfinishedTakes } from '../record/UnfinishedTakes';
+import { DEFAULT_FRAME_SHAPE, shapeOf } from '../../../media-local/src/frame-layout';
 
 const STILL_FALLBACK_SECONDS = 3;
+const STICKER_SECONDS = 3;
 const NO_ASSETS: LocalMediaAsset[] = [];
 
 export function LocalEditorScreen({ projectId, onClose }: { projectId: string; onClose: () => void }) {
@@ -50,7 +73,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
   const [mode, setMode] = useState<ViewerMode>('program');
   const [tool, setTool] = useState<TimelineTool>('select');
   const [snap, setSnap] = useState(true);
-  const [dialog, setDialog] = useState<'export' | 'shortcuts' | null>(null);
+  const [dialog, setDialog] = useState<'export' | 'record' | 'shortcuts' | 'versions' | 'replace' | 'group' | 'cuts' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const timeline = useRef<TimelineHandle>(null);
   const dragAsset = useRef<LocalMediaAsset | null>(null);
@@ -60,6 +83,9 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
   const captionTools = useCaptions(projectId, commands, refresh);
   const [captionsOpen, setCaptionsOpen] = useState(false);
   const captionsShown = captionsOpen && layout.inspector;
+  const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const transcriptShown = transcriptOpen && !captionsOpen && layout.inspector;
+  const [moment, setMoment] = useState<SourceMoment | null>(null);
   const agents = useAgents();
   const agentChanges = agents.overview?.changes[projectId] ?? 0;
   useEffect(() => {
@@ -68,10 +94,12 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
   const data = content.data;
   const composition = data?.composition;
   const assets = media.data ?? NO_ASSETS;
+  const { played, smooth } = useSmoothCopies(projectId, assets, clock);
   const fps = composition ? framesPerSecond(composition) : 30;
+  const pauses = usePauses(projectId, composition);
   const plan = useMemo(
-    () => (composition ? planPlayback(composition, assets) : { entries: [], duration: 0, brollWindows: [] }),
-    [composition, assets],
+    () => (composition ? planPlayback(composition, played, pauses) : { entries: [], duration: 0, brollWindows: [] }),
+    [composition, played, pauses],
   );
   clock.configure(plan.duration, fps);
   useEffect(() => {
@@ -88,24 +116,33 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
     () => (composition?.tracks ?? []).flatMap((track) => track.clips.map((clip) => ({ clip, track }))),
     [composition],
   );
+  const transcriptTools = useTranscript({ projectId, composition, assets, commands, open: transcriptShown });
+  const toggleTranscript = useCallback(() => {
+    setTranscriptOpen(!transcriptShown);
+    setCaptionsOpen(false);
+    if (!layout.inspector) toggle('inspector');
+  }, [layout.inspector, toggle, transcriptShown]);
+  const hearsSpeech = platform.captions?.speech !== undefined;
+  const transcriptButton = useMemo(() => (hearsSpeech ? { open: transcriptShown, onToggle: toggleTranscript } : undefined), [hearsSpeech, toggleTranscript, transcriptShown]);
   // The captions panel takes the place of the inspector, next to the picture it is about.
   const offersCaptions =
     platform.captions !== undefined &&
-    (platform.captions.speech !== undefined || captionsOpen || items.some((item) => item.clip.effects?.captions));
+    composition !== undefined;
   const toggleCaptions = useCallback(() => {
     setCaptionsOpen(!captionsShown);
+    setTranscriptOpen(false);
     if (!layout.inspector) toggle('inspector');
   }, [captionsShown, layout.inspector, toggle]);
   const togglePanel = useCallback(
     (panel: 'media' | 'inspector' | 'assistant') =>
-      panel === 'inspector' && captionsShown ? setCaptionsOpen(false) : toggle(panel),
-    [captionsShown, toggle],
+      panel === 'inspector' && (captionsShown || transcriptShown) ? (setCaptionsOpen(false), setTranscriptOpen(false)) : toggle(panel),
+    [captionsShown, toggle, transcriptShown],
   );
   const captionsButton = useMemo(
     () => (offersCaptions ? { open: captionsShown, onToggle: toggleCaptions } : undefined),
     [captionsShown, offersCaptions, toggleCaptions],
   );
-  const topBarLayout = useMemo(() => ({ ...layout, inspector: layout.inspector && !captionsShown }), [captionsShown, layout]);
+  const topBarLayout = useMemo(() => ({ ...layout, inspector: layout.inspector && !captionsShown && !transcriptShown }), [captionsShown, layout, transcriptShown]);
   // Undo, the assistant and splits can remove clips that were selected.
   const selectedIds = useMemo(() => {
     const present = new Set(items.map((item) => item.clip.id));
@@ -116,6 +153,9 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
       ? items.find((item) => item.clip.id === selectedIds[selectedIds.length - 1])
       : undefined;
   const usedAssetIds = useMemo(() => new Set(items.map((item) => item.clip.assetId)), [items]);
+  // Text is copied with the same keys as clips. The newest copy is the one that is pasted.
+  const [copiedTitle, setCopiedTitle] = useState<TextTitle | null>(null);
+  const forgetTitle = useCallback(() => setCopiedTitle(null), []);
   const actions = useTimelineActions({
     content: data,
     assets,
@@ -123,13 +163,23 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
     selectedIds,
     commands,
     onSelect: setSelection,
+    onNotice: setNotice,
+    onCopy: forgetTitle,
   });
+  const markers = useMarkers({ content: data, clock, commands, onNotice: setNotice });
+  const visuals = useVisuals({ projectId, composition, plan, clock, selectedIds, commands, onSelect: setSelection, onNotice: setNotice });
+  const { selectTitle } = visuals;
+  const chosenTitle = selectedIds.length === 0 ? visuals.title : null;
   const assistant = useAssistant({ projectId, content: data, assets, refresh });
 
-  const select = useCallback((ids: string[]) => {
-    setSelection(ids);
-    setMode('program');
-  }, []);
+  const select = useCallback(
+    (ids: string[]) => {
+      setSelection(ids);
+      selectTitle(null);
+      setMode('program');
+    },
+    [selectTitle],
+  );
   const selectMedia = useCallback(
     (id: string) => {
       clock.pause();
@@ -138,6 +188,14 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
       setMode('source');
     },
     [clock],
+  );
+
+  const showInFile = useCallback(
+    (assetId: string, seconds: number) => {
+      selectMedia(assetId);
+      setMoment({ assetId, seconds });
+    },
+    [selectMedia],
   );
 
   const place = useCallback(
@@ -206,6 +264,86 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
     },
     [clock, commands, composition, fps, place],
   );
+  /** At the playhead, on a track of its own where that one is taken. It ends with the pictures, or is there for all of its length. */
+  const addMusic = useCallback(
+    async (track: MusicTrack) => {
+      const at = clock.getTime();
+      const asset = await commands.addSound(musicKey(track));
+      if (!asset) return;
+      const whole = asset.durationSeconds ?? track.seconds;
+      const end = Math.max(0, ...(composition?.tracks ?? []).filter((item) => item.kind === 'VIDEO').flatMap((item) => item.clips.map(clipEnd)));
+      const length = end - at >= 1 ? Math.min(whole, end - at) : whole;
+      const free = (tracks: readonly TrackView[]) =>
+        tracks
+          .filter((item) => item.kind === 'AUDIO' && item.role === 'MUSIC' && item.name !== 'Voiceover' && !item.locked && !item.muted)
+          .sort((a, b) => a.sortIndex - b.sortIndex)
+          .find((item) => Math.abs(nearestFreeStart(trackSpans(item, new Set()), at, length) - at) < 0.5 / fps);
+      const target = free(composition?.tracks ?? []) ?? free((await commands.addMusicTrack())?.composition.tracks ?? []);
+      if (target) await place(asset, length < whole ? { inSeconds: 0, outSeconds: length } : null, { trackId: target.id, start: at });
+    },
+    [clock, commands, composition, fps, place],
+  );
+  /** At the playhead, over everything that is there. */
+  const addSticker = useCallback(
+    async (sticker: Sticker) => {
+      const at = clock.getTime();
+      const asset = await commands.addSound(stickerKey(sticker));
+      if (!asset) return;
+      const pictures = (tracks: readonly TrackView[]) => tracks.filter((track) => track.kind === 'VIDEO').sort((a, b) => a.sortIndex - b.sortIndex);
+      // The highest track, so that no picture hides it. The first one holds the video itself.
+      const free = (tracks: readonly TrackView[]) => {
+        const top = pictures(tracks).slice(1).at(-1);
+        return top && !top.locked && !top.muted && Math.abs(nearestFreeStart(trackSpans(top, new Set()), at, STICKER_SECONDS) - at) < 0.5 / fps ? top : undefined;
+      };
+      const track = free(composition?.tracks ?? []) ?? free((await commands.addTrack('VIDEO'))?.composition.tracks ?? []);
+      if (!track) return;
+      const id = await commands.addClip({ asset, trackId: track.id, start: toTime(at, fps), duration: toTime(STICKER_SECONDS, fps), effects: { layout: { x: 0.5, y: 0.5, scale: 0.3 } } });
+      if (id) select([id]);
+    },
+    [clock, commands, composition, fps, select],
+  );
+  /** On the voiceover track where it was said, or on a new one when another recording is there already. */
+  const saveVoiceover = useCallback(
+    async (recording: Uint8Array<ArrayBuffer>, at: number, seconds: number) => {
+      const taken = assets.map((asset) => /^Voiceover (\d+)/.exec(asset.fileName)?.[1]).map(Number);
+      const asset = await commands.addRecording(`Voiceover ${Math.max(0, ...taken.filter(Number.isFinite)) + 1}`, recording);
+      const free = (tracks: readonly TrackView[]) =>
+        tracks.find(
+          (track) =>
+            track.kind === 'AUDIO' &&
+            track.name === 'Voiceover' &&
+            !track.locked &&
+            Math.abs(nearestFreeStart(trackSpans(track, new Set()), at, asset.durationSeconds ?? seconds) - at) < 0.5 / fps,
+        );
+      const track = free(composition?.tracks ?? []) ?? free((await commands.addVoiceTrack())?.composition.tracks ?? []);
+      if (track) await place(asset, null, { trackId: track.id, start: at });
+      setNotice(track ? 'Voiceover added to the timeline.' : 'Voiceover saved with your media.');
+    },
+    [assets, commands, composition, fps, place],
+  );
+  /** After everything that is there, so that one take after another makes the video. One undo step. */
+  const saveTake = useCallback(
+    async (parts: SavedPart[]) => {
+      await refresh();
+      const { composition: now } = await platform.getLocalProjectContent!(projectId);
+      const { actions: steps, start } = placeRecording(parts, now);
+      const placed = await commands.batch(steps);
+      if (placed) clock.seek(start);
+      setMode('program');
+      setNotice(placed ? 'Recording added to the timeline.' : 'Recording saved with your media.');
+    },
+    [clock, commands, platform, projectId, refresh],
+  );
+  const recordVideo = useCallback(() => {
+    clock.pause();
+    setDialog('record');
+  }, [clock]);
+  const voiceover = useVoiceover({ clock, inBrowser: platform.kind === 'web', save: saveVoiceover });
+  const { start: startVoiceover } = voiceover;
+  const recordVoiceover = useCallback(() => {
+    setMode('program');
+    startVoiceover();
+  }, [startVoiceover]);
   const dropAsset = useCallback(
     (asset: LocalMediaAsset, trackId: string, start: number) => void place(asset, null, { trackId, start }),
     [place],
@@ -218,6 +356,34 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
   const checkpoint = useCallback(() => {
     void commands.checkpoint().then((saved) => saved && setNotice('Checkpoint saved.'));
   }, [commands]);
+  const { projectTools } = platform;
+  const openVersions = useCallback(() => setDialog('versions'), []);
+  const copyProject = useCallback(async () => {
+    const copy = await commands.copyProject();
+    if (copy) setNotice(`Copied as ${copy.name}. You find it in your projects.`);
+  }, [commands]);
+  const restoreVersion = async (version: ProjectVersionView) => {
+    const next = await commands.restoreVersion(version.id);
+    if (next) setNotice(`${version.name} is back. Undo takes you to where you were.`);
+    return next !== null;
+  };
+  const [savingFrame, setSavingFrame] = useState(false);
+  const saveFrame = useMemo(
+    () =>
+      projectTools && composition
+        ? {
+            busy: savingFrame,
+            save: async (format: FrameFormat) => {
+              clock.pause();
+              setSavingFrame(true);
+              const result = await commands.saveFrame(composition, { seconds: clock.getTime(), format });
+              setSavingFrame(false);
+              if (result?.saved) setNotice('Picture saved.');
+            },
+          }
+        : undefined,
+    [clock, commands, composition, projectTools, savingFrame],
+  );
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(null), 4000);
@@ -250,6 +416,12 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
     setDialog('export');
   }, [clock]);
   const openShortcuts = useCallback(() => setDialog('shortcuts'), []);
+  const openReplace = () => (actions.replaceable ? setDialog('replace') : setNotice('Select one clip to replace its file.'));
+  const openGroup = () => (actions.canGroup ? setDialog('group') : setNotice('Select at least two clips to group.'));
+  const pasteTitle = async (title: TextTitle) => {
+    const added = { ...title, id: crypto.randomUUID(), startSeconds: clock.getTime() };
+    if (await commands.setVisuals((now) => ({ titles: [...(now.titles ?? []), added] }))) selectTitle(added.id);
+  };
   const importMedia = useCallback(() => void commands.importMedia(), [commands]);
 
   const transport = (run: () => void) => () => {
@@ -275,7 +447,27 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
       clock.seek(clock.getDuration());
     }),
     split: actions.split,
-    remove: actions.remove,
+    splitAll: actions.splitAll,
+    copy: () => {
+      if (!chosenTitle) return actions.copy();
+      setCopiedTitle(chosenTitle);
+      setNotice('Text copied.');
+    },
+    cut: () => {
+      if (!chosenTitle) return actions.cut();
+      setCopiedTitle(chosenTitle);
+      void visuals.removeTitle(chosenTitle.id);
+    },
+    paste: () => void (copiedTitle ? pasteTitle(copiedTitle) : actions.paste()),
+    duplicate: () => void (chosenTitle ? visuals.copyTitle(chosenTitle.id) : actions.duplicate()),
+    replace: openReplace,
+    group: openGroup,
+    ungroup: actions.ungroup,
+    selectAfter: actions.selectAfter,
+    marker: markers.add,
+    toMarker: markers.jump,
+    removeGap: actions.removeGap,
+    remove: () => (visuals.title && selectedIds.length === 0 ? void visuals.removeTitle(visuals.title.id) : actions.remove()),
     undo: () => canUndo && undo(),
     redo: () => canRedo && redo(),
     nudge: actions.nudge,
@@ -286,6 +478,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
     tool: setTool,
     deselect: () => {
       setSelection([]);
+      selectTitle(null);
       setTool('select');
     },
     help: openShortcuts,
@@ -337,10 +530,13 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
         onUndo={undo}
         onRedo={redo}
         onCheckpoint={checkpoint}
+        onVersions={projectTools ? openVersions : undefined}
+        onCopy={projectTools ? copyProject : undefined}
         onShortcuts={openShortcuts}
         onResetLayout={reset}
         onToggle={togglePanel}
         captions={captionsButton}
+        transcript={transcriptButton}
         onExport={openExport}
         questions={agents.overview?.approvals.length ?? 0}
       />
@@ -358,7 +554,12 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
                 onRelink={relink}
                 onImport={importMedia}
                 onDragAsset={onDrag}
+                onAddMusic={addMusic}
                 onAddSound={addSound}
+                onAddSticker={addSticker}
+                visuals={visuals}
+                onRecord={platform.recording ? recordVideo : undefined}
+                voiceover={platform.addLocalRecording ? { ...voiceover, start: recordVoiceover } : null}
               />
               <Resizer
                 label="Resize media panel"
@@ -375,9 +576,12 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
             plan={plan}
             clock={clock}
             live={live}
-            source={mediaAsset}
+            source={played.find((asset) => asset.id === mediaId) ?? null}
+            smooth={smooth}
+            moment={moment}
             onMode={setMode}
             onFrame={setFrame}
+            saveFrame={saveFrame}
             onRelink={relink}
             onAppend={append}
             onInsertAtPlayhead={insertAtPlayhead}
@@ -402,11 +606,28 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
                   )}
                   clock={clock}
                   tools={captionTools}
+                  live={live}
                   onJump={showProgram}
                   onClose={toggleCaptions}
                 />
+              ) : transcriptShown ? (
+                <TranscriptPanel
+                  projectId={projectId}
+                  composition={composition}
+                  assets={assets}
+                  clock={clock}
+                  tools={transcriptTools}
+                  onJump={showProgram}
+                  onShowFile={showInFile}
+                  onClose={toggleTranscript}
+                />
+              ) : visuals.title && hasGraphic(visuals.title) && selectedIds.length === 0 ? (
+                <GraphicInspector key={visuals.title.id} title={visuals.title} composition={composition} duration={plan.duration} live={live} visuals={visuals} />
+              ) : visuals.title && selectedIds.length === 0 ? (
+                <TextInspector key={visuals.title.id} title={visuals.title} composition={composition} duration={plan.duration} live={live} visuals={visuals} />
               ) : (
                 <Inspector
+                  visuals={visuals}
                   composition={composition}
                   project={project.data}
                   assets={assets}
@@ -449,6 +670,12 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
           onSnap={setSnap}
           onSelect={select}
           onDropAsset={dropAsset}
+          onNotice={setNotice}
+          onReplace={openReplace}
+          onGroup={openGroup}
+          onFindCuts={() => setDialog('cuts')}
+          markers={markers}
+          visuals={visuals}
         />
       </main>
       {layout.assistant ? (
@@ -510,15 +737,28 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
           </button>
         </div>
       ) : null}
+      <VoiceoverBar voiceover={voiceover} />
+      {platform.recording && dialog === 'record' ? (
+        <RecordDialog
+          projectId={projectId}
+          api={platform.recording}
+          projectShape={shapeOf(composition)?.id ?? DEFAULT_FRAME_SHAPE}
+          inBrowser={platform.kind === 'web'}
+          onSaved={saveTake}
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
+      {platform.recording ? <UnfinishedTakes projectId={projectId} api={platform.recording} hidden={dialog !== null} onSaved={saveTake} /> : null}
       {dialog === 'export' ? (
         <ExportDialog
           composition={composition}
           revision={data.revision}
           plan={plan}
           state={exporter.state}
-          onStart={() => void exporter.start(data.revision, composition)}
+          onStart={(options) => void exporter.start(data.revision, composition, options)}
           onCancel={() => void exporter.cancel()}
           onSave={() => void exporter.save()}
+          posting={platform.posting}
           onClose={() => {
             setDialog(null);
             // A finished or failed run has been read; the next visit starts from the settings again.
@@ -526,6 +766,41 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
           }}
         />
       ) : null}
+      {dialog === 'replace' && actions.replaceable ? (
+        <ReplaceDialog
+          clip={actions.replaceable.clip}
+          track={actions.replaceable.track}
+          assets={assets}
+          onClose={() => setDialog(null)}
+          onReplace={(asset) => {
+            setDialog(null);
+            void actions.replace(actions.replaceable!.clip, asset);
+          }}
+        />
+      ) : null}
+      {dialog === 'cuts' && actions.searchable ? (
+        <FindCutsDialog
+          clip={actions.searchable.clip}
+          asset={actions.searchable.asset}
+          fps={framesPerSecond(composition)}
+          onClose={() => setDialog(null)}
+          onSplit={(frames) => {
+            setDialog(null);
+            void actions.splitAt(actions.searchable!.clip, frames);
+          }}
+        />
+      ) : null}
+      {dialog === 'group' ? (
+        <GroupDialog
+          suggestion={actions.groupName}
+          onClose={() => setDialog(null)}
+          onGroup={(name) => {
+            setDialog(null);
+            void actions.group(name);
+          }}
+        />
+      ) : null}
+      {dialog === 'versions' && projectTools ? <VersionsDialog projectId={projectId} tools={projectTools} onRestore={restoreVersion} onClose={() => setDialog(null)} /> : null}
       {dialog === 'shortcuts' ? <ShortcutsDialog onClose={() => setDialog(null)} /> : null}
       {editor.relinkPrompt ? (
         <Modal

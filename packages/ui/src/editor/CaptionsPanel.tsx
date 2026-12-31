@@ -1,4 +1,4 @@
-import type { CaptionPreset, CompositionView } from '@acp/contracts';
+import type { CaptionPreset, CompositionView, TextStyle } from '@acp/contracts';
 import { useQuery } from '@tanstack/react-query';
 import { type CSSProperties, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { describeError } from '../errors';
@@ -13,6 +13,7 @@ import {
   MAX_CAPTION_CHARACTERS,
   moveCueEdge,
   removeCue,
+  setCueMarks,
   setCueText,
   splitCue,
   type TimelineCaption,
@@ -21,8 +22,13 @@ import {
 import { framesPerSecond, timecode } from './composition';
 import { IconButton } from './controls';
 import { TimeField } from './Inspector';
-import type { PlaybackClock } from './playback';
+import type { LiveValue, PlaybackClock } from './playback';
+import type { LiveEffects } from './ProgramMonitor';
+import { CAPTION_LOOKS } from './textPresets';
+import { ColorField, TextStyleFields } from './TextStyleFields';
 import type { CaptionTools } from './useCaptions';
+import { colorKeyWords, keyColorOf, recolorWords } from './wordMarks';
+import { WordStyler } from './WordStyler';
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
@@ -33,6 +39,7 @@ export function CaptionsPanel({
   hasVideo,
   clock,
   tools,
+  live,
   onJump,
   onClose,
 }: {
@@ -43,6 +50,7 @@ export function CaptionsPanel({
   hasVideo: boolean;
   clock: PlaybackClock;
   tools: CaptionTools;
+  live: LiveValue<LiveEffects>;
   onJump: () => void;
   onClose: () => void;
 }) {
@@ -50,9 +58,27 @@ export function CaptionsPanel({
   const captionsApi = platform.captions!;
   const fps = framesPerSecond(composition);
   const captions = useMemo(() => listCaptions(composition), [composition]);
-  const stored = composition.tracks.flatMap((track) => track.clips).find((clip) => clip.effects?.captions)?.effects?.captions?.preset;
+  const first = composition.tracks.flatMap((track) => track.clips).find((clip) => clip.effects?.captions)?.effects?.captions;
+  const stored = first?.preset;
   const [picked, setPicked] = useState<CaptionPreset>('hormozi_pop');
   const style = stored ?? picked;
+  const [draft, setDraft] = useState<TextStyle | null>(null);
+  const latest = useRef<TextStyle | null>(null);
+  useEffect(() => () => live.set(null), [live]);
+  const { setStyle } = tools;
+  const preview = (next: TextStyle) => {
+    latest.current = next;
+    setDraft(next);
+    live.set({ captionStyle: next });
+  };
+  const keep = async (next: TextStyle | null = latest.current) => {
+    if (!next && latest.current) return;
+    await setStyle({ style: next && Object.keys(next).length > 0 ? next : null });
+    if (latest.current !== null && latest.current !== next) return;
+    latest.current = null;
+    setDraft(null);
+    live.set(null);
+  };
   const [said, setSaid] = useState('');
   const [failed, setFailed] = useState<string | null>(null);
   const styleId = useId();
@@ -102,6 +128,14 @@ export function CaptionsPanel({
     [clock, fps, onJump],
   );
 
+  const picker = useRef<HTMLInputElement>(null);
+  const open = async (file: File) => {
+    setFailed(null);
+    const placed = file.size > 5_000_000 ? 0 : await tools.importSrt(await file.text(), style);
+    if (placed > 0) setSaid(`${plural(placed, 'caption')} added.`);
+    else setFailed('No captions in that file fall on your clips. It needs times like 00:00:01,000 --> 00:00:03,000.');
+  };
+
   const save = async () => {
     setFailed(null);
     try {
@@ -128,7 +162,7 @@ export function CaptionsPanel({
             onChange={(e) => {
               const next = e.target.value as CaptionPreset;
               setPicked(next);
-              void tools.setStyle(next);
+              void setStyle({ preset: next });
             }}
           >
             {CAPTION_STYLES.map(({ id, label }) => (
@@ -138,16 +172,60 @@ export function CaptionsPanel({
             ))}
           </select>
         </div>
+        {first ? (
+          <section className="ed-section" aria-label="Caption look">
+            <header>
+              <h4>Look</h4>
+            </header>
+            <div className="ed-chips" role="group" aria-label="Ready looks">
+              {CAPTION_LOOKS.map((look) => (
+                <button
+                  key={look.id}
+                  type="button"
+                  aria-pressed={JSON.stringify(first.style ?? {}) === JSON.stringify(look.style ?? {})}
+                  onClick={() => {
+                    latest.current = null;
+                    void keep(look.style ?? null);
+                  }}
+                >
+                  {look.label}
+                </button>
+              ))}
+            </div>
+            <details className="ed-more">
+              <summary>Font, colors and animation</summary>
+              <TextStyleFields style={draft ?? first.style ?? {}} preset={style} timed onPreview={preview} onCommit={() => void keep()} />
+            </details>
+            <KeyWords captions={captions} tools={tools} />
+          </section>
+        ) : null}
         {captionsApi.speech ? (
           <FromSpeech tools={tools} preset={style} targetClipId={targetClipId} hasVideo={hasVideo} hasCaptions={captions.length > 0} />
         ) : null}
         <section className="ed-section">
           <header>
             <h4>{captions.length > 0 ? plural(captions.length, 'caption') : 'No captions yet'}</h4>
+          </header>
+          <div className="cp-actions">
+            <Button variant="secondary" disabled={!hasVideo} onClick={() => picker.current?.click()}>
+              Open SRT file
+            </Button>
+            <input
+              ref={picker}
+              type="file"
+              accept=".srt,.vtt"
+              hidden
+              aria-label="Caption file"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) void open(file);
+              }}
+            />
             <Button variant="secondary" disabled={captions.length === 0} onClick={() => void save()}>
               Save SRT file
             </Button>
-          </header>
+          </div>
           {failed ? (
             <p className="ed-field-problem" role="alert">
               {failed}
@@ -165,6 +243,7 @@ export function CaptionsPanel({
                   position={position}
                   current={position === current}
                   fps={fps}
+                  color={first?.style?.color ?? '#ffffff'}
                   edit={edit}
                   onAct={act}
                   onJump={jump}
@@ -172,11 +251,58 @@ export function CaptionsPanel({
               ))}
             </ol>
           ) : captionsApi.speech ? null : (
-            <p className="ed-hint">Captions are made from speech in the Windows app. Here you can correct the captions a project already has.</p>
+            <p className="ed-hint">Captions are made from speech in the Windows app. Here you can open an SRT file, or correct the captions a project already has.</p>
           )}
         </section>
       </div>
     </section>
+  );
+}
+
+/** One accent color for the words that carry a caption. Single words are changed below, at their caption. */
+function KeyWords({ captions, tools }: { captions: TimelineCaption[]; tools: CaptionTools }) {
+  const now = useMemo(() => keyColorOf(captions), [captions]);
+  const [picking, setPicking] = useState<string | null>(null);
+  const picked = useRef<string | null>(null);
+  const [accent, setAccent] = useState('#5cf08a');
+  const [said, setSaid] = useState('');
+  const color = picking ?? now ?? accent;
+  return (
+    <div role="group" aria-label="Key words">
+      <ColorField
+        label="Color of key words"
+        value={color}
+        onPreview={(next) => setPicking((picked.current = next))}
+        onCommit={() => {
+          const next = picked.current;
+          picked.current = null;
+          setPicking(null);
+          if (!next) return;
+          setAccent(next);
+          if (now) void tools.editAll((cues) => recolorWords(cues, now, next));
+        }}
+      />
+      <div className="cp-actions">
+        <Button
+          variant="secondary"
+          onClick={() =>
+            void tools
+              .editAll((cues) => colorKeyWords(cues, color))
+              .then((changed) => setSaid(changed ? 'Key words are colored. To change one, use "Style words" at its caption.' : 'No more key words were found.'))
+          }
+        >
+          Color key words
+        </Button>
+        {now ? (
+          <Button variant="secondary" onClick={() => void tools.editAll((cues) => recolorWords(cues, now, null)).then((changed) => setSaid(changed ? 'These words are plain again.' : ''))}>
+            Take color away
+          </Button>
+        ) : null}
+      </div>
+      <p className="ed-hint" role="status">
+        {said || 'Finds numbers, prices, names and strong words.'}
+      </p>
+    </div>
   );
 }
 
@@ -319,6 +445,7 @@ const CaptionRow = memo(function CaptionRow({
   position,
   current,
   fps,
+  color,
   edit,
   onAct,
   onJump,
@@ -327,12 +454,15 @@ const CaptionRow = memo(function CaptionRow({
   position: number;
   current: boolean;
   fps: number;
+  /** Of the words that have no color of their own. */
+  color: string;
   edit: CaptionTools['edit'];
   onAct: (caption: TimelineCaption, position: number, action: 'split' | 'join' | 'delete', cursor: number | null) => Promise<void>;
   onJump: (caption: TimelineCaption) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [styling, setStyling] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   /** The cursor when the text was last left. A caption nobody has clicked in is split in the middle. */
   const cursor = useRef<number | null>(null);
@@ -378,6 +508,7 @@ const CaptionRow = memo(function CaptionRow({
           {position + 1}
         </button>
         <span>
+          <IconButton icon="text" size={14} label={`Style words of ${name}`} tip="Color, font and size of single words" pressed={styling} disabled={locked} onClick={() => setStyling((now) => !now)} />
           <IconButton icon="split" size={14} label={`Split ${name}`} tip="Split at the text cursor" disabled={locked || !/\S\s+\S/.test(draft ?? caption.text)} onClick={() => act('split')} />
           <IconButton icon="link" size={14} label={`Join ${name} with the next`} tip="Join with the next caption" disabled={locked || !caption.joinsNext} onClick={() => act('join')} />
           <IconButton icon="trash" size={14} label={`Delete ${name}`} tip="Delete" disabled={locked} onClick={() => act('delete')} />
@@ -413,6 +544,9 @@ const CaptionRow = memo(function CaptionRow({
           }
         }}
       />
+      {styling && !locked ? (
+        <WordStyler text={caption.text} marks={caption.marks} color={color} onChange={(marks) => void edit(clipId, (cues) => setCueMarks(cues, index, marks))} />
+      ) : null}
       <fieldset className="ed-fieldset cp-times" disabled={locked}>
         <legend className="sr-only">Times of {name}</legend>
         {(['start', 'end'] as const).map((edge) => (

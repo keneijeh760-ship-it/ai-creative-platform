@@ -2,11 +2,14 @@ import {
   ClipEffects,
   RationalTime,
   TrackKind,
+  TextTitles,
   TrackRole,
   type ClipView,
   type CompositionView,
   type TrackView,
 } from '@acp/contracts';
+import { parseRetiming, parseSoundSettings, type SoundPart, type SoundSettings } from '@acp/media-local';
+import type { RetimeInput } from '@acp/ui';
 import { LocalProjectError } from './local-projects';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -24,6 +27,34 @@ export interface EditRangeInput {
 export function assertIpcUuid(value: unknown, message: string): string {
   if (typeof value !== 'string' || !UUID.test(value)) throw new Error(message);
   return value;
+}
+
+export function assertSoundSettings(value: unknown): SoundSettings {
+  const settings = parseSoundSettings(value);
+  if (!settings) throw new Error('Those sound settings are not known.');
+  return settings;
+}
+
+export function parseRetimeInput(value: unknown): RetimeInput {
+  const { assetId, soundAssetId, retiming, frameRate } = (value ?? {}) as Record<string, unknown>;
+  const rate = RationalTime.safeParse(frameRate);
+  if (!rate.success || !(rate.data.numerator / rate.data.denominator >= 1 && rate.data.numerator / rate.data.denominator <= 240)) throw new Error('Invalid frame rate');
+  return { assetId: assertIpcUuid(assetId, 'Invalid media id'), ...(soundAssetId === undefined ? {} : { soundAssetId: assertIpcUuid(soundAssetId, 'Invalid media id') }), retiming: parseRetiming(retiming), frameRate: rate.data };
+}
+
+export function assertSeconds(value: unknown): number {
+  if (typeof value !== 'number' || !(value >= 0 && value <= MAX_TIMELINE_SECONDS)) throw new Error('Invalid moment');
+  return value;
+}
+
+export function parseSoundParts(value: unknown): SoundPart[] {
+  if (!Array.isArray(value) || value.length > 5000) throw new Error('Invalid part of a sound');
+  return value.map((item) => {
+    const { assetId, from, seconds } = (item ?? {}) as Record<string, unknown>;
+    if (typeof from !== 'number' || !(from >= 0 && from <= MAX_TIMELINE_SECONDS) || typeof seconds !== 'number' || !(seconds > 0 && seconds <= MAX_TIMELINE_SECONDS))
+      throw new Error('Invalid part of a sound');
+    return { assetId: assertIpcUuid(assetId, 'Invalid part of a sound'), from, seconds };
+  });
 }
 
 export function parseInstruction(value: unknown): string {
@@ -74,6 +105,7 @@ export function parseRenderComposition(value: unknown): CompositionView {
       width: record.width,
       height: record.height,
       tracks: record.tracks.map(parseTrack),
+      ...(record.titles === undefined ? {} : { titles: TextTitles.parse(record.titles) }),
     };
   } catch {
     throw new Error('Invalid composition snapshot');

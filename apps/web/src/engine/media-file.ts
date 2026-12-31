@@ -1,4 +1,5 @@
 import { ALL_FORMATS, BlobSource, Input, type InputAudioTrack, type InputVideoTrack } from 'mediabunny';
+import { openGif } from '../../../../packages/ui/src/editor/gifPlayer';
 import type { MediaFacts } from './protocol';
 
 export function openMedia(file: Blob): Input {
@@ -30,6 +31,7 @@ export async function probeFile(file: File, kind: MediaFacts['kind']): Promise<M
     });
     const { width, height } = bitmap;
     bitmap.close();
+    (await openGif(file))?.close();
     return { kind, width, height, durationSeconds: null, frameRate: null, codec: file.type.replace('image/', '') || null, hasAudio: false };
   }
   using input = openMedia(file);

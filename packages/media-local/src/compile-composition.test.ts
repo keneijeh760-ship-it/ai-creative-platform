@@ -250,10 +250,34 @@ describe('compileComposition with real FFmpeg', { timeout: 60_000 }, () => {
       expect(await at('fill', { scale: fill, x: 0.5, y: 0.5 }, 0.1, 0)).toBe('red');
       expect(await at('fill-low', { scale: fill, x: 0.5, y: 0.5 }, 0.9, 1)).toBe('blue');
       if (wide) continue;
-      expect(await at('left', { scale: fill, x: 0, y: 0.5 }, shape.id === '1:1' ? 0.8 : 1, 0.5)).toBe('red');
-      expect(await at('right', { scale: fill, x: 1, y: 0.5 }, shape.id === '1:1' ? 0.2 : 0, 0.5)).toBe('blue');
+      // Between the middle of the frame and the place where the colours meet once the picture is moved to one side.
+      const inside = { '4:3': 0.6, '1:1': 0.8 }[shape.id as string] ?? 1;
+      expect(await at('left', { scale: fill, x: 0, y: 0.5 }, inside, 0.5)).toBe('red');
+      expect(await at('right', { scale: fill, x: 1, y: 0.5 }, 1 - inside, 0.5)).toBe('blue');
       if (shape.id === '9:16') expect(await at('gone', { scale: 4, x: 0.5, y: 0 }, 0.5, 0.5)).toBe('black');
     }
+  });
+
+  it('plays the copy without noise instead of the sound of a clip, at any speed and only once', async () => {
+    await lavfi('hiss.mp4', [
+      ...['-f', 'lavfi', '-i', 'color=c=red:s=160x90:r=30:d=4', '-f', 'lavfi', '-i', 'sine=f=300:d=4:r=48000'],
+      ...(await softwareH264Args()),
+      ...['-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest'],
+    ]);
+    await lavfi('cleaned.wav', ['-f', 'lavfi', '-i', 'sine=f=2000:d=4:r=48000']);
+    const audio = { cleanAssetId: 'cleaned' };
+    const { outFile } = await render('clean-sound', [
+      { kind: 'VIDEO', clips: [clip('hiss', 0, 2, { audio }), clip('hiss', 2, 1, { audio, speed: 2 }), clip('hiss', 3, 1)] },
+    ]);
+    const level = async (from: number, band: string) => {
+      const { stderr } = await runBinary('ffmpeg', ['-ss', String(from), '-t', '0.6', '-i', outFile, '-af', `${band},volumedetect`, '-f', 'null', '-']);
+      return Number(/mean_volume: (-?[\d.]+)/.exec(stderr)![1]);
+    };
+    const own = 'lowpass=f=600,lowpass=f=600';
+    const copy = 'highpass=f=1500,highpass=f=1500';
+    for (const at of [0.5, 2.2]) expect((await level(at, copy)) - (await level(at, own))).toBeGreaterThan(20);
+    expect((await level(3.2, own)) - (await level(3.2, copy))).toBeGreaterThan(20);
+    expect(await frameCount(outFile)).toBe(120);
   });
 
   it('renders long timelines in sections with the same length, picture and sound', async () => {
@@ -276,6 +300,18 @@ describe('compileComposition with real FFmpeg', { timeout: 60_000 }, () => {
     expect(await fs.readdir(join(root, 'long'))).toEqual(['out.mp4']);
   });
 
+  it('keeps a moving GIF going where a new section of the video starts', async () => {
+    await lavfi('moving.gif', ['-f', 'lavfi', '-i', 'color=red:s=160x90:r=10:d=0.7,drawbox=c=blue:t=fill:enable=gte(t\\,0.25)']);
+    const below = Array.from({ length: 12 }, (_, i) => clip(i % 2 ? 'blue' : 'red', i * 0.2, 0.2));
+    const { outFile } = await render('gif-sections', [
+      { kind: 'VIDEO', role: 'PRIMARY_VIDEO', sortIndex: 0, clips: below },
+      { kind: 'VIDEO', role: 'BROLL', sortIndex: 1, clips: [clip('moving', 0, 2.4, { sourceKind: 'IMAGE' })] },
+    ], { maxSourcesPerPass: 4 });
+    // Each round is 0.3 seconds of red and 0.4 of blue.
+    for (const at of [0.1, 0.5, 0.8, 1.2, 1.5, 1.9, 2.2]) expect((await centrePixel(outFile, at))[at % 0.7 < 0.3 ? 0 : 2], `at ${at}`).toBeGreaterThan(128);
+    expect(await frameCount(outFile)).toBe(72);
+  });
+
   it('leaves nothing behind when cancelled or when a source is broken', async () => {
     const controller = new AbortController();
     const cancelled = render(
@@ -294,7 +330,8 @@ describe('compileComposition with real FFmpeg', { timeout: 60_000 }, () => {
       { kind: 'VIDEO', clips: [clip('broken', 0, 1, { hasAudio: false, audioChannels: null })] },
     ]);
     await expect(broken).rejects.toThrow(/^(?!.*(not available|acp compile)).+/);
-    expect(await fs.readdir(join(root, 'broken-out'))).toEqual([]);
+    // It is refused before a folder is made for it.
+    expect(await fs.readdir(join(root, 'broken-out')).catch(() => [])).toEqual([]);
   });
 
   it('corrects colour like the eq filter did', async () => {

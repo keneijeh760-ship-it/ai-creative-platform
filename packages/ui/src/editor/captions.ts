@@ -1,7 +1,9 @@
-import type { CaptionCue, ClipView, CompositionView, TrackView } from '@acp/contracts';
+import type { CaptionCue, ClipView, CompositionView, TextMark, TrackView } from '@acp/contracts';
 import { rationalToSeconds } from '@acp/contracts';
 import type { LocalMediaAsset } from '../platform';
+import { sliceWords, wordsOf } from '../../../media-local/src/frame-layout';
 import { clipStart } from './composition';
+import { joinMarks, moveMarks } from './wordMarks';
 
 /** Pure caption logic. Cue times are stored from the start of their clip; the panel and the SRT file use timeline times. */
 
@@ -19,6 +21,7 @@ export interface TimelineCaption {
   /** Place in the clip's own list of cues. */
   index: number;
   text: string;
+  marks?: TextMark[];
   start: number;
   end: number;
   locked: boolean;
@@ -43,6 +46,7 @@ export function listCaptions(composition: Pick<CompositionView, 'tracks'>, track
               clipId: clip.id,
               index,
               text: cue.text,
+              ...(cue.marks ? { marks: cue.marks } : {}),
               start: offset + cue.startSeconds,
               end: offset + Math.min(length, cue.endSeconds),
               locked: track.locked,
@@ -79,6 +83,48 @@ export function toSrt(captions: readonly Pick<TimelineCaption, 'start' | 'end' |
     .join('\r\n');
 }
 
+const SRT_TIMES = /(?:(\d+):)?(\d+):(\d+)[,.](\d{1,3})\s*-->\s*(?:(\d+):)?(\d+):(\d+)[,.](\d{1,3})/;
+
+/** Reads SubRip and simple WebVTT. Formatting tags are dropped. */
+export function fromSrt(file: string): Pick<TimelineCaption, 'start' | 'end' | 'text'>[] {
+  const seconds = (parts: (string | undefined)[]) => Number(parts[0] ?? 0) * 3600 + Number(parts[1]) * 60 + Number(parts[2]) + Number(parts[3]!.padEnd(3, '0')) / 1000;
+  return file
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .split(/\n[ \t]*\n/)
+    .flatMap((block) => {
+      const lines = block.split('\n');
+      const at = lines.findIndex((line) => SRT_TIMES.test(line));
+      if (at < 0) return [];
+      const times = SRT_TIMES.exec(lines[at]!)!.slice(1);
+      const text = lines
+        .slice(at + 1)
+        .map((line) => line.replace(/<[^>]*>|\{\\[^}]*\}/g, '').trim())
+        .filter(Boolean)
+        .join(' ')
+        .slice(0, MAX_CAPTION_CHARACTERS);
+      const [start, end] = [seconds(times.slice(0, 4)), seconds(times.slice(4))];
+      return text && end - start >= MIN_CAPTION_SECONDS ? [{ start, end, text }] : [];
+    });
+}
+
+/** Puts captions with timeline times on the lowest picture track. A caption goes to the clip that shows most of it. */
+export function placeCaptions(
+  captions: readonly Pick<TimelineCaption, 'start' | 'end' | 'text'>[],
+  composition: Pick<CompositionView, 'tracks'>,
+): { clipId: string; cues: CaptionCue[] }[] {
+  const track = composition.tracks.filter((item) => item.kind === 'VIDEO' && !item.locked && item.clips.length > 0).sort((a, b) => a.sortIndex - b.sortIndex)[0];
+  const spans = (track?.clips ?? []).map((clip) => ({ clipId: clip.id, start: clipStart(clip), length: rationalToSeconds(clip.duration), cues: [] as CaptionCue[] }));
+  for (const { start, end, text } of captions) {
+    const shares = spans.map((span) => Math.min(end, span.start + span.length) - Math.max(start, span.start));
+    const best = shares.indexOf(Math.max(...shares));
+    if (best < 0 || shares[best]! < MIN_CAPTION_SECONDS) continue;
+    const span = spans[best]!;
+    span.cues.push({ startSeconds: Math.max(0, start - span.start), endSeconds: Math.min(span.length, end - span.start), text });
+  }
+  return spans.filter((span) => span.cues.length > 0).map(({ clipId, cues }) => ({ clipId, cues: cues.sort((a, b) => a.startSeconds - b.startSeconds) }));
+}
+
 /** The clip that captions for a selected clip go to: itself, or the picture that a selected sound clip is linked with. */
 export function captionTarget(
   selected: { clip: ClipView; track: TrackView } | undefined,
@@ -108,12 +154,26 @@ export type CueChange = CaptionCue[] | null;
 export function setCueText(cues: readonly CaptionCue[], index: number, text: string): CueChange {
   const cue = cues[index];
   const next = text.trim().slice(0, MAX_CAPTION_CHARACTERS);
-  return cue && next && next !== cue.text ? replace(cues, index, 1, { ...cue, text: next }) : null;
+  if (!cue || !next || next === cue.text) return null;
+  const { wordStarts, marks, ...rest } = cue;
+  const kept = moveMarks(cue.text, next, marks);
+  // With as many words as before it is a correction, and the times still fit.
+  const times = wordStarts?.length === wordsOf(next).length ? { wordStarts } : {};
+  return replace(cues, index, 1, { ...rest, text: next, ...times, ...(kept ? { marks: kept } : {}) });
+}
+
+export function setCueMarks(cues: readonly CaptionCue[], index: number, marks: TextMark[] | undefined): CueChange {
+  const cue = cues[index];
+  if (!cue) return null;
+  const { marks: _marks, ...rest } = cue;
+  return replace(cues, index, 1, { ...rest, ...(marks ? { marks } : {}) });
 }
 
 export function removeCue(cues: readonly CaptionCue[], index: number): CueChange {
   return cues[index] ? replace(cues, index, 1) : null;
 }
+
+const hasTimes = (cue: CaptionCue) => cue.wordStarts?.length === wordsOf(cue.text).length;
 
 export function joinCues(cues: readonly CaptionCue[], index: number): CueChange {
   const [cue, next] = [cues[index], cues[index + 1]];
@@ -121,10 +181,16 @@ export function joinCues(cues: readonly CaptionCue[], index: number): CueChange 
   const text = `${cue.text} ${next.text}`;
   return text.length > MAX_CAPTION_CHARACTERS
     ? null
-    : replace(cues, index, 2, { text, startSeconds: cue.startSeconds, endSeconds: Math.max(cue.endSeconds, next.endSeconds) });
+    : replace(cues, index, 2, {
+        text,
+        startSeconds: cue.startSeconds,
+        endSeconds: Math.max(cue.endSeconds, next.endSeconds),
+        ...(hasTimes(cue) && hasTimes(next) ? { wordStarts: [...cue.wordStarts!, ...next.wordStarts!] } : {}),
+        ...joinMarks(wordsOf(cue.text).length, cue.marks, next.marks),
+      });
 }
 
-/** Splits at the text cursor, or at the space nearest the middle. The time is shared out by the length of the text. */
+/** Splits at the text cursor, or at the space nearest the middle. The time comes from the words, or from the length of the text. */
 export function splitCue(cues: readonly CaptionCue[], index: number, cursor: number | null = null): CueChange {
   const cue = cues[index];
   if (!cue || cue.endSeconds - cue.startSeconds < 2 * MIN_CAPTION_SECONDS) return null;
@@ -136,9 +202,16 @@ export function splitCue(cues: readonly CaptionCue[], index: number, cursor: num
     if (spaces.length === 0) return null;
     [left, right] = halves(spaces.reduce((best, at) => (Math.abs(at - middle) < Math.abs(best - middle) ? at : best)));
   }
+  const first = wordsOf(left).length;
+  const count = wordsOf(cue.text).length;
+  // A cut inside a word makes two words of it, which have no times of their own.
+  const between = first + wordsOf(right).length === count;
   const share = ((cue.endSeconds - cue.startSeconds) * left.length) / (left.length + right.length);
-  const at = Math.min(cue.endSeconds - MIN_CAPTION_SECONDS, Math.max(cue.startSeconds + MIN_CAPTION_SECONDS, cue.startSeconds + share));
-  return replace(cues, index, 1, { ...cue, endSeconds: at, text: left }, { ...cue, startSeconds: at, text: right });
+  const wanted = between && hasTimes(cue) ? cue.wordStarts![first]! : cue.startSeconds + share;
+  const at = Math.min(cue.endSeconds - MIN_CAPTION_SECONDS, Math.max(cue.startSeconds + MIN_CAPTION_SECONDS, wanted));
+  const { startSeconds, endSeconds } = cue;
+  const [one, two] = between ? [sliceWords(cue, 0, first), sliceWords(cue, first, count)] : [{}, {}];
+  return replace(cues, index, 1, { ...one, startSeconds, endSeconds: at, text: left } as CaptionCue, { ...two, startSeconds: at, endSeconds, text: right } as CaptionCue);
 }
 
 /**

@@ -1,7 +1,14 @@
 import type { CompositionView } from '@acp/contracts';
 import type { LocalMediaAsset, LocalRenderJobView } from '../../../../packages/ui/src/platform';
+import { backgroundFile } from '../../../../packages/media-local/src/crop';
+import { cutoutOf } from '../../../../packages/media-local/src/cutout';
+import { type ExportOptions, exportExtension, forExport } from '../../../../packages/media-local/src/export-options';
+import { filesToListenTo } from '../../../../packages/media-local/src/volume-shape';
 import { CANCELLED, runTask } from '../engine/client';
+import { ownFonts } from '../../../../packages/media-local/src/text-fonts';
+import { ownFontFile } from '../../../../packages/ui/src/captionFonts';
 import { planRender } from '../engine/render-plan';
+import type { FrameRequest } from '../../../../packages/ui/src/project/types';
 import { openFolder, readStored, removeStored } from '../engine/storage';
 import { exportName, saveFile } from './files';
 import type { MediaStore } from './media-store';
@@ -14,6 +21,7 @@ interface Job {
   controller: AbortController;
   file: File | null;
   name: string;
+  options: ExportOptions;
 }
 
 /** Export jobs, one at a time. Results wait in private storage until they are saved or replaced by the next export. */
@@ -27,7 +35,7 @@ export class Exporter {
     void this.removeStale().catch(() => undefined);
   }
 
-  async start(projectName: string, composition: CompositionView, assets: LocalMediaAsset[]): Promise<LocalRenderJobView> {
+  async start(projectName: string, composition: CompositionView, assets: LocalMediaAsset[], options: ExportOptions): Promise<LocalRenderJobView> {
     if ([...this.jobs.values()].some((job) => job.view.status === 'RUNNING')) throw new Error('Another export is still running. Wait for it, or cancel it first.');
     await this.discardFinished();
     const id = crypto.randomUUID();
@@ -35,10 +43,11 @@ export class Exporter {
       view: { id, status: 'RUNNING', progress: 0, previewUrl: null, error: null },
       controller: new AbortController(),
       file: null,
-      name: exportName(projectName),
+      name: exportName(projectName, exportExtension(options)),
+      options,
     };
     this.jobs.set(id, job);
-    void this.run(job, composition, assets).then(
+    void this.run(job, forExport(composition, options), assets).then(
       () => Object.assign(job.view, { status: 'SUCCEEDED', progress: 100 }),
       async (error: unknown) => {
         await removeStored(FOLDER, id).catch(() => undefined);
@@ -64,11 +73,22 @@ export class Exporter {
   async save(id: string): Promise<boolean> {
     const job = this.jobs.get(id);
     if (!job?.file) throw new Error('That export is no longer available. Export the video again.');
-    return saveFile(job.file, job.name);
+    return job.options.kind === 'SOUND' ? saveFile(job.file, job.name, { description: 'M4A sound', accept: { 'audio/mp4': ['.m4a'] } }) : saveFile(job.file, job.name);
   }
 
-  private async run(job: Job, composition: CompositionView, assets: LocalMediaAsset[]): Promise<void> {
-    const used = new Set(composition.tracks.flatMap((track) => track.clips.map((clip) => clip.assetId)));
+  /** The picture of one moment, drawn by the same steps as the export. */
+  async saveFrame(projectName: string, composition: CompositionView, assets: LocalMediaAsset[], { seconds, format }: FrameRequest): Promise<boolean> {
+    const { plan, files } = await this.prepare(composition, assets);
+    const frame = Math.max(0, Math.min(plan.totalFrames - 1, Math.floor(seconds * plan.fps + 0.001)));
+    const picture = await runTask({ type: 'still', plan, files, frame, format });
+    const name = exportName(projectName, format);
+    const type: { description: string; accept: Record<string, string[]> } = format === 'jpg' ? { description: 'JPG picture', accept: { 'image/jpeg': ['.jpg'] } } : { description: 'PNG picture', accept: { 'image/png': ['.png'] } };
+    return saveFile(new File([picture], name, { type: picture.type }), name, type);
+  }
+
+  /** What a worker needs to draw the timeline. Refuses when a file is missing. */
+  private async prepare(composition: CompositionView, assets: LocalMediaAsset[]) {
+    const used = new Set(composition.tracks.flatMap((track) => track.clips.flatMap((clip) => [clip.assetId, clip.effects?.audio?.cleanAssetId ?? [], cutoutOf(clip.effects)?.maskAssetId ?? [], backgroundFile(clip.effects) ?? []].flat())));
     if (used.size === 0) throw new Error('The timeline has no clips to export.');
     const offline = [...used].filter((id) => assets.find((asset) => asset.id === id)?.bindingStatus !== 'available');
     if (offline.length > 0) {
@@ -76,7 +96,9 @@ export class Exporter {
       throw new Error(`Media is offline: ${names.join(', ')}. Locate it, or remove its clips.`);
     }
     const files: Record<string, { file: File; kind: LocalMediaAsset['kind'] }> = {};
-    const plan = planRender(composition, assets);
+    const pauses = new Map<string, Awaited<ReturnType<MediaStore['pauses']>>>();
+    for (const id of filesToListenTo(composition.tracks)) pauses.set(id, await this.media.pauses(id));
+    const plan = planRender(composition, assets, pauses);
     const silent = new Set<string>();
     for (const id of used) {
       const { file, kind, hasAudio } = await this.media.fileFor(id);
@@ -84,14 +106,22 @@ export class Exporter {
       if (!hasAudio) silent.add(id);
     }
     plan.sounds = plan.sounds.filter((sound) => !silent.has(sound.assetId));
+    const own = ownFonts().filter((font) => plan.fonts.includes(font.family));
+    plan.ownFonts = await Promise.all(own.map(async (font) => ({ font, data: await ownFontFile(font.id) })));
+    return { plan, files };
+  }
+
+  private async run(job: Job, composition: CompositionView, assets: LocalMediaAsset[]): Promise<void> {
+    const { plan, files } = await this.prepare(composition, assets);
+    if (job.options.kind === 'SOUND' && plan.sounds.length === 0) throw new Error('There is no sound in this timeline to export.');
     const { signal } = job.controller;
     await runTask(
-      { type: 'render', plan, files, target: { folder: FOLDER, name: job.view.id } },
+      { type: 'render', plan, files, options: job.options, target: { folder: FOLDER, name: job.view.id } },
       { signal, onProgress: (percent) => (job.view.progress = Math.min(99, percent)) },
     );
     const stored = await readStored(FOLDER, job.view.id);
     if (!stored) throw new Error('The browser removed the finished export. Free some disk space and try again.');
-    job.file = new File([stored], job.name, { type: 'video/mp4' });
+    job.file = new File([stored], job.name, { type: job.options.kind === 'SOUND' ? 'audio/mp4' : 'video/mp4' });
     job.view.previewUrl = URL.createObjectURL(job.file);
   }
 

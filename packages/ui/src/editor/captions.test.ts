@@ -1,6 +1,6 @@
 import type { CaptionCue, ClipView, TrackView } from '@acp/contracts';
 import { describe, expect, it } from 'vitest';
-import { captionTarget, joinCues, listCaptions, moveCueEdge, removeCue, setCueText, splitCue, toSrt } from './captions';
+import { captionTarget, fromSrt, joinCues, listCaptions, moveCueEdge, placeCaptions, removeCue, setCueText, splitCue, toSrt } from './captions';
 
 const time = (seconds: number) => ({ numerator: Math.round(seconds * 1000), denominator: 1000 });
 const cue = (startSeconds: number, endSeconds: number, text: string): CaptionCue => ({ startSeconds, endSeconds, text });
@@ -113,5 +113,24 @@ describe('correcting captions', () => {
     expect(moveCueEdge(cues, 1, 'end', 5, 6)).toMatch(/next caption/);
     expect(moveCueEdge(cues, 2, 'end', 7, 6)).toMatch(/clip ends/);
     expect(moveCueEdge(cues, 0, 'start', -1, 6)).toMatch(/clip starts/);
+  });
+});
+
+describe('opening a caption file', () => {
+  const composition = { tracks: [track('v', 'VIDEO', [clip('a', 0, 4), clip('b', 4, 4)])] };
+
+  it('reads its own files, other line ends, tags and short times', () => {
+    const own = [{ start: 1, end: 2.5, text: 'Ẹ káàárọ̀' }, { start: 3, end: 4, text: 'Two\nlines' }];
+    expect(fromSrt(toSrt(own))).toEqual([own[0], { ...own[1], text: 'Two lines' }]);
+    expect(fromSrt('\uFEFFWEBVTT\n\n00:01.000 --> 00:02.000 align:start\n<i>Hello</i> {\\an8}there\n')).toEqual([{ start: 1, end: 2, text: 'Hello there' }]);
+    expect(fromSrt('not a caption file')).toEqual([]);
+  });
+
+  it('gives each caption to the clip that shows most of it', () => {
+    const cues = [{ start: 1, end: 2, text: 'one' }, { start: 3.8, end: 5, text: 'two' }, { start: 20, end: 21, text: 'late' }];
+    expect(placeCaptions(cues, composition)).toEqual([
+      { clipId: 'a', cues: [{ startSeconds: 1, endSeconds: 2, text: 'one' }] },
+      { clipId: 'b', cues: [{ startSeconds: 0, endSeconds: 1, text: 'two' }] },
+    ]);
   });
 });

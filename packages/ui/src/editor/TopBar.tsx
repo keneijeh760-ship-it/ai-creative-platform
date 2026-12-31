@@ -20,11 +20,14 @@ export const TopBar = memo(function TopBar({
   onUndo,
   onRedo,
   onCheckpoint,
+  onVersions,
+  onCopy,
   onShortcuts,
   onResetLayout,
   onToggle,
   onExport,
   captions,
+  transcript,
   questions,
 }: {
   name: string;
@@ -39,11 +42,14 @@ export const TopBar = memo(function TopBar({
   onUndo: () => void;
   onRedo: () => void;
   onCheckpoint: () => void;
+  onVersions?: (() => void) | undefined;
+  onCopy?: (() => void) | undefined;
   onShortcuts: () => void;
   onResetLayout: () => void;
   onToggle: (panel: 'media' | 'inspector' | 'assistant') => void;
   onExport: () => void;
   captions?: { open: boolean; onToggle: () => void } | undefined;
+  transcript?: { open: boolean; onToggle: () => void } | undefined;
   /** How many answers the assistant waits for. */
   questions: number;
 }) {
@@ -105,6 +111,9 @@ export const TopBar = memo(function TopBar({
           {captions ? (
             <IconButton icon="captions" label="Captions" pressed={captions.open} onClick={captions.onToggle} />
           ) : null}
+          {transcript ? (
+            <IconButton icon="transcript" label="Transcript" tip="Edit the video by its words" pressed={transcript.open} onClick={transcript.onToggle} />
+          ) : null}
           <IconButton
             icon="assistant"
             label="Assistant panel"
@@ -122,6 +131,8 @@ export const TopBar = memo(function TopBar({
           align="end"
           items={[
             { label: 'Save checkpoint', icon: 'check', onSelect: onCheckpoint },
+            ...(onVersions ? [{ label: 'Saved versions', icon: 'clock' as const, onSelect: onVersions }] : []),
+            ...(onCopy ? [{ label: 'Copy this project', icon: 'copy' as const, onSelect: onCopy }] : []),
             { label: 'Keyboard shortcuts', icon: 'keyboard', shortcut: '?', onSelect: onShortcuts },
             { label: 'Reset panel layout', icon: 'reset', separated: true, onSelect: onResetLayout },
           ]}

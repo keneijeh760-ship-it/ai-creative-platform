@@ -34,6 +34,8 @@
     "CREDITS_USD": "1",
     "CURRENCY": "NGN",
     "PAYSTACK_PLAN_CODE": "",
-    "MAIL_FROM": ""
+    "MAIL_FROM": "",
+    // Direct posting to TikTok, YouTube and Instagram. Off for everybody, and then still only for licences the owner names.
+    "POSTING_ENABLED": "false"
   }
 }

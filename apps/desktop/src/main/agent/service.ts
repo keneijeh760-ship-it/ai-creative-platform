@@ -52,6 +52,7 @@ export interface AgentServiceOptions {
   models: { small: string; fallback?: string; strong?: string };
   media: ToolDeps['media'];
   content: ToolDeps['content'];
+  addSound?(projectId: string, soundId: string): Promise<{ id: string }>;
   /** Set when the model runs on this computer. */
   onThisComputer?: boolean;
   /** Says why AI cannot be used now, for example because the plan ended. Undefined leaves it to the model client. */
@@ -253,7 +254,7 @@ export class AgentService {
   }
 
   private async work(task: AgentTask, model: BudgetedModel, control: RunControl, set: (status: AgentTaskStatus) => void): Promise<void> {
-    const { models, media, content, access, files } = this.options;
+    const { models, media, content, access, files, addSound } = this.options;
     const folders = () => this.folders.filter((folder) => task.folderIds.includes(folder.id));
     const deps: ToolDeps = {
       projectId: task.projectId,
@@ -262,6 +263,7 @@ export class AgentService {
       access,
       folders,
       writers: this.writers,
+      ...(addSound ? { addSound: (soundId: string) => addSound(task.projectId, soundId) } : {}),
       receiver: this.receiver(),
       onProjectChange: () => {
         this.changes[task.projectId] = (this.changes[task.projectId] ?? 0) + 1;

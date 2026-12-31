@@ -1,7 +1,7 @@
 import type { CompositionView } from '@acp/contracts';
 import { describe, expect, it } from 'vitest';
 import type { LocalMediaAsset } from '../../../../../packages/ui/src/platform';
-import { Limiter, OUTPUT_RATE, Resampler, toStereo } from '../audio-dsp';
+import { Limiter, OUTPUT_RATE, Resampler, TimeStretch, toStereo } from '../audio-dsp';
 import { planRender } from '../render-plan';
 import { AudioAnalyser, keepRanges } from '../silence';
 
@@ -26,6 +26,45 @@ describe('resampler', () => {
     let worst = 0;
     for (let i = 0; i < out.length; i++) worst = Math.max(worst, Math.abs(out[i]! - wanted[4800 + i]!));
     expect(worst).toBeLessThan(0.001);
+  });
+});
+
+describe('speed', () => {
+  /** Reads a tone in order, and fails if a part is asked for twice or left out. */
+  const reader = (tone: (i: number) => number) => {
+    let expected: number | null = null;
+    return async (from: number, count: number): Promise<[Float32Array, Float32Array]> => {
+      expect(from).toBe(expected ?? from);
+      expected = from + count;
+      const data = Float32Array.from({ length: count }, (_, i) => tone(from + i));
+      return [data, data.slice()];
+    };
+  };
+
+  it('keeps the pitch and the level of a tone at every speed, in blocks of any size', async () => {
+    for (const speed of [0.25, 0.5, 0.8, 1.35, 2, 4])
+      for (const hertz of [110, 440, 3000]) {
+        const stretch = new TimeStretch(speed, reader((i) => 0.5 * Math.sin((2 * Math.PI * hertz * i) / OUTPUT_RATE)));
+        const out: number[] = [];
+        for (const count of [1, 700, 24_000, 3333, 20_000]) out.push(...(await stretch.next(count))[0]);
+        expect(out).toHaveLength(48_034);
+        const body = out.slice(2048);
+        const turns = body.filter((value, i) => i > 0 && body[i - 1]! < 0 && value >= 0).length;
+        expect(Math.abs(turns / (body.length / OUTPUT_RATE) - hertz), `${hertz} Hz at ${speed}x`).toBeLessThan(hertz * 0.01 + 2);
+        const level = Math.sqrt(body.reduce((sum, value) => sum + value * value, 0) / body.length);
+        expect(Math.abs(level - 0.3536), `level of ${hertz} Hz at ${speed}x`).toBeLessThan(0.02);
+        // A click would be a jump that the tone itself never makes.
+        const steepest = (0.5 * 2 * Math.PI * hertz) / OUTPUT_RATE;
+        expect(Math.max(...body.slice(1).map((value, i) => Math.abs(value - body[i]!)))).toBeLessThan(steepest * 1.6 + 0.01);
+      }
+  });
+
+  it('keeps sounds at their moment', async () => {
+    for (const speed of [0.5, 2, 3]) {
+      const stretch = new TimeStretch(speed, reader((i) => (i >= 48_000 && i < 60_000 ? Math.sin(i / 8) : 0)));
+      const [out] = await stretch.next(130_000);
+      expect(Math.abs(out.findIndex((value) => Math.abs(value) > 0.3) - 48_000 / speed)).toBeLessThan(1600);
+    }
   });
 });
 
@@ -92,19 +131,48 @@ describe('render plan', () => {
   const asset = (id: string, kind: LocalMediaAsset['kind']) =>
     ({ id, kind, bindingStatus: 'available', durationSeconds: 60, previewUrl: 'blob:x' }) as LocalMediaAsset;
 
+  /** The clips on screen from a frame on, from the back to the front. */
+  const shown = (plan: ReturnType<typeof planRender>) => plan.frames.map(({ from, layers }) => [from, layers.map((layer) => plan.pictures[layer.run]!.clip.clipId).join(' ')] as const);
+
   it('shows the upper track over the lower one, and black in a gap', () => {
     const plan = planRender(
       composition(track('V1', 'VIDEO', 0, [clip('a', 'one', 0, 4), clip('c', 'one', 5, 1)]), track('V2', 'VIDEO', 2, [clip('b', 'two', 1, 1)])),
       [asset('one', 'VIDEO'), asset('two', 'VIDEO')],
     );
     expect(plan.totalFrames).toBe(180);
-    expect(plan.pictures.map(({ startFrame, endFrame, clip: shown }) => [startFrame, endFrame, shown?.clipId ?? null])).toEqual([
-      [0, 30, 'a'],
-      [30, 60, 'b'],
-      [60, 120, 'a'],
-      [120, 150, null],
-      [150, 180, 'c'],
+    expect(shown(plan)).toEqual([
+      [0, 'a'],
+      [30, 'b'],
+      [60, 'a'],
+      [120, ''],
+      [150, 'c'],
     ]);
+  });
+
+  it('draws the old clip under the new one while it comes in, and a small picture over both', () => {
+    const effects = { transitionIn: { id: 'dissolve', seconds: 0.5 } };
+    const plan = planRender(
+      composition(
+        track('V1', 'VIDEO', 0, [clip('a', 'one', 0, 1), { ...clip('b', 'two', 1, 1), effects }]),
+        track('V2', 'VIDEO', 2, [{ ...clip('top', 'one', 1.2, 0.8), effects: { layout: { x: 0.8, y: 0.2, scale: 0.3 } } }]),
+      ),
+      [asset('one', 'VIDEO'), asset('two', 'VIDEO')],
+    );
+    const names = shown(plan).filter(([, now], i, all) => i === 0 || all[i - 1]![1] !== now);
+    expect(names).toEqual([
+      [0, 'a'],
+      [30, 'a b'],
+      [36, 'a b top'],
+      [45, 'b top'],
+    ]);
+    expect(plan.pictures.map(({ startFrame, endFrame, clip: { clipId } }) => [clipId, startFrame, endFrame])).toEqual([
+      ['a', 0, 45],
+      ['b', 30, 60],
+      ['top', 36, 60],
+    ]);
+    // Frame 37 is seven of fifteen on the way.
+    const layers = plan.frames.findLast((item) => item.from <= 37)!.layers;
+    expect(layers[1]!.moves[0]!.opacity).toBeCloseTo(7 / 15, 3);
   });
 
   it('leaves muted tracks silent', () => {

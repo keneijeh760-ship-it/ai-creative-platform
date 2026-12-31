@@ -1,4 +1,4 @@
-import type { CompositionView, TimelineEditAction } from '@acp/contracts';
+import type { CompositionView, LocalTimelineEditAction } from '@acp/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import type { LocalMediaAsset } from '../platform';
 import { modesFor } from './assistantMode';
@@ -8,6 +8,9 @@ import { describeAction } from './describeAction';
 import { defaultLayout, fitLayout, PANEL_LIMITS } from './layout';
 import { filmFrames, frameAt } from './mediaArtwork';
 import { filterMedia } from './MediaPool';
+import { COMMANDS, commandFor, DEFAULT_KEYS, isReserved, keyOf, withKey } from './keys';
+import { markerFrom } from './markers';
+import { withGroups } from './useTimelineActions';
 import { ownedByControl, resolveShortcut, type ShortcutHandlers } from './shortcuts';
 import { peakBetween } from './timelineArt';
 
@@ -51,7 +54,7 @@ const composition: CompositionView = {
 const assets = [{ id: ASSET, fileName: 'interview.mp4' }] as LocalMediaAsset[];
 
 describe('describeAction', () => {
-  const actions: TimelineEditAction[] = [
+  const actions: LocalTimelineEditAction[] = [
     { type: 'AddClip', assetId: ASSET, trackKind: 'VIDEO' },
     {
       type: 'InsertClipSegment',
@@ -72,6 +75,12 @@ describe('describeAction', () => {
     { type: 'SetLCut', clipId: CLIP, lag: time(0.5) },
     { type: 'ApplyPrimitive', name: 'punch_in', clipId: CLIP, params: { scale: 1.5 } },
     { type: 'ApplyPrimitive', name: 'duck', clipId: CLIP, params: { gainDb: -12 } },
+    { type: 'SetEffects', clipId: CLIP, effects: { look: { id: 'sepia', strength: 0.5 } } },
+    { type: 'SetEffects', clipId: CLIP, effects: { look: null, transitionIn: { id: 'dissolve', seconds: 0.5 }, motion: null, fadeInSeconds: 1, videoEffects: null } },
+    { type: 'InsertOnTop', assetId: ASSET, start: time(1), inPoint: time(0), outPoint: time(2), layout: { x: 0.7, y: 0.2, scale: 0.4 } },
+    { type: 'AddText', startSeconds: 1, durationSeconds: 2, text: 'Hello' },
+    { type: 'RemoveText', textId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' },
+    { type: 'AddSound', soundId: 'crowdlaugh', start: time(2) },
   ];
   it('never shows an id, for any kind of edit', () => {
     for (const action of actions) {
@@ -89,6 +98,8 @@ describe('describeAction', () => {
       detail: '00:00:04:00 to 00:00:06:00',
     });
     expect(describeAction(actions[3]!, composition, assets).detail).toBe('from 00:00:04:00 to 00:00:09:00');
+    expect(describeAction(actions[13]!, composition, assets)).toEqual({ verb: 'Add filter', target: 'interview.mp4', detail: 'Sepia at 50%, 00:00:04:00 to 00:00:06:00' });
+    expect(describeAction(actions[18]!, composition, assets)).toEqual({ verb: 'Add sound', target: 'Crowd laugh', detail: 'at 00:00:02:00' });
   });
 });
 
@@ -213,8 +224,24 @@ describe('shortcuts', () => {
   });
   it('leaves system shortcuts alone', () => {
     expect(press('s', { ctrlKey: true })).toBeNull();
-    expect(press('c', { ctrlKey: true })).toBeNull();
+    expect(press('p', { ctrlKey: true })).toBeNull();
     expect(press('q')).toBeNull();
+  });
+  it('tells keys apart by Shift, and knows them on keyboards without Latin letters', () => {
+    expect(press('b', { ctrlKey: true, shiftKey: true })).toBe('splitAll');
+    expect(press('Delete', { shiftKey: true })).toBe('removeGap');
+    expect(press('?', { shiftKey: true })).toBe('help');
+    expect(keyOf({ key: 'с', code: 'KeyC', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false })).toBe('Ctrl+C');
+    expect(keyOf({ key: 'Shift', ctrlKey: false, metaKey: false, shiftKey: true, altKey: false })).toBeNull();
+  });
+  it('gives every key to one command, also after a change', () => {
+    const all = COMMANDS.flatMap(({ keys }) => [...keys]);
+    expect(new Set(all).size).toBe(all.length);
+    const map = withKey(DEFAULT_KEYS, 'split', 'B');
+    expect([map.split, map.blade]).toEqual([['B'], []]);
+    expect(commandFor('B', map)?.id).toBe('split');
+    expect(isReserved('Ctrl+W')).toBe(true);
+    expect(isReserved('Shift+W')).toBe(false);
   });
   it('lets Space play after a button was clicked, but not when the button was reached with Tab', () => {
     const element = (kind: string) =>
@@ -229,10 +256,26 @@ describe('shortcuts', () => {
   });
 });
 
+describe('markers and groups', () => {
+  it('jumps past the marker the playhead is on', () => {
+    const markers = [5, 1, 3].map((atSeconds) => ({ id: String(atSeconds), atSeconds }));
+    expect(markerFrom(markers, 3, 1)?.atSeconds).toBe(5);
+    expect(markerFrom(markers, 3, -1)?.atSeconds).toBe(1);
+    expect(markerFrom(markers, 5, 1)).toBeUndefined();
+  });
+  it('takes the whole group of a clip', () => {
+    const clip = composition.tracks[0]!.clips[0]!;
+    const group = { id: 'g', name: 'Intro' };
+    const list = [{ ...clip, id: 'a', group }, { ...clip, id: 'b' }, { ...clip, id: 'c', group }];
+    expect(withGroups(['a'], list)).toEqual(['a', 'c']);
+    expect(withGroups(['b'], list)).toEqual(['b']);
+  });
+});
+
 describe('suggestions', () => {
   it('fit the selection and the playhead', () => {
     const clip = { id: CLIP, name: 'interview.mp4', start: 4, end: 6, hasPicture: true, hasSound: true };
-    expect(suggestionsFor(composition, null, 0)).toEqual(['Remove the silences', 'Close the gaps']);
+    expect(suggestionsFor(composition, null, 0)).toEqual(['Remove the silences', 'Close the gaps', 'Add the Cinema filter to every clip']);
     expect(suggestionsFor(composition, clip, 5)).toEqual([
       'Tighten this clip',
       'Split at the playhead',

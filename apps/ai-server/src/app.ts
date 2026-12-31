@@ -9,6 +9,7 @@ import { owner } from './owner';
 import { buyPage, creditsPage, paidPage, price, startCredits, startPurchase } from './pages';
 import { applyEvent } from './payments';
 import { Paystack, signatureIsValid } from './paystack';
+import { posting, postingConfig } from './posting';
 import { createProvider } from './provider';
 import { boughtCredits, creditScope, limitsFor, readSpend } from './spend';
 
@@ -125,7 +126,8 @@ export async function handle(request: Request, env: Env, ctx: Context, parts: Pa
     const full = { ...parts, fetch: parts.fetch ?? ((input, init) => fetch(input, init)), now: parts.now ?? Date.now } satisfies Parts;
     return await withOrigin(request, config, async () => {
       try {
-        return await route(request, env.DB, config, full, ctx);
+        const posted = await posting(request, { db: env.DB, config: postingConfig(env, config), fetcher: full.fetch, now: full.now() });
+        return posted ?? (await route(request, env.DB, config, full, ctx));
       } catch (error) {
         if (error instanceof Refusal) return json({ error: error.error }, error.status);
         throw error;

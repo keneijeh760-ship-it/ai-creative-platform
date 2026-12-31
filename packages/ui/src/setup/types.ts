@@ -32,6 +32,8 @@ export interface SpeechStatus {
 }
 
 export interface SpeechSetupApi {
+  /** Address of the licences, where the app does not show them itself. */
+  licences?: string;
   /** Also the check to call before transcription: `phase === 'ready'` means that it can run. */
   status(): Promise<SpeechStatus>;
   /** Starts, or goes on from where an earlier download stopped. Resolves at once; follow it with `onChange`. */
@@ -43,6 +45,22 @@ export interface SpeechSetupApi {
   /** Opens Microsoft's own download page for the Visual C++ runtime in the browser. */
   openRuntimePage(): Promise<void>;
   onChange(listener: (status: SpeechStatus) => void): () => void;
+}
+
+export interface SplitStatus {
+  phase: 'missing' | 'downloading' | 'ready';
+  /** How much of the download has arrived, from 0 to 1. */
+  share: number;
+  megabytes: number;
+  error: string | null;
+}
+
+/** What separates voice and music has to be fetched once. */
+export interface SplitApi {
+  status(): Promise<SplitStatus>;
+  /** Resolves at once. Ask for the status to follow it. */
+  start(): Promise<void>;
+  cancel(): Promise<void>;
 }
 
 export interface CrashReportStatus {

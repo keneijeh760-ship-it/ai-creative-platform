@@ -6,6 +6,7 @@ export * from './creative';
 export * from './media-index';
 export * from './local-director';
 export * from './timeline';
+export * from './cutting';
 export * from './commands';
 export * from './views';
 export * from './worker';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { audioContext, fitWordsToSound, parseWhisperWords, speechStatus, toCaptions, toClipCaptions, toLines } from './transcribe';
+import { audioContext, fitWordsToSound, parseWhisperWords, speechStatus, toCaptions, toClipCaptions, toLines, wordTimeOptions } from './transcribe';
 
 const word = (text: string, startSeconds: number, endSeconds: number) => ({ text, startSeconds, endSeconds });
 
@@ -48,8 +48,8 @@ describe('what is said', () => {
   it('never leaves out a word because it has no length', () => {
     const clip = { inPointSeconds: 0, durationSeconds: 5 };
     expect(toClipCaptions([word('No,', 1, 1.4), word('wait.', 2, 2), word('Again.', 2, 3)], clip).map((cue) => cue.text)).toEqual(['No,', 'wait. Again.']);
-    expect(toClipCaptions([word('Bye.', 1, 1.4), word('Now.', 5, 5)], clip)).toEqual([{ text: 'Bye. Now.', startSeconds: 1, endSeconds: 5 }]);
-    expect(toClipCaptions([word('Now.', 5, 5)], clip)).toEqual([{ text: 'Now.', startSeconds: 4.7, endSeconds: 5 }]);
+    expect(toClipCaptions([word('Bye.', 1, 1.4), word('Now.', 5, 5)], clip)).toMatchObject([{ text: 'Bye. Now.', startSeconds: 1, endSeconds: 5 }]);
+    expect(toClipCaptions([word('Now.', 5, 5)], clip)).toMatchObject([{ text: 'Now.', startSeconds: 4.7, endSeconds: 5 }]);
   });
 
   it('gives a long clip longer captions, so that one clip can hold them', () => {
@@ -71,5 +71,15 @@ describe('what is said', () => {
     expect(audioContext(2)).toBe(512);
     for (const seconds of [2, 10, 20, 25]) expect(audioContext(seconds)).toBeGreaterThanOrEqual(seconds * 50 + 100);
     expect(audioContext(60)).toBe(1500);
+  });
+
+  it('takes aligned word times when there are some, and keeps a pause after a full stop', () => {
+    const piece = (text: string, from: number, t_dtw: number) => ({ text, offsets: { from, to: from + 100 }, tokens: [{ text, t_dtw }] });
+    const words = parseWhisperWords({ transcription: [piece(' Um', 0, 114), piece(',', 10, 134), piece(' we', 20, 144), piece("'re", 30, 164), piece(' here', 40, 174), piece('.', 50, 214), piece(' Next', 60, 414)] });
+    const rounded = words.map((word) => [word.text, Math.round(word.startSeconds * 100), Math.round(word.endSeconds * 100)]);
+    expect(rounded.slice(0, 3)).toEqual([['Um,', 100, 130], ["we're", 130, 160], ['here.', 160, 200]]);
+    expect(rounded[3]!.slice(0, 2)).toEqual(['Next', 400]);
+    expect(wordTimeOptions('C:/x/ggml-base.en.bin')).toContain('base.en');
+    expect(wordTimeOptions('C:/x/other.bin')).toEqual([]);
   });
 });

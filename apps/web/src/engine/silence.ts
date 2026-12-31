@@ -4,7 +4,7 @@ export interface Range {
 }
 
 /** Same settings as the desktop index, so "Remove the silences" finds the same pauses. */
-const NOISE = Math.pow(10, -30 / 20);
+const NOISE_DB = -30;
 const MIN_SILENCE_SECONDS = 0.4;
 const MIN_KEEP_SECONDS = 0.35;
 const PEAKS_PER_SECOND = 50;
@@ -22,7 +22,14 @@ export class AudioAnalyser {
   private readonly silence: Range[] = [];
   private quietSince: number | null = 0;
 
-  constructor(private readonly sampleRate: number) {}
+  private readonly noise: number;
+
+  constructor(
+    private readonly sampleRate: number,
+    noiseDb = NOISE_DB,
+  ) {
+    this.noise = Math.pow(10, noiseDb / 20);
+  }
 
   /** `start` is the position of the first frame in seconds. Time that no block covers counts as silence. */
   add(channels: Float32Array[], start: number): void {
@@ -40,7 +47,7 @@ export class AudioAnalyser {
       if (at < 0) continue;
       const slot = Math.floor((at * PEAKS_PER_SECOND) / this.sampleRate);
       this.fine[slot] = Math.max(this.fine[slot] ?? 0, Math.abs(sum) / channels.length);
-      if (level > NOISE) {
+      if (level > this.noise) {
         this.closeSilence(at / this.sampleRate);
         this.quietSince = null;
       } else this.quietSince ??= at / this.sampleRate;
