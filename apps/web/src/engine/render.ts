@@ -355,7 +355,7 @@ export async function renderStill({ plan, files, frame, format }: Extract<Task, 
   }
 }
 
-export async function render(task: RenderTask, onProgress: (percent: number) => void): Promise<RenderOutput> {
+export async function render(task: RenderTask, onProgress: (percent: number) => void, step: (name: string) => void = () => undefined): Promise<RenderOutput> {
   const { plan, files, target } = task;
   const { width, height, fps, totalSamples } = plan;
   const soundOnly = task.options.kind === 'SOUND';
@@ -396,6 +396,7 @@ export async function render(task: RenderTask, onProgress: (percent: number) => 
     data.set(left.subarray(from, from + count));
     data.set(right.subarray(from, from + count), count);
     using sample = new AudioSample({ data, format: 'f32-planar', numberOfChannels: 2, sampleRate: OUTPUT_RATE, timestamp: sent / OUTPUT_RATE });
+    step('sound encoder');
     await audio.add(sample);
     sent += count;
   };
@@ -413,6 +414,7 @@ export async function render(task: RenderTask, onProgress: (percent: number) => 
           reader = new SoundReader(run, new AudioSampleSink(track), await track.getSampleRate());
           readers.set(run, reader);
         }
+        step('sound');
         await reader.mix(left, right, mixed);
         if (run.endSample <= mixed + count) await reader.close();
       }
@@ -428,7 +430,9 @@ export async function render(task: RenderTask, onProgress: (percent: number) => 
     try {
       for (let frame = 0; frame < totalFrames; frame++) {
         if (frame % Math.max(1, Math.round(fps / 2)) === 0) await mixUntil(Math.min(totalSamples, Math.round(((frame + fps / 2) / fps) * OUTPUT_RATE)));
+        step('picture');
         using sample = new VideoSample(await painter.paint(frame), { timestamp: frame / fps, duration: 1 / fps });
+        step('picture encoder');
         await video.add(sample);
         const percent = Math.floor((frame / totalFrames) * 99);
         if (percent > reported) onProgress((reported = percent));
@@ -441,6 +445,7 @@ export async function render(task: RenderTask, onProgress: (percent: number) => 
       if (soundOnly) onProgress(Math.floor((mixed / totalSamples) * 99));
     }
     await send(...limiter.flush());
+    step('end of the file');
     await output.finalize();
     handle.flush();
     const bytes = handle.getSize();
