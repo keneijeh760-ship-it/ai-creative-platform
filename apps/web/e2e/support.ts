@@ -94,7 +94,13 @@ export const timeline = (page: Page) => page.getByRole('region', { name: 'Timeli
 export const media = (page: Page) => page.getByRole('region', { name: 'Media', exact: true });
 
 /** The file and save dialogs cannot be driven from a test, so the page is made to use its input and download paths. */
-export async function openEditor(page: Page): Promise<void> {
+export async function openEditor(page: Page, view: 'full' | 'simple' = 'full'): Promise<void> {
+  // The tests press every tool, so they use the full view with all settings open and the unfinished features shown.
+  if (view === 'full')
+    await page.addInitScript(() => {
+      for (const [key, value] of [['clipaide.editor-view', 'full'], ['clipaide.sections-open', 'yes'], ['clipaide.show-unfinished', 'yes']] as const)
+        if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
+    });
   await page.addInitScript(() => {
     Reflect.deleteProperty(window, 'showOpenFilePicker');
     Reflect.deleteProperty(window, 'showSaveFilePicker');

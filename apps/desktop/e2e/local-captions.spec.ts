@@ -10,7 +10,7 @@ let app: ElectronApplication;
 let page: Page;
 
 test.afterEach(async () => {
-  await app.close();
+  await app?.close();
 });
 
 const panel = () => page.getByRole('region', { name: 'Captions', exact: true });
@@ -48,7 +48,7 @@ test('without speech recognition the panel says so, and captions can still be co
   await text(1).fill('Hello there');
   await panel().getByRole('button', { name: 'Join caption 1 with the next' }).click();
   await expect(text(1)).toHaveValue('Hello there friends');
-  await panel().getByLabel('Style').selectOption('Small and plain');
+  await panel().getByLabel('Style', { exact: true }).selectOption('Small and plain');
   await expect.poll(async () => allClips(await bridge(page, 'getLocalProjectContent', projectId))[0]!.effects?.captions?.preset).toBe('clean_lower');
   // A typed name with another extension never replaces a video.
   await saveSrt(join(dir, 'clip.mp4'));

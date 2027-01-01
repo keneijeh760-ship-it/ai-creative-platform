@@ -45,7 +45,7 @@ test('downloads the speech model once, then makes captions and cuts out words wi
   await captions.getByRole('button', { name: 'Make captions' }).click();
   const started = Date.now();
   await expect(captions.getByText(/^Added \d+ captions? to 1 clip\./)).toBeVisible({ timeout: 600_000 });
-  console.log(`40 s of speech took ${Math.round((Date.now() - started) / 1000)} s, isolated: ${await page.evaluate(() => crossOriginIsolated)}`);
+  console.warn(`40 s of speech took ${Math.round((Date.now() - started) / 1000)} s, isolated: ${await page.evaluate(() => crossOriginIsolated)}`);
   await captions.getByRole('button', { name: 'Color key words' }).click();
   await expect(captions.getByText(/^Key words are colored/)).toBeVisible();
 
@@ -57,7 +57,7 @@ test('downloads the speech model once, then makes captions and cuts out words wi
   const words = panel.getByRole('option');
   await expect(words.first()).toBeVisible();
   const all = await words.allInnerTexts();
-  console.log(all.join(' '));
+  console.warn(all.join(' '));
   expect(all.join(' ')).toMatch(process.env.ACP_E2E_TALK_SAYS ? new RegExp(process.env.ACP_E2E_TALK_SAYS, 'i') : /\w/);
   await words.nth(5).click();
   await page.keyboard.press('Shift+ArrowRight');

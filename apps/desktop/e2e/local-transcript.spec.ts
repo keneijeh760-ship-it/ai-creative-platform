@@ -78,7 +78,7 @@ test('words are written down, cut out of the video, found again, and made into s
   await page.getByRole('button', { name: 'Transcript', exact: true }).click();
   await panel().getByRole('button', { name: 'Write down what is said' }).click();
   await expect(words().first()).toBeVisible({ timeout: 300_000 });
-  const all = await words().allInnerTexts();
+  const all = (await words().allTextContents()).map((word) => word.trim());
   expect(all.length).toBeGreaterThan(40);
   await shot('transcript');
 
@@ -91,7 +91,7 @@ test('words are written down, cut out of the video, found again, and made into s
   await page.keyboard.press('Delete');
   const kept = [...all.slice(0, 10), ...all.slice(13)];
   await expect(words()).toHaveCount(kept.length);
-  expect(await words().allInnerTexts()).toEqual(kept);
+  expect((await words().allTextContents()).map((word) => word.trim())).toEqual(kept);
   expect((await bridge(page, 'getLocalProjectHistory', projectId)).undoCount).toBe(undoCount + 1);
   const cut = await content();
   const length = (clips: ReturnType<typeof allClips>) => Math.max(...clips.map((clip) => seconds(clip.start) + seconds(clip.duration)));
@@ -109,7 +109,7 @@ test('words are written down, cut out of the video, found again, and made into s
   // An um next to a cut is often not written down the second time, so its sound itself is compared below.
   const around = kept.slice(4, 16).map(plain).filter((word) => !/^(um|uh|er|hm+)$/.test(word));
   const near = exported.slice(0, 22);
-  console.log('cut out:', all.slice(10, 13).join(' '), '| should be there:', around.join(' '), '| in the file:', near.join(' '));
+  console.warn('cut out:', all.slice(10, 13).join(' '), '| should be there:', around.join(' '), '| in the file:', near.join(' '));
   expect(around.filter((word) => !near.includes(word)).length).toBeLessThanOrEqual(2);
   expect(near.join(' ')).not.toContain(all.slice(10, 13).map(plain).join(' '));
   const source = await listenTo(projectId, assets[0]!.id);
@@ -125,7 +125,7 @@ test('words are written down, cut out of the video, found again, and made into s
     const to = Math.min(um.endSeconds, seconds(piece!.inPoint) + seconds(piece!.duration));
     const share = (to - from) / (um.endSeconds - um.startSeconds);
     const same = likeness(original, from, result, from - seconds(piece!.inPoint) + seconds(piece!.start), to - from);
-    console.log(`${um.text} at ${um.startSeconds.toFixed(2)}: ${Math.round(share * 100)}% kept, sound alike ${same.toFixed(2)}`);
+    console.warn(`${um.text} at ${um.startSeconds.toFixed(2)}: ${Math.round(share * 100)}% kept, sound alike ${same.toFixed(2)}`);
     expect(share).toBeGreaterThan(0.8);
     expect(same).toBeGreaterThan(0.8);
   }

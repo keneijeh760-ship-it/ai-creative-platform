@@ -51,6 +51,8 @@ export async function compareEngines(
   await page.waitForTimeout(3000);
   for (const frame of frames) {
     await seek(page, frame);
+    // A video that comes into view has to load first. On a busy computer that takes longer than the wait below.
+    await page.waitForFunction(() => [...document.querySelectorAll<HTMLVideoElement>('.ed-layer video')].every((video) => video.readyState >= 2 && !video.seeking), undefined, { timeout: 20_000 });
     await page.waitForTimeout(700);
     const stage = page.getByTestId('program-stage');
     await stage.screenshot({ path: join(dir, `screen-${frame}.png`) });

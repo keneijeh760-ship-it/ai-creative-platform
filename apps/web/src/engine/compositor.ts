@@ -33,6 +33,7 @@ import {
 } from '../../../../packages/media-local/src/visual-effects';
 import { shownKeys } from '../../../../packages/media-local/src/moves';
 import { TONE_STEPS, toneTables, type ToneTables } from '../../../../packages/media-local/src/tone';
+import { cutoutOf } from '../../../../packages/media-local/src/cutout';
 import { colorMatrix, isNeutralColor } from '../../../../packages/ui/src/editor/composition';
 
 const VERTEX = `#version 300 es
@@ -467,6 +468,8 @@ export class Compositor {
 
   /** Border and shadow. Drawn after the colours of the picture, which are not theirs. */
   private rim(context: OffscreenCanvasRenderingContext2D, picture: Picture, effects: ClipEffects, layout: NonNullable<ClipEffects['layout']>): void {
+    // A person who is cut out has no edge of the picture around them.
+    if (cutoutOf(effects)) return;
     const { rim } = this.frameOf(effects, picture);
     if (!rim) return;
     const fit = Math.min(this.width / picture.width, this.height / picture.height);
