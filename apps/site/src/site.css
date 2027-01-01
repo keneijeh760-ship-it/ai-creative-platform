@@ -1456,10 +1456,12 @@ th[scope='row'] {
 }
 @media (prefers-reduced-motion: reduce) {
   .wall-row > div {
+    width: auto;
     animation: none;
   }
-  .wall-row {
-    overflow-x: auto;
+  .wall ul {
+    flex-wrap: wrap;
+    padding-inline: var(--gutter);
   }
   .wall [data-wall-pause],
   .wall [aria-hidden='true']:is(ul) {

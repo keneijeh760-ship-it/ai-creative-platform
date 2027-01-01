@@ -32,6 +32,8 @@ test('every link on every page leads somewhere, and nothing scrolls sideways on 
 
 for (const path of [...PAGES, ...['terms', 'refunds', 'privacy'].map((id) => `${REVIEW}/${id}/`)]) {
   test(`${path} passes axe on a computer and on a phone`, async ({ page }) => {
+    // Nothing fades while it is measured, and every step of the edit is on the page at once.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     for (const [name, width, height] of [['computer', 1440, 900], ['phone', 360, 740]] as const) {
       await page.setViewportSize({ width, height });
       await page.goto(path);
