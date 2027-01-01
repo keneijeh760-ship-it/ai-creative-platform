@@ -30,6 +30,8 @@ export async function launchApp(
   const showEverything = () => {
     for (const [key, value] of [['clipaide.editor-view', 'full'], ['clipaide.sections-open', 'yes'], ['clipaide.show-unfinished', 'yes']] as const)
       if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
+    // Most tests run without speech recognition. The one about the question takes this away.
+    if (sessionStorage.getItem('clipaide.edit-without-speech') === null) sessionStorage.setItem('clipaide.edit-without-speech', 'yes');
   };
   await page.addInitScript(showEverything);
   await page.evaluate(showEverything);

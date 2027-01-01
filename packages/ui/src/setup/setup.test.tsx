@@ -22,6 +22,17 @@ function show(next: SpeechStatus | null, onReady?: () => void): string {
 }
 
 describe('speech set-up window', () => {
+  it('says why an edit waits for it, and lets the user go on without it', () => {
+    speech.value = { api: {}, status: status('missing'), ready: false, error: null, run: vi.fn() };
+    const html = renderToStaticMarkup(<SpeechSetupDialog onClose={() => undefined} before={{ why: 'To hear your video.', skip: () => undefined }} />);
+    for (const text of ['To hear your video.', 'Edit without it</button>', 'Download</button>']) expect(html).toContain(text);
+    expect(html).not.toContain('Not now');
+    speech.value = { ...speech.value, status: status('downloading', 1_000_000) };
+    const busy = renderToStaticMarkup(<SpeechSetupDialog onClose={() => undefined} before={{ why: 'To hear your video.', skip: () => undefined }} />);
+    expect(busy).toContain('Cancel</button>');
+    expect(busy).not.toContain('Keep working');
+  });
+
   it('names the size and the source of each file before anything is downloaded', () => {
     const html = show(status('missing'));
     for (const text of ['The download is 157 MB', '9 MB from github.com', '148 MB from huggingface.co', 'Download</button>', 'Not now']) expect(html).toContain(text);

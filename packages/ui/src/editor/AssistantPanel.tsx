@@ -15,6 +15,7 @@ import type { LicenceView } from '../licence/types';
 import type { LocalDirectorStatus } from '../platform';
 import { useSession } from '../session';
 import { SpeechSetupDialog } from '../setup/SpeechSetupDialog';
+import { useSpeechFirst } from '../setup/useSpeechFirst';
 import { useAutoSend } from '../voice/useAutoSend';
 import { useVoice } from '../voice/useVoice';
 import { voiceCommand } from '../voice/voiceCommand';
@@ -205,12 +206,13 @@ export function AssistantPanel({
     if (trouble && asked.current) void checkLimit();
   }, [trouble, checkLimit]);
 
+  const speechFirst = useSpeechFirst();
   /** False keeps the words in the field, because nothing was sent. */
   const send = async (request: AssistantRequest): Promise<boolean> => {
     // These two work without AI, so a used-up plan does not stop them.
     const agentAnswers = overview?.setup.ready === true && mode.mode !== 'edit';
     if (wantsFirstCut(request.text) && starts.ready) {
-      if (agentAnswers) return starts.withAgent(request.text, mode.mode === 'auto');
+      if (agentAnswers) return (await speechFirst.ask()) && starts.withAgent(request.text, mode.mode === 'auto');
       starts.open(request);
       return true;
     }
@@ -225,6 +227,7 @@ export function AssistantPanel({
       onSend(request);
       return true;
     }
+    if (!(await speechFirst.ask())) return false;
     const { range } = request;
     return run((api) =>
       api.start({
@@ -386,6 +389,7 @@ export function AssistantPanel({
         onUndo={onUndo}
       />
       {director.note && !overview?.setup.scripted ? <p className="as-model">{director.note}</p> : null}
+      {speechFirst.dialog}
       {mode.asking ? (
         <Modal
           title="Turn on Full auto?"

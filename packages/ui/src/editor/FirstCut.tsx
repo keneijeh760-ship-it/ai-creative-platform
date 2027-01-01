@@ -2,6 +2,7 @@ import { type CSSProperties, useId, useState } from 'react';
 import type { FirstCutChoices } from '../../../media-local/src/first-cut';
 import { Button, Modal, Notice, Spinner } from '../components/primitives';
 import { SpeechSetupDialog } from '../setup/SpeechSetupDialog';
+import { useSpeechFirst } from '../setup/useSpeechFirst';
 import { IconButton } from './controls';
 import { type FirstCut, requestText } from './useFirstCut';
 
@@ -95,6 +96,7 @@ function Choose({ cut, failed, wanted, withoutAsking }: { cut: FirstCut; failed:
   const [wish, setWish] = useState(wanted);
   const [settingUp, setSettingUp] = useState(false);
   const [starting, setStarting] = useState(false);
+  const speechFirst = useSpeechFirst();
   const videoField = useId();
   const wishField = useId();
   const missing: Partial<Record<keyof FirstCutChoices, string>> = {
@@ -110,6 +112,7 @@ function Choose({ cut, failed, wanted, withoutAsking }: { cut: FirstCut; failed:
   };
   const agentName = cut.ai === 'test' ? 'the test model' : 'AI';
   const offersAgent = cut.ai !== null && !failed;
+  if (speechFirst.dialog) return speechFirst.dialog;
   if (settingUp)
     return (
       <SpeechSetupDialog
@@ -142,7 +145,10 @@ function Choose({ cut, failed, wanted, withoutAsking }: { cut: FirstCut; failed:
               disabled={!any || starting}
               onClick={() => {
                 setStarting(true);
-                void cut.withAgent(requestText(choices, wish), withoutAsking()).finally(() => setStarting(false));
+                void speechFirst
+                  .ask()
+                  .then((goOn) => goOn && cut.withAgent(requestText(choices, wish), withoutAsking()))
+                  .finally(() => setStarting(false));
               }}
             >
               {`Let ${agentName} make it`}
