@@ -33,6 +33,12 @@ export const TEXT_FONTS = [
   { id: 'poppinsitalic', label: 'Poppins Italic', family: 'Poppins Bold Italic', file: 'Poppins-BoldItalic.ttf', weight: 700, ascent: 1.135, descent: 0.627, size: 1, like: 'poppins' },
   { id: 'dmserif', label: 'DM Serif Italic', family: 'DM Serif Display Italic', file: 'DMSerifDisplay-Italic.ttf', weight: 400, ascent: 1.036, descent: 0.335, size: 1.1, like: 'playfair' },
   { id: 'instrument', label: 'Instrument Serif Italic', family: 'Instrument Serif Italic', file: 'InstrumentSerif-Italic.ttf', weight: 400, ascent: 0.99, descent: 0.31, size: 1.25, like: 'garamond' },
+  { id: 'italiana', label: 'Italiana', family: 'Italiana', file: 'Italiana-Regular.ttf', weight: 400, ascent: 0.928, descent: 0.25, size: 1.25, like: 'garamond' },
+  { id: 'bodoni', label: 'Bodoni Moda', family: 'Bodoni Moda Medium', file: 'BodoniModa-Medium.ttf', weight: 500, ascent: 1.125, descent: 0.4, size: 1.15, like: 'playfair' },
+  { id: 'cormorant', label: 'Cormorant', family: 'Cormorant SemiBold', file: 'Cormorant-SemiBold.ttf', weight: 600, ascent: 1.097, descent: 0.283, size: 1.35, like: 'garamond' },
+  { id: 'allura', label: 'Allura', family: 'Allura', file: 'Allura-Regular.ttf', weight: 400, ascent: 1.105, descent: 0.615, size: 1.45, like: 'vibes' },
+  { id: 'delafield', label: 'Mrs Saint Delafield', family: 'Mrs Saint Delafield', file: 'MrsSaintDelafield-Regular.ttf', weight: 400, ascent: 0.906, descent: 0.619, size: 1.7, like: 'vibes' },
+  { id: 'shoulders', label: 'Big Shoulders', family: 'Big Shoulders ExtraBold', file: 'BigShoulders-ExtraBold.ttf', weight: 800, ascent: 1.307, descent: 0.365, size: 1.2, like: 'fira' },
 ] as const;
 /** Draws emoji inside other text, so it is not in the list to choose from. Made by `scripts/make-emoji-font.py`. */
 export const EMOJI_FONT = { id: 'emoji', label: 'Emoji', family: 'ClipAide Emoji', file: 'ClipAideEmoji-Regular.ttf', weight: 400, ascent: 475 / 512, descent: 125 / 512, size: 0.85, like: 'andika' } as const;
