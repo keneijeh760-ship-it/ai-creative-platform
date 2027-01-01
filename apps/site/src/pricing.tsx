@@ -37,7 +37,7 @@ export const pricing: Page = {
                 Subscribe
               </a>
             ) : (
-              <p className="notice">The beta is not open for payment yet.</p>
+              <p className="notice">The beta is not open for payment yet. Testers get a free key.</p>
             )}
             <List
               items={[

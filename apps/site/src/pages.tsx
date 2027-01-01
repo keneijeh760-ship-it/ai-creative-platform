@@ -1,115 +1,86 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { type BuildKind, EDITOR_DOWNLOAD_MB, LEGAL, type LegalId, missingForLaunch, type Site, site as config } from './config';
+import { type BuildKind, LEGAL, type LegalId, missingForLaunch, type Site, site as config } from './config';
 import { Demo } from './DemoMarkup';
+import { Film } from './FilmMarkup';
+import { Layers } from './Layers';
+import { Wall } from './Wall';
 import { download } from './download';
 import { how } from './how';
 import { privacy, refunds, terms } from './legal';
-import { Closing, limits, List, Open, type Page, PageHead, PhoneNote, Shot } from './parts';
+import { Closing, limits, List, Open, type Page, PageHead, PhoneNote, EditorInUse, Shot } from './parts';
 import { pricing } from './pricing';
 import { support } from './support';
 
-/** A one minute 1080p recording at 8 megabits a second, a common phone setting. */
-const CLIP_MB = 60;
-
 const home: Page = {
   id: 'home',
-  title: 'ClipAide: edit video without uploading it',
-  description: 'A timeline video editor that runs in your browser. Import, cut and export an MP4 on your own computer. No upload and no account.',
+  title: 'ClipAide: say “make this good”, get a first cut',
+  description: 'A video editor for Windows with an assistant that cuts pauses and adds captions, a title, movement and music. Your video stays on your computer.',
   script: 'main',
-  body: ({ editor }) => (
+  body: ({ editor, site }) => (
     <>
       <section className="hero" aria-labelledby="hero-title">
         <div className="hero-copy">
-          <h1 id="hero-title">Edit video without uploading it</h1>
-          <p>ClipAide is a timeline editor that runs in your browser. Import, cut and export on your own computer.</p>
+          <h1 id="hero-title">Type three words. Get a first cut.</h1>
+          <p>Give ClipAide your video and say “make this good”. It cuts the pauses and adds captions, a title and music.</p>
           <div className="actions">
-            <Open to={editor} />
-            <a className="button is-quiet" href="/download/">
-              Windows app
+            <a className="button" href="/download/">
+              Download for Windows
             </a>
+            <Open to={editor} quiet />
           </div>
-          <PhoneNote />
+          {site.windows ? <p className="small">Free beta for Windows 11. {site.windows.sizeMb} MB.</p> : null}
         </div>
-        <Demo />
-      </section>
-
-      <section className="wrap band" aria-labelledby="data-title">
-        <div className="split">
-          <h2 id="data-title">Your data plan will notice</h2>
-          <p>
-            An editor that works on a server needs your footage first. This one comes to the footage. Opening it downloads about {EDITOR_DOWNLOAD_MB} MB, and the
-            clip itself never leaves your computer.
-          </p>
-        </div>
-        <figure className="scale">
-          <div className="scale-row">
-            <span>Sending a one minute 1080p clip to a server</span>
-            <strong>{CLIP_MB} MB</strong>
-            <i style={{ width: '100%' }} />
-          </div>
-          <div className="scale-row is-ours">
-            <span>
-              Opening ClipAide <strong>{EDITOR_DOWNLOAD_MB} MB</strong>
-            </span>
-            <i style={{ width: `${(EDITOR_DOWNLOAD_MB / CLIP_MB) * 100}%` }} />
-          </div>
-          <figcaption>Drawn to scale. The clip is one minute at 8 megabits per second. Downloading a finished video back from a server would add more.</figcaption>
-        </figure>
+        <Film />
       </section>
 
       <section className="stage" aria-labelledby="editor-title">
         <div className="wrap">
           <div className="split">
-            <h2 id="editor-title">A full editor, in a tab</h2>
+            <h2 id="editor-title">It is all still yours to change</h2>
             <p>
-              Several video and audio tracks, frame by frame trimming, zoom, colour and volume for every clip. Projects are saved in the browser as you work, with their
-              undo history. <a href="/features/">See every feature</a>
+              The assistant asks before each edit and works on a normal timeline, so you can move a cut, fix a caption or undo it all. Your whole video never leaves your computer. <a href="/how-it-works/">What the AI gets to see</a>
             </p>
           </div>
-          <Shot alt="The editor with four clips on a timeline, a bus crossing a bridge in the preview, and panels for media, clip settings and the assistant." />
+          <div className="camera" data-scrolled="rise">
+            <EditorInUse />
+          </div>
+          <p className="camera-note">A real recording of the app. The waiting is sped up, the edit is not touched.</p>
         </div>
       </section>
 
-      <section className="wrap band assistant" aria-labelledby="assistant-title">
-        <div>
-          <h2 id="assistant-title" className="beats">
-            <span>Say it,</span> <span>check it,</span> <span>apply it</span>
-          </h2>
-          <p>
-            Type a request such as “close the gaps” or “remove the silences”. You get a list of the exact changes, and nothing moves until you press Apply.
-          </p>
-          <p>
-            In the web editor the assistant follows built-in rules. It is not an AI model and it understands a short list of requests. <a href="/how-it-works/">Agents in the Windows app</a> will use AI.
-          </p>
-          <figure className="before-after">
-            <img src="/img/gaps-before.webp" width={1100} height={117} alt="A timeline with three gaps between four clips." loading="lazy" decoding="async" />
-            <img src="/img/gaps-after.webp" width={1100} height={117} alt="The same four clips with the gaps closed." loading="lazy" decoding="async" />
-            <figcaption>The timeline before and after pressing Apply</figcaption>
-          </figure>
-        </div>
-        <img
-          className="proposal"
-          src="/img/proposal.webp"
-          width={440}
-          height={520}
-          alt="The assistant listing three clips it would move, marked as a mock planner and not AI, with Reject and Apply buttons."
-          loading="lazy"
-          decoding="async"
-        />
-      </section>
+      <Layers />
 
-      <Closing editor={editor} title="Cut your first clip" />
+      <section className="closing" aria-labelledby="closing-title">
+        <div className="wrap">
+          <h2 id="closing-title">Your next video is already filmed</h2>
+          <div>
+            <p>The beta is free. The editor works without an account, and testers get a key for the assistant from us.</p>
+            <div className="actions">
+              <a className="button" href="/download/">
+                Download for Windows
+              </a>
+              {site.supportEmail ? (
+                <a className="button is-quiet" href={`mailto:${site.supportEmail}?subject=${encodeURIComponent('I would like to test ClipAide')}`}>
+                  Ask for a tester key
+                </a>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </section>
     </>
   ),
 };
 
 const FEATURES: [string, string[]][] = [
+  ['Assistant', ['In the Windows app: say what you want in your own words', 'Cuts pauses, writes captions, and adds a title, movement and music', 'Learns your style from a folder of your finished videos', 'One undo takes back everything it did']],
+  ['Text', ['35 fonts, or your own font file', '30 ways for a title or caption to come in', 'Captions of one word at a time, with the spoken word in another color']],
   ['Cut', ['Split, trim, move and delete clips', 'Drag the edge of a clip, or type an exact time', 'Snap to the playhead and to other clips', 'Link clips so they move together', 'Keyboard shortcuts for the whole job']],
   ['Layer', ['Add video and audio tracks', 'Put a second shot over your main one', 'Reorder, rename, lock and mute tracks']],
-  ['Picture', ['Zoom from 100% and choose the part to show', 'Nine looks to choose with one tap, or set brightness, contrast and saturation yourself']],
-  ['Sound', ['Eighteen sound effects that come with the editor', 'Volume for every clip', 'Waveforms on the timeline', 'Lower music under a second shot']],
+  ['Picture', ['Zoom from 100% and choose the part to show', 'Looks to choose with one tap, or set brightness, contrast and saturation yourself', '30 transitions, and effects such as glow, film grain and glitch', 'Slow motion, speed curves and playing backwards', 'Green screen, crop, and covering a face that should not be seen']],
+  ['Sound', ['50 sound effects and 20 music tracks that come with the editor', 'Record a voice-over on the timeline', 'Quieter music while someone talks', 'Volume for every clip', 'Waveforms on the timeline', 'Lower music under a second shot']],
   ['Save', ['Projects save in the browser after each edit', 'Undo still works after you close the tab', 'Checkpoints you can make yourself']],
-  ['Export', ['MP4 with H.264 picture and AAC sound', '30 frames per second', 'Made on your computer, from the same cut you see in the preview']],
+  ['Export', ['MP4 with H.264 picture and AAC sound', 'Choose the size, frame rate and quality, or sound only', 'Made on your computer, from the same cut you see in the preview']],
 ];
 
 /** Shown when `newFeatures` is on. Check the words against the merged work first. */
@@ -119,7 +90,7 @@ const features: Page = {
   id: 'features',
   title: 'Features | ClipAide',
   description: 'What the ClipAide video editor can do today, what it cannot do yet, and which files and browsers it works with.',
-  script: 'plain',
+  script: 'main',
   body: ({ site, editor }) => (
     <>
       <PageHead title="What it does today">
@@ -137,12 +108,13 @@ const features: Page = {
           </section>
         ))}
       </div>
+      <Wall />
       <section className="stage" aria-labelledby="look-title">
         <div className="wrap">
           <h2 id="look-title" className="only-read">
             The editor
           </h2>
-          <Shot alt="The editor with a selected clip, its zoom, colour and timing settings, and the timeline below." />
+          <Shot alt="The editor with its media, preview, settings and assistant, and the timeline below." />
         </div>
       </section>
       <div className="wrap band columns">
@@ -158,7 +130,7 @@ const features: Page = {
             <dt>Sound</dt>
             <dd>MP3, WAV, AAC, M4A, FLAC</dd>
             <dt>Pictures</dt>
-            <dd>PNG, JPEG, WebP</dd>
+            <dd>PNG, JPEG, WebP, GIF</dd>
           </dl>
           <p>Your browser does the decoding. If it cannot read a file, such as some H.265 phone recordings, the editor tells you when you import it.</p>
         </section>
@@ -172,7 +144,7 @@ const editorPage: Page = {
   id: 'editor',
   title: 'Web editor | ClipAide',
   description: 'Open the ClipAide video editor in Edge, Chrome or Firefox. What you need, where your projects are kept and how to keep them safe.',
-  script: 'plain',
+  script: 'main',
   body: ({ editor }) => (
     <>
       <PageHead title="The web editor">
@@ -182,6 +154,9 @@ const editorPage: Page = {
         </div>
         <PhoneNote />
       </PageHead>
+      <section className="try" aria-label="A small timeline to try">
+        <Demo />
+      </section>
       <div className="wrap band columns">
         <section>
           <h2>What you need</h2>
@@ -241,7 +216,7 @@ const NAV: [string, string][] = [
   ['features', 'Features'],
   ['how-it-works', 'How it works'],
   ['pricing', 'Pricing'],
-  ['download', 'Download'],
+  ['editor', 'Web editor'],
   ['support', 'Support'],
 ];
 
@@ -286,7 +261,7 @@ function Document({ path, page, editor, kind, site }: { path: string; page: Page
             <meta property="og:image" content={`${site.url}/img/share.jpg`} />
             <meta property="og:image:width" content="1200" />
             <meta property="og:image:height" content="630" />
-            <meta property="og:image:alt" content="ClipAide: edit video without uploading it, above a picture of the editor's timeline" />
+            <meta property="og:image:alt" content="ClipAide: type three words, get a first cut, beside a finished video" />
             <meta name="twitter:card" content="summary_large_image" />
           </>
         ) : null}
@@ -322,14 +297,16 @@ function Document({ path, page, editor, kind, site }: { path: string; page: Page
                 </a>
               ))}
             </nav>
-            <Open to={editor} />
+            <a className="button" href="/download/">
+              Download
+            </a>
           </div>
         </header>
         <main id="content">{page.body({ site, editor, drafts: kind === 'drafts' })}</main>
         <footer className="foot">
           <div className="wrap">
             <p>
-              {site.name}. The footage on this site is drawn by code. The type is Archivo, used under the{' '}
+              {site.name}. The people on this site are licensed stock footage from Mixkit. The type is Archivo, used under the{' '}
               <a href="/fonts/OFL.txt">SIL Open Font License</a>.
             </p>
             <nav aria-label="Footer">

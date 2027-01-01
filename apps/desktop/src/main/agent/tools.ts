@@ -55,6 +55,7 @@ import {
   type StyleLookId,
   TimelineProposalActions,
   type TimelineSummary,
+  clearOfTexts,
   timeVisuals,
   toClipCaptions,
   toLines,
@@ -848,7 +849,7 @@ export function createTools(deps: ToolDeps): AgentTool[] {
     }),
     tool({
       name: 'add_visuals',
-      description: `Show things in the upper part of the picture exactly while words are said. You give the words and not a time. Do it once, after the last cut, in the order of the video. At most 12. show "words" is one short bold text; "list" shows its lines one by one, 2 to ${MOST_LIST_ITEMS} lines; "counter" is a number on line 1 and what it counts on line 2; "quote" is the words and then who said them; "step" is a number and then the words; "name" is a name and what they do; "media" shows a picture or clip of the project, without its sound. Use only facts that are said.`,
+      description: `Show things clear of the captions exactly while words are said. You give the words and not a time. Do it once, after the last cut, in the order of the video. At most 12. show "words" is one short bold text; "list" shows its lines one by one, 2 to ${MOST_LIST_ITEMS} lines; "counter" is a number on line 1 and what it counts on line 2; "quote" is the words and then who said them; "step" is a number and then the words; "name" is a name and what they do; "media" shows a picture or clip of the project, without its sound. Use only facts that are said.`,
       schema: z.object({
         visuals: z
           .array(
@@ -880,24 +881,38 @@ export function createTools(deps: ToolDeps): AgentTool[] {
         } catch (error) {
           throw new ToolRefusal(error instanceof Error ? error.message : 'Those words were not found.', true);
         }
+        // In an upright video a face fills the upper part, so labels and cards go under the captions there.
+        const tall = current.composition.height > current.composition.width;
+        const labelY = tall ? 0.75 : 0.2;
+        const inTheWay = (current.composition.titles ?? []).filter((title) => {
+          const y = title.style?.position?.y ?? 0.5;
+          return y < 0.45 || Math.abs(y - labelY) < 0.12;
+        });
+        const free = clearOfTexts(
+          times.map((time, i) => ({ ...time, label: input.visuals[i]!.show === 'words' })),
+          inTheWay.map((title) => ({ start: title.startSeconds, end: title.startSeconds + title.durationSeconds })),
+        );
+        if (free.every((time) => time === null)) throw new ToolRefusal('Nothing was added: another text is there at all of those times. Choose words that are said after it.', true);
         return applyEdits(
           current.revision,
           () =>
-            input.visuals.map(({ show, text, mediaId }, i): LocalEditAction => {
-              const { start, end } = times[i]!;
+            input.visuals.flatMap(({ show, text, mediaId }, i): LocalEditAction[] => {
+              const time = free[i];
+              if (!time) return [];
+              const { start, end } = time;
               if (show === 'media') {
                 const asset = findMedia(current, aliases, mediaId ?? '');
                 if (asset.kind === 'AUDIO') throw new Error(`${asset.fileName} has no picture.`);
                 const length = asset.kind === 'IMAGE' ? end - start : Math.min(end - start, asset.durationSeconds ?? end - start);
-                return { type: 'InsertOnTop', assetId: asset.id, startSeconds: start, inSeconds: 0, outSeconds: length, layout: { x: 0.5, y: 0.25, scale: 0.55 }, silent: asset.kind === 'VIDEO' };
+                return [{ type: 'InsertOnTop', assetId: asset.id, startSeconds: start, inSeconds: 0, outSeconds: length, layout: { x: 0.5, y: 0.25, scale: 0.55 }, silent: asset.kind === 'VIDEO' }];
               }
               const lines = (text ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
               if (lines.length === 0) throw new Error('A card needs a text.');
               if (show === 'list' && (lines.length < 2 || lines.length > MOST_LIST_ITEMS)) throw new Error(`A list has 2 to ${MOST_LIST_ITEMS} lines.`);
               const at = { type: 'AddText' as const, startSeconds: start, durationSeconds: end - start, text: lines.join('\n') };
-              if (show === 'words') return { ...at, text: lines.join(' '), style: { font: 'montserrat', size: 1.15, color: '#111111', position: { x: 0.5, y: 0.2 }, box: { color: '#ffffff', opacity: 1 }, animation: 'pop' } };
+              if (show === 'words') return [{ ...at, text: lines.join(' '), style: { font: 'montserrat', size: 1.15, color: '#111111', position: { x: 0.5, y: labelY }, box: { color: '#ffffff', opacity: 1 }, animation: 'pop' } }];
               if (!cardOfGraphic({ id: show })) throw new Error(`There is no card "${show}".`);
-              return { ...at, style: { font: 'montserrat', position: { x: 0.5, y: 0.25 } }, graphic: { id: show } };
+              return [{ ...at, style: { font: 'montserrat', position: { x: 0.5, y: tall ? 0.77 : 0.25 } }, graphic: { id: show } }];
             }),
           context,
         );

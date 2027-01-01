@@ -29,13 +29,13 @@ export const PhoneNote = () => <p className="phone-note">The editor needs a lapt
 export const Shot = ({ alt }: { alt: string }) => (
   <picture>
     {/* A whole editor is unreadable at phone width, so phones get the preview panel alone. */}
-    <source media="(max-width: 600px)" srcSet="/img/preview.webp" width={890} height={714} />
+    <source media="(max-width: 600px)" srcSet="/img/editor-phone.webp" width={890} height={662} />
     <img
       src="/img/editor-1440.webp"
       srcSet="/img/editor-800.webp 800w, /img/editor-1440.webp 1440w"
       sizes="(min-width: 1240px) 1176px, 94vw"
       width={1440}
-      height={900}
+      height={850}
       alt={alt}
       loading="lazy"
       decoding="async"
@@ -79,10 +79,19 @@ export function limits({ newFeatures }: Site): string[] {
     ...(newFeatures
       ? ['Automatic captions understand English only.']
       : ['Every video is 1920 by 1080. Vertical and square videos are not here yet.', 'You cannot write or correct captions by hand.']),
-    'There are no titles, transitions, templates or speed changes.',
-    'The assistant in the web editor follows built-in rules. It is not AI and understands a short list of requests.',
+    'The assistant can mishear names and accents. Read the captions before you post.',
+    'The assistant cannot hear music or judge a performance. It works from the words, the timing and small still pictures.',
+    'The assistant with AI is in the Windows app and needs a key. Testers get one from us.',
     'Projects stay on one computer. There is no cloud copy, and they do not move between the web editor and the Windows app.',
     'We have tested on one Windows 11 laptop so far. Try a copy of a long recording before you rely on it for paid work.',
     'There is no app for Mac, iPhone or Android.',
   ];
 }
+
+/** The real editor while the assistant works, recorded in the app. A phone gets an upright film with the small parts enlarged. */
+export const EditorInUse = () => (
+  <>
+    <video className="use" data-loop muted loop playsInline controls preload="none" src="/film/use.mp4" poster="/film/use.webp" width={1440} height={850} aria-label="The editor in use: someone types make this good, allows each step, and the timeline fills with clips, captions, titles and music. Then the finished video plays." />
+    <video className="use is-phone" data-loop muted loop playsInline controls preload="none" src="/film/use-phone.mp4" poster="/film/use-phone.webp" width={720} height={1280} aria-label="The editor in use: someone types make this good, allows each step, and the timeline fills with clips, captions, titles and music. Then the finished video plays." />
+  </>
+);

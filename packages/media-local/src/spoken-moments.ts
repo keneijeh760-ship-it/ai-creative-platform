@@ -72,3 +72,26 @@ export function timeVisuals(words: readonly TranscriptWord[], wanted: readonly W
   });
   return times;
 }
+
+/** A label has said what it says after this long, and then it only covers the picture. */
+const LONGEST_LABEL = 2.5;
+const SHORTEST_LABEL = 0.8;
+
+/**
+ * Labels share the upper part of the picture with the title, so one that would lie on a text there comes in after it. Null
+ * is a label for which no time is left.
+ */
+export function clearOfTexts(times: readonly { start: number; end: number; label: boolean }[], texts: readonly { start: number; end: number }[]): ({ start: number; end: number } | null)[] {
+  const taken = [...texts].sort((a, b) => a.start - b.start);
+  let before = 0;
+  return times.map(({ start, end, label }, i) => {
+    let from = Math.max(start, before);
+    for (const text of taken) if (text.start < from + SHORTEST_LABEL && text.end > from) from = text.end;
+    const next = taken.find((text) => text.start >= from)?.start ?? Infinity;
+    const later = times[i + 1]?.start ?? Infinity;
+    const to = Math.min(end, next, later > from ? later : Infinity, label ? from + LONGEST_LABEL : Infinity);
+    if (to - from < SHORTEST_LABEL - 1e-6) return null;
+    before = to;
+    return { start: from, end: to };
+  });
+}
