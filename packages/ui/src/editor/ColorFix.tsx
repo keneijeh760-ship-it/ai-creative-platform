@@ -45,7 +45,7 @@ async function pixelsOf(urls: string[]): Promise<number[]> {
   return found;
 }
 
-export function ColorFix({ composition, assets, clip, asset, effects, onPreview, onCommit }: Fields & { composition: CompositionView; assets: LocalMediaAsset[]; clip: ClipView; asset: LocalMediaAsset | null }) {
+export function ColorFix({ composition, assets, clip, asset, onPreview, onCommit }: Fields & { composition: CompositionView; assets: LocalMediaAsset[]; clip: ClipView; asset: LocalMediaAsset | null }) {
   const [otherId, setOtherId] = useState('');
   const [note, setNote] = useState('');
   const others = composition.tracks

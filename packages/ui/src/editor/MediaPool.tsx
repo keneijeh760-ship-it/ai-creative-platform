@@ -6,18 +6,25 @@ import type { Sticker } from '../../../media-local/src/stickers';
 import type { LocalMediaAsset, LocalMediaKind } from '../platform';
 import { useSession } from '../session';
 import { fileSize, kindLabel, shortDuration } from './composition';
+import { betaState, isHidden } from './beta';
 import { IconButton, MenuButton, Tabs } from './controls';
 import { CardShelf } from './CardShelf';
 import { type EffectShelf, EffectShelves } from './EffectShelves';
 import { MusicShelf } from './MusicShelf';
 import { SoundShelf } from './SoundShelf';
 import type { MusicTrack } from '../../../media-local/src/music';
+import { useEditorView } from './simpleView';
 import { StickerShelf } from './StickerShelf';
 import type { Visuals } from './useVisuals';
 import { StyleShelf } from '../project/StyleShelf';
 import type { Voiceover } from '../voice/useVoiceover';
 import { frameAt, useFilmFrames, useWaveform } from './mediaArtwork';
 import { peakBetween } from './timelineArt';
+
+/** In the simple view the other shelves are behind More. */
+const MAIN: readonly string[] = ['files', 'music', 'text', 'filters'];
+/** So few files need no search. */
+const FEW_FILES = 8;
 
 export const ASSET_DRAG_TYPE = 'application/x-acp-asset';
 
@@ -70,6 +77,7 @@ export const MediaPool = memo(function MediaPool({
   usedAssetIds,
   selectedId,
   importing,
+  started,
   onSelect,
   onAdd,
   onRelink,
@@ -86,6 +94,8 @@ export const MediaPool = memo(function MediaPool({
   usedAssetIds: ReadonlySet<string>;
   selectedId: string | null;
   importing: boolean;
+  /** Something was imported or made. */
+  started: boolean;
   onSelect: (id: string) => void;
   onAdd: (asset: LocalMediaAsset) => void;
   onRelink: (assetId: string) => void;
@@ -102,7 +112,13 @@ export const MediaPool = memo(function MediaPool({
 }) {
   const { platform } = useSession();
   const [shelf, setShelf] = useState<Shelf>('files');
-  const shelves = SHELVES.filter(({ id }) => id === 'files' || (id === 'music' ? platform.loadMusic : id === 'style' ? platform.projectTools : id === 'sounds' || id === 'stickers' ? platform.addLocalSound : platform.setLocalVisuals));
+  const simple = useEditorView() === 'simple';
+  const [more, setMore] = useState(false);
+  const all = SHELVES.filter(({ id }) => id === 'files' || (!isHidden(`shelf:${id}`) && (id === 'music' ? platform.loadMusic : id === 'style' ? platform.projectTools : id === 'sounds' || id === 'stickers' ? platform.addLocalSound : platform.setLocalVisuals)));
+  const less = simple && !more;
+  /** A new project has one next step: a video. Everything else is still behind More. */
+  const first = simple && !started;
+  const shelves = less ? all.filter(({ id }) => id === shelf || (!first && MAIN.includes(id))) : all;
   const [filter, setFilter] = useState<Filter>('ALL');
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<Sort>('recent');
@@ -113,7 +129,7 @@ export const MediaPool = memo(function MediaPool({
 
   return (
     <section className="ed-panel ed-media" aria-label="Media">
-      {shelves.length > 1 ? (
+      {all.length > 1 && !(first && less && shelf === 'files') ? (
         <div className="ed-shelves" role="group" aria-label="Show">
           {shelves.map((item) => (
             <button key={item.id} type="button" aria-pressed={shelf === item.id} onClick={() => setShelf(item.id)}>
@@ -121,13 +137,20 @@ export const MediaPool = memo(function MediaPool({
               {item.label}
             </button>
           ))}
+          {simple ? (
+            <button type="button" aria-expanded={more} aria-label={more ? 'Fewer things to add' : 'More things to add'} onClick={() => setMore(!more)}>
+              <Icon name="more" size={16} />
+              {more ? 'Less' : 'More'}
+            </button>
+          ) : null}
         </div>
       ) : null}
       <header className="ed-panel-head">
         <h2>{SHELVES.find((item) => item.id === shelf)!.title}</h2>
-        {shelf === 'files' ? (
+        {betaState(`shelf:${shelf}`) ? <span className="ed-section-note">Experimental</span> : null}
+        {shelf === 'files' && !(simple && assets.length === 0) ? (
           <>
-            {onRecord ? (
+            {onRecord && !less ? (
               <Button variant="secondary" onClick={onRecord}>
                 <Icon name="camera" size={14} />
                 Record
@@ -141,7 +164,7 @@ export const MediaPool = memo(function MediaPool({
         ) : null}
       </header>
       {shelf === 'music' ? <MusicShelf onAdd={onAddMusic} /> : shelf === 'sounds' ? <SoundShelf onAdd={onAddSound} voiceover={voiceover} /> : shelf === 'stickers' ? <StickerShelf onAdd={onAddSticker} /> : shelf === 'cards' ? <CardShelf visuals={visuals} assets={assets} /> : shelf === 'style' ? <StyleShelf onApply={visuals.applyLook} onPlaceLogo={visuals.placeLogo} /> : shelf === 'files' ? null : <EffectShelves key={shelf} shelf={shelf} visuals={visuals} assets={assets} />}
-      {assets.length > 0 && shelf === 'files' ? (
+      {assets.length > 0 && shelf === 'files' && !(less && assets.length <= FEW_FILES && filter === 'ALL' && !search) ? (
         <>
           <Tabs
             label="Media type"
@@ -198,7 +221,7 @@ export const MediaPool = memo(function MediaPool({
         {assets.length === 0 ? (
           <div className="ed-empty">
             <Icon name="film" size={28} />
-            <h3>No media yet</h3>
+            <h3>{simple ? 'Start with a video' : 'No media yet'}</h3>
             <p>
               Import video, audio or images from this computer.{' '}
               {platform.kind === 'web'
@@ -206,8 +229,20 @@ export const MediaPool = memo(function MediaPool({
                 : 'Files stay where they are; nothing is uploaded.'}
             </p>
             <Button variant="primary" busy={importing} onClick={onImport}>
-              Choose files
+              {simple ? 'Import a video' : 'Choose files'}
             </Button>
+            {simple && onRecord ? (
+              <Button variant="secondary" onClick={onRecord}>
+                <Icon name="camera" size={14} />
+                Record
+              </Button>
+            ) : null}
+            {first && less ? (
+              <button type="button" className="ed-select" aria-expanded={false} aria-label="More things to add" onClick={() => setMore(true)}>
+                More
+                <Icon name="chevronRight" size={12} />
+              </button>
+            ) : null}
           </div>
         ) : shown.length === 0 ? (
           <div className="ed-empty">

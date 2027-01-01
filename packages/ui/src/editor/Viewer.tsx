@@ -7,7 +7,8 @@ import { FRAME_SHAPES, shapeOf } from '../../../media-local/src/frame-layout';
 import type { ProjectFormat } from '../../../media-local/src/project-format';
 import { FormatMenu, SaveFrameMenu } from '../project/FrameMenus';
 import type { FrameFormat } from '../project/types';
-import { type MenuItem, MenuButton, Tabs } from './controls';
+import { type MenuItem, MenuButton, MoreButton, Tabs } from './controls';
+import { useEditorView } from './simpleView';
 import type { LiveValue, PlaybackClock } from './playback';
 import { type LiveEffects, ProgramMonitor, ProgramTransport } from './ProgramMonitor';
 import type { SmoothPreview } from './useSmoothCopies';
@@ -65,10 +66,14 @@ export const Viewer = memo(function Viewer({
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
   const [zoom, setZoom] = useState<number | null>(null);
+  const simple = useEditorView() === 'simple';
+  const [more, setMore] = useState(false);
+  const less = simple && !more;
+  const empty = simple && plan.duration === 0;
   return (
     <section className="ed-panel ed-viewer" aria-label="Preview">
       <header className="ed-viewer-head">
-        <Tabs
+        {less && mode === 'program' ? <h2>Preview</h2> : <Tabs
           label="Viewer"
           value={mode}
           onChange={(next) => {
@@ -80,13 +85,13 @@ export const Viewer = memo(function Viewer({
             { id: 'program', label: 'Program' },
             { id: 'source', label: 'Source' },
           ]}
-        />
+        />}
         {mode === 'source' ? (
           <span className="ed-viewer-name">{source?.fileName}</span>
-        ) : (
+        ) : empty && less ? null : (
           <div className="ed-viewer-frame">
-            {saveFrame ? <SaveFrameMenu busy={saveFrame.busy} disabled={plan.duration === 0} onSave={saveFrame.save} /> : null}
-            {smooth ? (
+            {saveFrame && !less ? <SaveFrameMenu busy={saveFrame.busy} disabled={plan.duration === 0} onSave={saveFrame.save} /> : null}
+            {smooth && (!less || smooth.waiting > 0) ? (
               <MenuButton
                 label="Preview quality"
                 className="ed-select"
@@ -100,7 +105,7 @@ export const Viewer = memo(function Viewer({
                 <Icon name="chevronDown" size={12} />
               </MenuButton>
             ) : null}
-            <FormatMenu composition={composition} onChange={onFrame} />
+            {less ? null : <FormatMenu composition={composition} onChange={onFrame} />}
             <MenuButton
               label="Video shape"
               className="ed-select"
@@ -110,6 +115,7 @@ export const Viewer = memo(function Viewer({
               {shapeOf(composition)?.id ?? 'Custom'}
               <Icon name="chevronDown" size={12} />
             </MenuButton>
+            {simple ? <MoreButton open={more} label="preview tools" onToggle={() => setMore(!more)} /> : null}
           </div>
         )}
       </header>
@@ -131,7 +137,8 @@ export const Viewer = memo(function Viewer({
               zoom={zoom}
               onRelink={onRelink}
             />
-            <ProgramTransport
+            {empty && less ? null : <ProgramTransport
+              less={less}
               composition={composition}
               clock={clock}
               volume={volume}
@@ -140,7 +147,7 @@ export const Viewer = memo(function Viewer({
               onVolume={setVolume}
               onMuted={setMuted}
               onZoom={setZoom}
-            />
+            />}
           </>
         ) : (
           <SourceMonitor

@@ -5,6 +5,7 @@ import { storagePlace } from '../platform';
 import { useSession } from '../session';
 import { IconButton, MenuButton } from './controls';
 import type { PanelLayout } from './layout';
+import { setEditorView, setEverySectionOpen, useEditorView, useEverySectionOpen } from './simpleView';
 import type { ExportState } from './useExport';
 
 export const TopBar = memo(function TopBar({
@@ -29,6 +30,7 @@ export const TopBar = memo(function TopBar({
   captions,
   transcript,
   questions,
+  started,
 }: {
   name: string;
   saving: boolean;
@@ -52,8 +54,12 @@ export const TopBar = memo(function TopBar({
   transcript?: { open: boolean; onToggle: () => void } | undefined;
   /** How many answers the assistant waits for. */
   questions: number;
+  /** Something was imported or made. */
+  started: boolean;
 }) {
   const { platform } = useSession();
+  const simple = useEditorView() === 'simple';
+  const every = useEverySectionOpen();
   const [renaming, setRenaming] = useState(false);
   const rendering = exportState.phase === 'running' || exportState.phase === 'starting';
   return (
@@ -83,7 +89,7 @@ export const TopBar = memo(function TopBar({
             <h1 title={name} onDoubleClick={() => setRenaming(true)}>
               {name}
             </h1>
-            <IconButton icon="edit" size={14} label="Rename project" onClick={() => setRenaming(true)} />
+            {simple ? null : <IconButton icon="edit" size={14} label="Rename project" onClick={() => setRenaming(true)} />}
           </>
         )}
         <span className="ed-saved" role="status">
@@ -91,50 +97,66 @@ export const TopBar = memo(function TopBar({
         </span>
       </div>
       <div className="ed-topbar-group">
+        {simple && !started && !canUndo && !canRedo ? null : <>
         <IconButton icon="undo" label="Undo" shortcut="Ctrl+Z" disabled={!canUndo} onClick={onUndo} />
         <IconButton icon="redo" label="Redo" shortcut="Ctrl+Y" disabled={!canRedo} onClick={onRedo} />
+        </>}
       </div>
       <div className="ed-topbar-side is-end">
         <div className="ed-topbar-group" role="group" aria-label="Panels">
-          <IconButton
+          {simple && layout.media ? null : <IconButton
             icon="bin"
             label="Media panel"
             pressed={layout.media}
             onClick={() => onToggle('media')}
-          />
-          <IconButton
+          />}
+          {simple && (layout.inspector || captions?.open || transcript?.open || !started) ? null : <IconButton
             icon="sliders"
             label="Inspector panel"
             pressed={layout.inspector}
             onClick={() => onToggle('inspector')}
-          />
-          {captions ? (
+          />}
+          {captions && (!simple || started || captions.open) ? (
             <IconButton icon="captions" label="Captions" pressed={captions.open} onClick={captions.onToggle} />
           ) : null}
-          {transcript ? (
+          {transcript && (!simple || transcript.open) ? (
             <IconButton icon="transcript" label="Transcript" tip="Edit the video by its words" pressed={transcript.open} onClick={transcript.onToggle} />
           ) : null}
-          <IconButton
+          {/* The open panel has its own way to close. */}
+          {simple && layout.assistant ? null : <IconButton
             icon="assistant"
             label="Assistant panel"
             pressed={layout.assistant}
             onClick={() => onToggle('assistant')}
-          />
+          />}
         </div>
         {questions > 0 && !layout.assistant ? (
           <Button variant="ghost" onClick={() => onToggle('assistant')}>
             <Badge tone="warning">{questions === 1 ? '1 question' : `${questions} questions`}</Badge>
           </Button>
         ) : null}
+        <Button variant="ghost" className="btn btn-ghost ed-view-switch" data-tip={simple ? 'Show every tool' : 'Show only the main tools'} onClick={() => setEditorView(simple ? 'full' : 'simple')}>
+          {simple ? 'Full view' : 'Simple view'}
+        </Button>
         <MenuButton
           label="Project menu"
           align="end"
           items={[
+            ...(simple
+              ? [
+                  { label: 'Rename project', icon: 'edit' as const, onSelect: () => setRenaming(true) },
+                  ...(transcript ? [{ label: 'Transcript', icon: 'transcript' as const, hint: 'Edit the video by its words', onSelect: transcript.onToggle }] : []),
+                ]
+              : []),
             { label: 'Save checkpoint', icon: 'check', onSelect: onCheckpoint },
             ...(onVersions ? [{ label: 'Saved versions', icon: 'clock' as const, onSelect: onVersions }] : []),
             ...(onCopy ? [{ label: 'Copy this project', icon: 'copy' as const, onSelect: onCopy }] : []),
             { label: 'Keyboard shortcuts', icon: 'keyboard', shortcut: '?', onSelect: onShortcuts },
-            { label: 'Reset panel layout', icon: 'reset', separated: true, onSelect: onResetLayout },
+            ...(simple
+              ? (['media', 'inspector'] as const).map((panel, i) => ({ label: `${layout[panel] ? 'Hide' : 'Show'} the ${panel} panel`, separated: i === 0, onSelect: () => onToggle(panel) }))
+              : []),
+            { label: every ? 'Fold the settings' : 'Keep all settings open', separated: !simple, onSelect: () => setEverySectionOpen(!every) },
+            { label: 'Reset panel layout', icon: 'reset', onSelect: onResetLayout },
           ]}
         >
           <Icon name="menu" />
@@ -143,7 +165,7 @@ export const TopBar = memo(function TopBar({
           <Button variant="secondary" onClick={onExport}>
             Exporting <span className="ed-timecode">{Math.round(exportState.job?.progress ?? 0)}%</span>
           </Button>
-        ) : (
+        ) : simple && !started ? null : (
           <Button variant="primary" disabled={!canExport} onClick={onExport}>
             Export
           </Button>

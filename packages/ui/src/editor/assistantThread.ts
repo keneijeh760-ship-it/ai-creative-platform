@@ -26,12 +26,15 @@ export type ThreadEntry =
         | 'rejected'
         | 'failed'
         | 'cancelled'
-        | 'expired';
+        | 'expired'
+        /** Something other than an edit was the answer. It is in `answer`. */
+        | 'answered';
       startedAt: number;
       endedAt: number | null;
       proposal: ProposalSnapshot | null;
       appliedRevision: number | null;
       error: string | null;
+      answer?: string;
     };
 export type ReplyEntry = Extract<ThreadEntry, { kind: 'reply' }>;
 
@@ -70,6 +73,11 @@ class ThreadStore {
       },
     ]);
     return id;
+  }
+
+  /** A request that gets words back at once. */
+  answer(projectId: string, text: string, context: string[], answer: string): void {
+    this.update(projectId, this.begin(projectId, text, context), { status: 'answered', endedAt: Date.now(), answer });
   }
 
   update(projectId: string, id: string, change: Partial<ReplyEntry>): void {

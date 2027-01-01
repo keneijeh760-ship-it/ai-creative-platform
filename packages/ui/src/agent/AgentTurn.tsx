@@ -164,8 +164,34 @@ export function ApprovalCard({ approval, run, about }: { approval: AgentApproval
   );
 }
 
+/** What the assistant keeps in mind for every video. Choosing one takes it away. */
+export function NotesChip({ notes, run }: { notes: string[]; run: Run }) {
+  return (
+    <MenuButton label={`Remembered for every video: ${notes.length}. Open to forget one`} className="as-chip" items={notes.map((note): MenuItem => ({ label: `Forget: ${note}`, icon: 'close', onSelect: () => void run(async (api) => api.removeNote?.(note)) }))}>
+      <Icon name="edit" size={12} />
+      <span>Remembered {notes.length}</span>
+    </MenuButton>
+  );
+}
+
+/** What was measured in the user's finished videos. Each line can be taken away. */
+export function StyleChip({ style, learning, run }: { style: string[]; learning: { done: number; of: number } | null; run: Run }) {
+  if (learning)
+    return (
+      <span className="as-chip" role="status">
+        Watching your videos{learning.of ? `: ${learning.done} of ${learning.of}` : ''}
+      </span>
+    );
+  return (
+    <MenuButton label="Your style, learned from your videos. Open to see or forget it" className="as-chip" items={style.map((line): MenuItem => ({ label: `Forget: ${line}`, icon: 'close', onSelect: () => void run((api) => api.removeNote?.(line) ?? Promise.resolve()) }))}>
+      <Icon name="effects" size={12} />
+      <span>Your style</span>
+    </MenuButton>
+  );
+}
+
 /** A folder the assistant may use. Its menu holds everything that can be changed about it. */
-export function FolderChip({ folder, run }: { folder: AgentFolderView; run: Run }) {
+export function FolderChip({ folder, learning, run }: { folder: AgentFolderView; learning: boolean; run: Run }) {
   const access = (value: 'read' | 'write', label: string): MenuItem => ({
     label,
     checked: folder.access === value,
@@ -179,6 +205,7 @@ export function FolderChip({ folder, run }: { folder: AgentFolderView; run: Run 
         access('read', 'Read only'),
         access('write', 'May change files'),
         ...folder.rules.map((kind): MenuItem => ({ label: `Ask again before it may ${KIND_TEXT[kind]}`, onSelect: () => void run((api) => api.removeRule(folder.id, kind)) })),
+        { label: learning ? 'Watching your videos…' : 'Learn my style from these videos', hint: 'For finished videos. They stay on this computer', disabled: learning, separated: true, onSelect: () => void run((api) => api.learnStyle?.(folder.id) ?? Promise.resolve()) },
         { label: `Stop using ${folder.name}`, icon: 'close', separated: true, onSelect: () => void run((api) => api.removeFolder(folder.id)) },
       ]}
     >

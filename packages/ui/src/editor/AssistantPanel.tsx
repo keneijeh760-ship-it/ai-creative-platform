@@ -1,8 +1,9 @@
 import type { CompositionView } from '@acp/contracts';
+import { wantsCaptions, wantsFirstCut } from '../../../media-local/src/first-cut';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isOpenTask } from '../agent/agentText';
-import { AgentTurn, ApprovalCard, FolderChip } from '../agent/AgentTurn';
+import { AgentTurn, ApprovalCard, FolderChip, NotesChip, StyleChip } from '../agent/AgentTurn';
 import type { AgentApprovalView } from '../agent/types';
 import type { AgentsState } from '../agent/useAgents';
 import { Icon } from '../components/icons';
@@ -26,6 +27,7 @@ import { type PlaybackClock, useAtPlayhead } from './playback';
 import type { AssistantRequest } from './useAssistant';
 
 const NO_APPROVALS: AgentApprovalView[] = [];
+const FETCH_LATEST = 'Get my latest video and make it good';
 
 export interface SelectedClipContext {
   id: string;
@@ -86,6 +88,16 @@ export function describeDirector(status: LocalDirectorStatus | undefined): { not
   return { note: status.problem ? `${status.problem} ${rules}` : `AI is not on. ${rules}`, ai };
 }
 
+/** What the assistant starts elsewhere in the editor. */
+export interface AssistantStarts {
+  /** There is a video that a first cut can be made of. */
+  ready: boolean;
+  /** Hands the whole job to the agent. False when it did not start. */
+  withAgent: (text: string, withoutAsking: boolean) => Promise<boolean>;
+  open: (request: AssistantRequest | null) => void;
+  captions: (request: AssistantRequest) => void;
+}
+
 export function AssistantPanel({
   projectId,
   projectName,
@@ -97,6 +109,7 @@ export function AssistantPanel({
   working,
   revision,
   agents,
+  starts,
   onSend,
   onStop,
   onApply,
@@ -115,6 +128,7 @@ export function AssistantPanel({
   working: boolean;
   revision: number;
   agents: AgentsState;
+  starts: AssistantStarts;
   onSend: (request: AssistantRequest) => void;
   onStop: () => void;
   onApply: () => void;
@@ -139,6 +153,7 @@ export function AssistantPanel({
   // A used-up plan changes nothing here. The pop-up says so when something is sent.
   const hasAgents = overview !== null && (overview.setup.ready || Boolean(licence.data?.limit));
   const mode = useAssistantMode(hasAgents);
+  const canFetch = hasAgents && mode.mode !== 'edit';
   const tasks = useMemo(() => (overview?.tasks ?? []).filter((task) => task.projectId === projectId), [overview, projectId]);
   const approvals = overview?.approvals ?? NO_APPROVALS;
   const mine = approvals.filter((approval) => tasks.some((task) => task.id === approval.taskId));
@@ -192,6 +207,17 @@ export function AssistantPanel({
 
   /** False keeps the words in the field, because nothing was sent. */
   const send = async (request: AssistantRequest): Promise<boolean> => {
+    // These two work without AI, so a used-up plan does not stop them.
+    const agentAnswers = overview?.setup.ready === true && mode.mode !== 'edit';
+    if (wantsFirstCut(request.text) && starts.ready) {
+      if (agentAnswers) return starts.withAgent(request.text, mode.mode === 'auto');
+      starts.open(request);
+      return true;
+    }
+    if (wantsCaptions(request.text) && !agentAnswers) {
+      starts.captions(request);
+      return true;
+    }
     if (await checkLimit()) return false;
     asked.current = true;
     if (!hasAgents || mode.mode === 'edit') {
@@ -271,6 +297,24 @@ export function AssistantPanel({
         {empty ? (
           <div className="as-empty">
             <p>Say or type what you want done.</p>
+            {canFetch && overview.folders.length === 0 ? (
+              <div className="as-folder" role="group" aria-label="Where do you keep your videos?">
+                <strong>Where do you keep your videos?</strong>
+                <span>Choose the folder once and the assistant can find and add videos for you. It sees only the folders you choose.</span>
+                <Button variant="secondary" onClick={() => void run((api) => api.addFolder())}>
+                  Choose folder
+                </Button>
+              </div>
+            ) : canFetch && !hasClips && !starts.ready ? (
+              <Button variant="secondary" onClick={() => void send(requestFor(FETCH_LATEST, selected, clock, fps, projectName))}>
+                {FETCH_LATEST}
+              </Button>
+            ) : null}
+            {starts.ready ? (
+              <Button variant="secondary" onClick={() => starts.open(null)}>
+                Make my first cut
+              </Button>
+            ) : null}
             {hasClips ? (
               <ul>
                 {suggestions.map((text) => (
@@ -284,7 +328,7 @@ export function AssistantPanel({
                   </li>
                 ))}
               </ul>
-            ) : hasAgents ? null : (
+            ) : hasAgents || starts.ready ? null : (
               <p className="ed-hint">Add a clip to the timeline first, so there is something to edit.</p>
             )}
           </div>
@@ -332,7 +376,7 @@ export function AssistantPanel({
         }
         folders={
           hasAgents && mode.mode !== 'edit'
-            ? { chips: overview.folders.map((folder) => <FolderChip key={folder.id} folder={folder} run={run} />), onAdd: () => void run((api) => api.addFolder()) }
+            ? { chips: [...overview.folders.map((folder) => <FolderChip key={folder.id} folder={folder} learning={Boolean(overview.learning)} run={run} />), ...(overview.learning || overview.style?.length ? [<StyleChip key="style" style={overview.style ?? []} learning={overview.learning ?? null} run={run} />] : []), ...(overview.notes?.length ? [<NotesChip key="notes" notes={overview.notes} run={run} />] : [])], onAdd: () => void run((api) => api.addFolder()) }
             : null
         }
         onSend={send}
@@ -486,7 +530,9 @@ export function Reply({
           </div>
         </>
       ) : null}
-      {status === 'applied' ? (
+      {status === 'answered' ? (
+        <p>{entry.answer}</p>
+      ) : status === 'applied' ? (
         <p className="as-outcome is-good">
           <Icon name="check" size={13} />
           <span>Applied to the timeline</span>
@@ -573,7 +619,8 @@ function Composer({
     setSending(true);
     const sent = await onSend(requestFor(text, useClip ? selected : null, clock, fps, projectName, usePlayhead));
     setSending(false);
-    if (sent) setDraft('');
+    // Words typed while it was sending stay.
+    if (sent) setDraft((current) => (current.trim() === text ? '' : current));
     else endTalk();
   };
 

@@ -77,7 +77,7 @@ export function TextInspector({
         <Section title="Style">
           <TextStyleFields style={now.style ?? {}} preset="hormozi_pop" onPreview={style} onCommit={() => void commit()} />
         </Section>
-        <Section title="Single words">
+        <Section title="Single words" used={Boolean(title.marks?.length)}>
           <WordStyler text={title.text} marks={title.marks} color={title.style?.color ?? '#ffffff'} onChange={(marks) => void updateTitle(title.id, { marks })} />
         </Section>
         <Section title="Position">

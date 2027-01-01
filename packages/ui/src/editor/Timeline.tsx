@@ -44,7 +44,8 @@ import {
   toTime,
   trackSpans,
 } from './composition';
-import { IconButton, LiveText, MenuButton, type MenuItem, MenuPopover } from './controls';
+import { IconButton, LiveText, MenuButton, MoreButton, type MenuItem, MenuPopover } from './controls';
+import { useEditorView } from './simpleView';
 import { MarkerFlags, type Markers } from './markers';
 import { ASSET_DRAG_TYPE } from './MediaPool';
 import { type PlaybackClock, useAtPlayhead } from './playback';
@@ -170,9 +171,20 @@ export function Timeline({
   const windowFrom = Math.max(0, (chunk - 1) * CHUNK);
   const windowTo = (chunk + 2) * CHUNK + viewport.width;
 
+  const simple = useEditorView() === 'simple';
+  const [more, setMore] = useState(false);
+  const [dropping, setDropping] = useState(false);
+  const less = simple && !more;
+  /** The simple view leaves out tracks that hold nothing, except while a file is dragged in. */
+  const rows = useMemo(() => {
+    if (!less || dropping) return tracks;
+    const filled = tracks.filter((track) => track.clips.length > 0);
+    return filled.length > 0 ? filled : tracks.filter((track) => track.kind === 'VIDEO').slice(-1);
+  }, [dropping, less, tracks]);
+
   // Tracks share the height they are given, within readable limits.
-  const videoTracks = tracks.filter((track) => track.kind === 'VIDEO').length;
-  const weight = videoTracks * 1.3 + (tracks.length - videoTracks);
+  const videoTracks = rows.filter((track) => track.kind === 'VIDEO').length;
+  const weight = videoTracks * 1.3 + (rows.length - videoTracks);
   const unit = (viewport.height - RULER - 14) / Math.max(1, weight);
   const heightOf = (kind: 'VIDEO' | 'AUDIO') =>
     Math.round(kind === 'VIDEO' ? Math.min(104, Math.max(58, unit * 1.3)) : Math.min(80, Math.max(48, unit)));
@@ -598,6 +610,7 @@ export function Timeline({
   };
   const onDragOver = (e: DragEvent) => {
     if (!e.dataTransfer.types.includes(ASSET_DRAG_TYPE)) return;
+    setDropping(true);
     const next = placeAsset(e);
     if (next) {
       e.preventDefault();
@@ -611,6 +624,7 @@ export function Timeline({
     const place = placeAsset(e);
     const asset = dragAsset.current;
     setGhost(null);
+    setDropping(false);
     if (!place || !asset) return;
     e.preventDefault();
     onDropAsset(asset, place.trackId, place.start);
@@ -664,7 +678,10 @@ export function Timeline({
 
   return (
     <section className="ed-panel ed-timeline" aria-label="Timeline">
-      <TimelineToolbar
+      {less && clipCount === 0 && visuals.titles.length === 0 ? null : <TimelineToolbar
+        simple={simple}
+        more={more}
+        onMore={() => setMore(!more)}
         clock={clock}
         fps={fps}
         clipCount={clipCount}
@@ -680,12 +697,12 @@ export function Timeline({
         onSnap={onSnap}
         onZoom={zoomTo}
         onFit={fit}
-      />
+      />}
       <div
         ref={scroll}
         className={`tl-scroll${tool === 'blade' ? ' is-blade' : ''}${draft ? ' is-dragging' : ''}`}
         onDragOver={onDragOver}
-        onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setGhost(null)}
+        onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && (setGhost(null), setDropping(false))}
         onDrop={onDrop}
         onPointerMove={(e) => {
           if (tool !== 'blade' || !bladeLine.current) return;
@@ -699,7 +716,7 @@ export function Timeline({
         >
           <div className="tl-ruler-row">
             <div className="tl-corner">
-              <MenuButton
+              {less ? null : <MenuButton
                 label="Add track"
                 className="tl-add-track"
                 items={[
@@ -709,7 +726,7 @@ export function Timeline({
               >
                 <Icon name="plus" size={12} />
                 Track
-              </MenuButton>
+              </MenuButton>}
             </div>
             <div className="tl-ruler" onPointerDown={scrub}>
               <Ruler pxPerSec={pxPerSec} fps={fps} from={windowFrom} to={Math.min(windowTo, laneWidth)} />
@@ -729,7 +746,8 @@ export function Timeline({
               setMenuAt({ x: e.clientX, y: e.clientY });
             }}
           >
-            {tracks.map((track, index) => {
+            {rows.map((track, row) => {
+              const index = tracks.indexOf(track);
               const height = heightOf(track.kind);
               return (
                 <div
@@ -743,13 +761,14 @@ export function Timeline({
                     canMoveUp={tracks[index - 1]?.kind === track.kind}
                     canMoveDown={tracks[index + 1]?.kind === track.kind}
                     canRemove={tracks.filter((item) => item.kind === track.kind).length > 1}
+                    less={less}
                     commands={commands}
                     onMove={moveTrack}
                     onRemove={askRemove}
                   />
                   <div className="tl-lane">
-                    {clipCount === 0 && index === Math.max(0, videoTracks - 1) ? (
-                      <p className="tl-hint">Drag media here, or select a file and press Add to timeline.</p>
+                    {clipCount === 0 && row === Math.max(0, videoTracks - 1) ? (
+                      <p className="tl-hint">{less && assets.length === 0 ? 'Your video goes here.' : less ? 'Press the plus on your file, or drag it here.' : 'Drag media here, or select a file and press Add to timeline.'}</p>
                     ) : null}
                     {tracks
                       .flatMap((home) => home.clips)
@@ -904,6 +923,9 @@ function Ruler({ pxPerSec, fps, from, to }: { pxPerSec: number; fps: number; fro
 }
 
 function TimelineToolbar({
+  simple,
+  more,
+  onMore,
   clock,
   fps,
   clipCount,
@@ -920,6 +942,9 @@ function TimelineToolbar({
   onZoom,
   onFit,
 }: {
+  simple: boolean;
+  more: boolean;
+  onMore: () => void;
   clock: PlaybackClock;
   fps: number;
   clipCount: number;
@@ -937,12 +962,13 @@ function TimelineToolbar({
   onFit: () => void;
 }) {
   const canSplit = useAtPlayhead(clock, actions.canSplitAt);
+  const less = simple && !more;
   const linkState = actions.linkState;
   const range = Math.log(MAX_PX_PER_SEC / MIN_PX_PER_SEC);
   const zoom = (Math.log(pxPerSec / MIN_PX_PER_SEC) / range) * 100;
   return (
     <div className="tl-toolbar" role="toolbar" aria-label="Timeline tools">
-      <div className="tl-tools">
+      {less && tool === 'select' ? null : <><div className="tl-tools">
         <IconButton
           icon="cursor"
           label="Select tool"
@@ -958,7 +984,7 @@ function TimelineToolbar({
           onClick={() => onTool('blade')}
         />
       </div>
-      <span className="tl-rule" />
+      <span className="tl-rule" /></>}
       <div className="tl-tools">
         <IconButton
           icon="split"
@@ -975,7 +1001,7 @@ function TimelineToolbar({
           disabled={selectedIds.length === 0}
           onClick={actions.remove}
         />
-        <IconButton
+        {less ? null : <><IconButton
           icon="deleteGap"
           label="Delete and close the gap"
           shortcut="Shift+Delete"
@@ -1001,27 +1027,28 @@ function TimelineToolbar({
           tip="Take out empty time between clips"
           disabled={!actions.hasGaps}
           onClick={actions.closeGaps}
-        />
-        <IconButton
+        /></>}
+        {less && beats.state !== 'on' && beats.state !== 'busy' ? null : <IconButton
           icon="audio"
           label="Beats"
           tip={beats.state === null ? 'Select a clip with music to mark its beats' : beats.state === 'busy' ? 'Finding the beats' : beats.state === 'on' ? 'Hide the beats' : 'Mark the beats, so that clips snap to them'}
           pressed={beats.state === 'on' || beats.state === 'busy'}
           disabled={beats.state === null}
           onClick={beats.toggle}
-        />
-        <IconButton icon="marker" label="Add a marker" tip="Mark this place, so that clips snap to it" shortcut="M" onClick={markers.add} />
-        <IconButton
+        />}
+        {less ? null : <IconButton icon="marker" label="Add a marker" tip="Mark this place, so that clips snap to it" shortcut="M" onClick={markers.add} />}
+        {less && snap ? null : <IconButton
           icon="magnet"
           label="Snap"
           tip={snap ? 'Snapping on' : 'Snapping off'}
           shortcut="N"
           pressed={snap}
           onClick={() => onSnap(!snap)}
-        />
-        <MenuButton label="More for clips" items={menu}>
+        />}
+        {less ? null : <MenuButton label="More for clips" items={menu}>
           <Icon name="more" />
-        </MenuButton>
+        </MenuButton>}
+        {simple ? <MoreButton open={more} label="timeline tools" onToggle={onMore} /> : null}
       </div>
       <LiveText
         className="ed-timecode tl-time"
@@ -1031,12 +1058,12 @@ function TimelineToolbar({
       />
       <div className="tl-tools is-end">
         <span className="tl-count">{`${clipCount} ${clipCount === 1 ? 'clip' : 'clips'}`}</span>
-        <IconButton
+        {less ? null : <IconButton
           icon="zoomOut"
           label="Zoom out"
           shortcut="-"
           onClick={() => onZoom(zoomBy(pxPerSec, -1))}
-        />
+        />}
         <input
           type="range"
           className="ed-range tl-zoom"
@@ -1048,7 +1075,7 @@ function TimelineToolbar({
           style={{ '--fill': `${zoom}%` } as CSSProperties}
           onChange={(e) => onZoom(MIN_PX_PER_SEC * Math.exp((Number(e.target.value) / 100) * range))}
         />
-        <IconButton icon="zoomIn" label="Zoom in" shortcut="+" onClick={() => onZoom(zoomBy(pxPerSec, 1))} />
+        {less ? null : <IconButton icon="zoomIn" label="Zoom in" shortcut="+" onClick={() => onZoom(zoomBy(pxPerSec, 1))} />}
         <IconButton icon="fit" label="Fit" tip="Fit timeline" shortcut="Shift+Z" onClick={onFit} />
       </div>
     </div>

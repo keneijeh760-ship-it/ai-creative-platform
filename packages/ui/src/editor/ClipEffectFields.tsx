@@ -3,7 +3,7 @@ import { BLENDS, FILTERS, isKey, layoutAt, MASKS, MOTIONS, TRANSITIONS, VIDEO_EF
 import { Button } from '../components/primitives';
 import { clipLook } from '../project/savedLooks';
 import { SaveLook } from '../project/SaveLook';
-import { Section, SliderField } from './Inspector';
+import { Rest, Section, SliderField } from './Inspector';
 import { MoveFields } from './MoveFields';
 import { keyNear, MOST_KEYS, withKey, withoutKey, withoutKeys } from './keyframes';
 import { type PlaybackClock, useAtPlayhead } from './playback';
@@ -90,7 +90,7 @@ export function LayoutFields({ effects, onPreview, onCommit, clock, start, lengt
   const after = keys.find((key) => key !== here && key.at > (moment ?? 0));
   return (
     <>
-    <Section title="Picture on top">
+    <Section title="Picture on top" used={layout !== undefined}>
       <label className="ed-check">
         <input
           type="checkbox"
@@ -129,7 +129,7 @@ export function LayoutFields({ effects, onPreview, onCommit, clock, start, lengt
       )}
     </Section>
     {layout ? (
-      <Section title="Shape and mixing">
+      <Section title="Shape and mixing" used={Boolean(effects.mask || effects.frame || effects.blend)}>
         <div className="ed-row">
           <span>Shape</span>
           <select
@@ -243,7 +243,7 @@ export function EffectFields({ effects, onPreview, onCommit, length, afterClip, 
     });
   return (
     <>
-      <Section title="Transition">
+      <Section title="Transition" used={transitionIn !== undefined}>
         <div className="ed-row">
           <span>At the start</span>
           <select
@@ -267,14 +267,14 @@ export function EffectFields({ effects, onPreview, onCommit, length, afterClip, 
         ) : null}
         {transitionIn && !afterClip ? <p className="ed-hint">No clip touches the start of this one, so it comes in over black or the track below.</p> : null}
       </Section>
-      <Section title="Fade">
+      <Section title="Fade" used={Boolean(effects.fadeInSeconds || effects.fadeOutSeconds)}>
         <SliderField label="Fade in" unit="s" min={0} max={longest} step={0.1} value={seconds(effects.fadeInSeconds ?? 0)} origin={0} onPreview={fade('fadeInSeconds')} onCommit={onCommit} />
         <SliderField label="Fade out" unit="s" min={0} max={longest} step={0.1} value={seconds(effects.fadeOutSeconds ?? 0)} origin={0} onPreview={fade('fadeOutSeconds')} onCommit={onCommit} />
       </Section>
       {layout ? (
-        <p className="ed-hint">Zooms, pans and most picture effects are for clips that fill the frame, not for a picture on top.</p>
+        <Rest><p className="ed-hint">Zooms, pans and most picture effects are for clips that fill the frame, not for a picture on top.</p></Rest>
       ) : (
-        <Section title="Movement">
+        <Section title="Movement" used={Boolean(motion)}>
           <div className="ed-row">
             <span>Movement</span>
             <select className="ed-select" aria-label="Movement" value={motion ?? ''} onChange={(e) => choose(({ motion: _motion, ...now }) => (e.target.value ? { ...now, motion: e.target.value } : now))}>
@@ -289,7 +289,7 @@ export function EffectFields({ effects, onPreview, onCommit, length, afterClip, 
         </Section>
       )}
       <MoveFields effects={effects} longest={longest} onPreview={onPreview} onCommit={onCommit} />
-      <Section title="Picture effects">
+      <Section title="Picture effects" used={Boolean(effects.videoEffects?.some((item) => item.amount > 0))}>
         {VIDEO_EFFECTS.filter((item) => (layout ? worksOnTop(item.id) : !isKey(item.id))).map((item) => (
           <SliderField
             key={item.id}
@@ -306,6 +306,7 @@ export function EffectFields({ effects, onPreview, onCommit, length, afterClip, 
         ))}
         {layout ? null : <p className="ed-hint">Green and blue screen are in the Effects shelf on the left. They turn the clip into a picture on top.</p>}
       </Section>
+      <Rest>
       <div className="cp-actions">
         <Button variant="secondary" onClick={onCopy}>
           Copy look and effects
@@ -315,6 +316,7 @@ export function EffectFields({ effects, onPreview, onCommit, length, afterClip, 
         </Button>
       </div>
       <SaveLook label="Save this look" look={saved && { kind: 'clip', effects: saved }} />
+      </Rest>
     </>
   );
 }

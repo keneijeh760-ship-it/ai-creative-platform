@@ -30,6 +30,9 @@ function write(key: string, value: string): void {
   }
 }
 
+/** Full auto was chosen, so nothing is asked. */
+export const neverAsks = (): boolean => read(KEY) === 'auto' && read(AGREED) === 'yes';
+
 /** The first choice of full auto waits in `asking` until the user has read what it means. */
 export function useAssistantMode(hasAgents: boolean) {
   const modes = modesFor(hasAgents);

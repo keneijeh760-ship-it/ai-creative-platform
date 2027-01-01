@@ -6,7 +6,8 @@ import type { LocalMediaAsset } from '../platform';
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAgents } from '../agent/useAgents';
 import { Button, Modal, Notice, Spinner } from '../components/primitives';
-import { AssistantPanel } from '../editor/AssistantPanel';
+import { type AssistantStarts, AssistantPanel } from '../editor/AssistantPanel';
+import { neverAsks } from '../editor/assistantMode';
 import { assistantThreads } from '../editor/assistantThread';
 import { captionTarget } from '../editor/captions';
 import { CaptionsPanel } from '../editor/CaptionsPanel';
@@ -25,8 +26,11 @@ import { TooltipLayer } from '../editor/controls';
 import { GroupDialog, ReplaceDialog } from '../editor/CutDialogs';
 import { FindCutsDialog } from '../editor/FindCutsDialog';
 import { ExportDialog } from '../editor/ExportDialog';
+import { FirstCutBar, FirstCutDialog } from '../editor/FirstCut';
 import { Inspector } from '../editor/Inspector';
+import { isHidden } from '../editor/beta';
 import { Resizer, usePanelLayout } from '../editor/layout';
+import { useEditorView } from '../editor/simpleView';
 import { useMarkers } from '../editor/markers';
 import { MediaPool } from '../editor/MediaPool';
 import { LiveValue, PlaybackClock } from '../editor/playback';
@@ -38,6 +42,7 @@ import { TopBar } from '../editor/TopBar';
 import { useAssistant } from '../editor/useAssistant';
 import { useCaptions } from '../editor/useCaptions';
 import { useExport } from '../editor/useExport';
+import { useFirstCut } from '../editor/useFirstCut';
 import { useLocalEditor } from '../editor/useLocalEditor';
 import { usePauses } from '../editor/usePauses';
 import { useSmoothCopies } from '../editor/useSmoothCopies';
@@ -78,6 +83,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
   const timeline = useRef<TimelineHandle>(null);
   const dragAsset = useRef<LocalMediaAsset | null>(null);
   const { layout, resize, toggle, reset } = usePanelLayout();
+  const view = useEditorView();
   const exporter = useExport(projectId);
   const { platform } = useSession();
   const captionTools = useCaptions(projectId, commands, refresh);
@@ -171,6 +177,29 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
   const { selectTitle } = visuals;
   const chosenTitle = selectedIds.length === 0 ? visuals.title : null;
   const assistant = useAssistant({ projectId, content: data, assets, refresh });
+  const firstCut = useFirstCut({ projectId, composition, assets, mediaId, commands, agents });
+  /** Asked for in words. Where captions cannot be made from speech, the panel that opens a caption file is shown. */
+  const askedForCaptions = async (request: Parameters<AssistantStarts['captions']>[0]) => {
+    const { speech } = platform.captions ?? {};
+    const hasVideo = items.some(({ clip, track }) => track.kind === 'VIDEO' && assets.some((asset) => asset.id === clip.assetId && asset.kind === 'VIDEO'));
+    if (!hasVideo) return assistant.answer(request, 'Put a video on the timeline first. Then ask again.');
+    if (!captionsShown) toggleCaptions();
+    if (!speech) return assistant.answer(request, 'Captions cannot be made from speech in the browser yet. The Windows app can do that. Here you can open a caption file (SRT): use "Open SRT file" in the Captions panel, which is open now.');
+    const ready = await speech.status().then((now) => now.ready, () => false);
+    if (!ready) return assistant.answer(request, 'Speech recognition is not set up on this computer yet. Press "Set up speech recognition" in the Captions panel, or open a caption file (SRT) there.');
+    assistant.answer(request, 'Making captions from what is said. The Captions panel shows how far it is.');
+    void captionTools.make({ clipIds: null, preset: 'hormozi_pop' });
+  };
+  const starts: AssistantStarts = {
+    ready: firstCut.ready,
+    withAgent: firstCut.withAgent,
+    open: (request) => {
+      clock.pause();
+      firstCut.open(null, request?.text ?? '');
+      if (request) assistant.answer(request, 'Choose what to do in the window that is open now.');
+    },
+    captions: (request) => void askedForCaptions(request),
+  };
 
   const select = useCallback(
     (ids: string[]) => {
@@ -503,15 +532,18 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
   const primaryAsset = primary ? assets.find((asset) => asset.id === primary.clip.assetId) : undefined;
   const mediaAsset = assets.find((asset) => asset.id === mediaId) ?? null;
   const groups = data.linkGroups ?? [];
+  const started = assets.length > 0 || items.length > 0 || visuals.titles.length > 0;
+  // An empty project has nothing to inspect, so the simple view gives that room to the picture.
+  const inspectorShown = layout.inspector && (view === 'full' || started || captionsShown || transcriptShown);
   const message = editor.error ?? notice;
 
   return (
     <div
-      className="ed-app"
+      className={`ed-app${view === 'simple' ? ' is-simple' : ''}`}
       style={
         {
           '--media-w': layout.media ? `${layout.mediaWidth}px` : '0px',
-          '--inspector-w': layout.inspector ? `${layout.inspectorWidth}px` : '0px',
+          '--inspector-w': inspectorShown ? `${layout.inspectorWidth}px` : '0px',
           '--assistant-w': layout.assistant ? `${layout.assistantWidth}px` : '0px',
           '--timeline-h': `${layout.timelineHeight}px`,
         } as CSSProperties
@@ -539,6 +571,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
         transcript={transcriptButton}
         onExport={openExport}
         questions={agents.overview?.approvals.length ?? 0}
+        started={started}
       />
       <main className="ed-work">
         <div className="ed-upper">
@@ -549,6 +582,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
                 usedAssetIds={usedAssetIds}
                 selectedId={mode === 'source' ? mediaId : null}
                 importing={editor.importing}
+                started={started}
                 onSelect={selectMedia}
                 onAdd={addWhole}
                 onRelink={relink}
@@ -558,7 +592,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
                 onAddSound={addSound}
                 onAddSticker={addSticker}
                 visuals={visuals}
-                onRecord={platform.recording ? recordVideo : undefined}
+                onRecord={platform.recording && !isHidden('part:record') ? recordVideo : undefined}
                 voiceover={platform.addLocalRecording ? { ...voiceover, start: recordVoiceover } : null}
               />
               <Resizer
@@ -586,7 +620,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
             onAppend={append}
             onInsertAtPlayhead={insertAtPlayhead}
           />
-          {layout.inspector ? (
+          {inspectorShown ? (
             <>
               <Resizer
                 label="Resize inspector"
@@ -648,6 +682,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
             </>
           ) : null}
         </div>
+        <FirstCutBar cut={firstCut} />
         <Resizer
           label="Resize timeline"
           size="timelineHeight"
@@ -690,6 +725,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
           <AssistantPanel
             projectId={projectId}
             agents={agents}
+            starts={starts}
             projectName={project.data.name}
             composition={composition}
             selected={
@@ -738,6 +774,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
         </div>
       ) : null}
       <VoiceoverBar voiceover={voiceover} />
+      <FirstCutDialog cut={firstCut} withoutAsking={neverAsks} />
       {platform.recording && dialog === 'record' ? (
         <RecordDialog
           projectId={projectId}
@@ -758,7 +795,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
           onStart={(options) => void exporter.start(data.revision, composition, options)}
           onCancel={() => void exporter.cancel()}
           onSave={() => void exporter.save()}
-          posting={platform.posting}
+          {...(platform.posting && !isHidden('part:posting') ? { posting: platform.posting } : {})}
           onClose={() => {
             setDialog(null);
             // A finished or failed run has been read; the next visit starts from the settings again.
@@ -786,7 +823,7 @@ export function LocalEditorScreen({ projectId, onClose }: { projectId: string; o
           onClose={() => setDialog(null)}
           onSplit={(frames) => {
             setDialog(null);
-            void actions.splitAt(actions.searchable!.clip, frames);
+            void actions.splitAtCuts(actions.searchable!.clip, frames);
           }}
         />
       ) : null}

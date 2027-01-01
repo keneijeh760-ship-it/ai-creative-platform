@@ -5,6 +5,7 @@
 @import './project/project.css';
 @import './posting/posting.css';
 @import './editor/transcript.css';
+@import './editor/firstcut.css';
 
 :root {
   color-scheme: dark;

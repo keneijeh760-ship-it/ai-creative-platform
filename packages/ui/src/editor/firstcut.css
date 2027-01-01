@@ -1,0 +1,44 @@
+.fc-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--s2);
+  color: var(--text);
+}
+.fc-choices {
+  display: grid;
+  gap: 10px;
+  margin: 4px 0 12px;
+}
+.fc-choices .ed-check {
+  align-items: flex-start;
+}
+.fc-choices input {
+  margin-top: 3px;
+}
+.fc-choices small {
+  display: block;
+  color: var(--text-muted);
+}
+.fc-choices input:disabled + span {
+  color: var(--text-muted);
+}
+.fc-wish {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.fc-wish textarea {
+  resize: vertical;
+}
+.fc-list {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding-left: 18px;
+}

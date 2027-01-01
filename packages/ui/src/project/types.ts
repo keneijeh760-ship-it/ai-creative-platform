@@ -73,6 +73,8 @@ export interface ProjectToolsApi {
   logo(): Promise<Uint8Array<ArrayBuffer> | null>;
   /** The checked file of a font of the user. */
   font(id: string): Promise<Uint8Array<ArrayBuffer>>;
+  /** The file of a font from the list of free fonts. Only where the app may download it. */
+  freeFont?(id: string, weight: number): Promise<Uint8Array<ArrayBuffer>>;
   /** The logo in a corner over the whole video, as one undo step. An earlier logo is replaced. */
   placeLogo(projectId: string, corner: LogoCorner): Promise<LocalProjectContentView>;
 }
