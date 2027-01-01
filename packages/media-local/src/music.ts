@@ -28,6 +28,24 @@ export const MUSIC = [
 
 export type MusicTrack = (typeof MUSIC)[number];
 
+/** Where a track suddenly gets fuller, in seconds, measured from its loudness. Tracks that are even all the way are not here. */
+const MUSIC_LIFTS: Partial<Record<MusicTrack['id'], number>> = {
+  'battle-theme': 2,
+  'beautiful-forest': 56.25,
+  'blue-skies': 4.25,
+  clouds: 2.5,
+  'dream-pop': 3.25,
+  'field-of-dreams': 2,
+  'apple-cider': 18,
+  'night-driving': 2,
+  'party-sector': 79.25,
+  'play-now': 2,
+  'the-rush': 104.75,
+  'trailer-music': 3,
+  'wednesday-night': 13.25,
+};
+export const musicLift = (track: MusicTrack): number | null => MUSIC_LIFTS[track.id] ?? null;
+
 export const MUSIC_MOODS = [...new Set(MUSIC.map((track) => track.mood))];
 
 /** What a track is called when it is brought into a project, next to sounds and stickers. */

@@ -138,7 +138,7 @@ export function PersonFields({ projectId, clip, track, tracks, asset, commands }
           </Button>
           <p className="ed-hint">
             {slow ? 'This computer has no graphics chip that the app can use, so one minute of video can take half an hour. ' : 'This takes longer than the clip itself. '}
-            Good light gives the best result. The video stays on this computer.
+            It works best in good light with the person close to the camera. The video stays on this computer.
           </p>
         </>
       )}

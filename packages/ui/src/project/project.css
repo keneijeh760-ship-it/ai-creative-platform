@@ -174,3 +174,10 @@
 .ed-color span button {
   min-width: 18px;
 }
+.free-fonts {
+  margin: 8px 0;
+}
+.free-fonts-list {
+  max-height: 320px;
+  overflow-y: auto;
+}

@@ -6,8 +6,9 @@ import { defineConfig } from '@playwright/test';
  */
 export default defineConfig({
   testDir: './e2e',
-  timeout: 180_000,
-  expect: { timeout: 20_000 },
+  // The computers of GitHub are slow at making videos.
+  timeout: process.env.CI ? 420_000 : 180_000,
+  expect: { timeout: process.env.CI ? 45_000 : 20_000 },
   workers: 1,
   fullyParallel: false,
   reporter: [['list']],

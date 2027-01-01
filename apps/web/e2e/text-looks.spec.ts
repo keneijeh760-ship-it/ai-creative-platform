@@ -13,6 +13,11 @@ test('the rough, typed and italic fonts look the same in all three places', asyn
   await compareEngines(page, 'Rough fonts', { ...show(looks), frames: looks.map((_, i) => i * 60 + 30), whole: true });
 });
 
+test('the thin, script and narrow fonts look the same in all three places', async ({ page }) => {
+  const looks = ['italiana', 'bodoni', 'cormorant', 'allura', 'delafield', 'shoulders'].map((font) => ({ text: 'Office gift: ₦500 ṣé €9\nfind Quick fjords', style: { font, size: 1.4 } }));
+  await compareEngines(page, 'Title fonts', { ...show(looks), frames: looks.map((_, i) => i * 60 + 30), whole: true });
+});
+
 test('glow, two colors, spacing, tilt and blur look the same in all three places', async ({ page }) => {
   const looks = [
     { text: 'Night drive', style: { font: 'poppins', size: 2, glow: '#ff2bd6' } },
@@ -49,3 +54,12 @@ test('cut-out and bent text look the same in all three places', async ({ page })
   picture.files['grey.mp4'][3] = 'testsrc2=size=1280x720:rate=30:duration=8';
   await compareEngines(page, 'Holes', { ...picture, frames: [30, 63, 90, 150, 210], whole: true });
 });
+
+const MOVING = ['drop', 'climb', 'sink', 'slideright', 'whip', 'whipright', 'zoomin', 'zoomout', 'bounce', 'jelly', 'punch', 'heartbeat', 'grow', 'shrink', 'swoop', 'toss', 'slam', 'cinema', 'dream', 'focus', 'neon'];
+for (const part of [0, 7, 14]) {
+  test(`the animations ${MOVING.slice(part, part + 7).join(', ')} look the same in all three places`, async ({ page }) => {
+    const looks = MOVING.slice(part, part + 7).map((animation) => ({ text: 'New day', style: { font: 'montserrat', size: 2, animation } }));
+    // While it moves, just after, and while it leaves.
+    await compareEngines(page, `Moving ${part}`, { ...show(looks), frames: looks.flatMap((_, i) => [i * 60 + 4, i * 60 + 9, i * 60 + 40]), whole: true });
+  });
+}

@@ -8,6 +8,10 @@ export interface AgentSettings {
   folders: FolderGrant[];
   rules: FolderRule[];
   caps: BudgetCaps;
+  /** Lasting wishes of the user, in their own words. */
+  notes?: string[];
+  /** What was measured in finished videos that the user chose. */
+  style?: string[];
 }
 
 async function writeJson(path: string, value: unknown, durable: boolean): Promise<void> {
@@ -87,6 +91,7 @@ export class FileLedgerStore implements LedgerStore {
   }
 }
 
+export const MAX_NOTES = 20;
 const isText = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 
 /** Anything that does not look right is left out. Fewer permissions is the safe direction. */
@@ -107,7 +112,9 @@ export function parseSettings(value: unknown): AgentSettings {
   } catch {
     // The defaults are the low, safe limits.
   }
-  return { folders, rules, caps };
+  const notes = (Array.isArray(record.notes) ? record.notes : []).filter((note): note is string => isText(note) && note.length <= 200).slice(-MAX_NOTES);
+  const style = (Array.isArray(record.style) ? record.style : []).filter((line): line is string => isText(line) && line.length <= 200).slice(0, MAX_NOTES);
+  return { folders, rules, caps, notes, style };
 }
 
 export class AgentFiles {
@@ -144,8 +151,10 @@ export class AgentFiles {
     return Promise.all(names.map((name) => readJson(join(folder, name))));
   }
 
-  saveTask(task: { id: string }, durable = true): Promise<void> {
-    const copy = structuredClone(task);
+  saveTask(task: { id: string; state?: { messages?: readonly object[] } }, durable = true): Promise<void> {
+    // Pictures of the user's videos are never written down.
+    const { state } = task;
+    const copy = structuredClone(state?.messages ? { ...task, state: { ...state, messages: state.messages.map((message) => ('images' in message ? { ...message, images: undefined } : message)) } } : task);
     return this.inOrder(() => writeJson(join(this.dir, 'tasks', `${copy.id}.json`), copy, durable));
   }
 

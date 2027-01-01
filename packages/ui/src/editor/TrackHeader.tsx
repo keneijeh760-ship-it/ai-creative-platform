@@ -9,6 +9,7 @@ export const TrackHeader = memo(function TrackHeader({
   canMoveUp,
   canMoveDown,
   canRemove,
+  less,
   commands,
   onMove,
   onRemove,
@@ -17,6 +18,8 @@ export const TrackHeader = memo(function TrackHeader({
   canMoveUp: boolean;
   canMoveDown: boolean;
   canRemove: boolean;
+  /** Only the name, and what is switched on. */
+  less: boolean;
   commands: LocalEditorCommands;
   onMove: (trackId: string, direction: -1 | 1) => void;
   onRemove: (trackId: string) => void;
@@ -53,7 +56,7 @@ export const TrackHeader = memo(function TrackHeader({
         )}
       </div>
       <div className="tl-head-tools">
-        <IconButton
+        {less && !track.muted && track.role !== 'SFX' ? null : <IconButton
           icon={video ? (track.muted ? 'eyeOff' : 'eye') : track.muted ? 'mute' : 'volume'}
           size={14}
           label={`Mute ${track.name}`}
@@ -62,16 +65,16 @@ export const TrackHeader = memo(function TrackHeader({
           }
           pressed={track.muted}
           onClick={() => void commands.setTrackState(track.id, { muted: !track.muted })}
-        />
-        <IconButton
+        />}
+        {less && !track.locked ? null : <IconButton
           icon={track.locked ? 'lock' : 'unlock'}
           size={14}
           label={`Lock ${track.name}`}
           tip={track.locked ? 'Unlock track' : 'Lock track'}
           pressed={track.locked}
           onClick={() => void commands.setTrackState(track.id, { locked: !track.locked })}
-        />
-        <MenuButton
+        />}
+        {less ? null : <MenuButton
           label={`Track options for ${track.name}`}
           items={[
             { label: 'Rename', icon: 'edit', onSelect: () => setRenaming(true) },
@@ -88,7 +91,7 @@ export const TrackHeader = memo(function TrackHeader({
           ]}
         >
           <Icon name="more" size={14} />
-        </MenuButton>
+        </MenuButton>}
       </div>
     </div>
   );

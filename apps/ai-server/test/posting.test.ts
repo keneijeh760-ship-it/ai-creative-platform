@@ -21,7 +21,7 @@ async function createPosting(over: Record<string, string> = {}, grant = true) {
   const send = async (path: string, body?: unknown, headers: Record<string, string> = { authorization: `Bearer ${key}` }) => {
     const response = await handle(new Request(`https://ai.example.test${path}`, body === undefined ? { headers } : { method: 'POST', body: JSON.stringify(body), headers }), server.env, { waitUntil: () => undefined }, { fetch: platforms, now: () => server.clock.now });
     const text = await response.text();
-    return { status: response.status, location: response.headers.get('location'), body: (text ? JSON.parse(text) : null) as Record<string, any>, text };
+    return { status: response.status, location: response.headers.get('location'), body: (text ? JSON.parse(text) : null) as { url?: string; platforms?: string[]; [name: string]: unknown }, text };
   };
   if (grant) await send('/owner/posting', { licence, on: true }, OWNER);
   return { ...server, send, asked, reply, licence };

@@ -34,7 +34,7 @@ export async function compareEngines(
   name: string,
   { files, clips, titles = [], frames, most = 3, whole = false, prepare }: { files: Record<string, string[]>; clips: TestClip[]; titles?: TestTitle[]; frames: number[]; most?: number; whole?: boolean; prepare?: (dir: string) => Promise<void> },
 ): Promise<void> {
-  test.setTimeout(400_000);
+  test.setTimeout(process.env.CI ? 1_200_000 : 400_000);
   const dir = await workFolder();
   for (const [file, args] of Object.entries(files)) await ffmpeg(...args, join(dir, file));
   await openEditor(page);
@@ -51,6 +51,8 @@ export async function compareEngines(
   await page.waitForTimeout(3000);
   for (const frame of frames) {
     await seek(page, frame);
+    // A video that comes into view has to load first. On a busy computer that takes longer than the wait below.
+    await page.waitForFunction(() => [...document.querySelectorAll<HTMLVideoElement>('.ed-layer video')].every((video) => video.readyState >= 2 && !video.seeking), undefined, { timeout: 20_000 });
     await page.waitForTimeout(700);
     const stage = page.getByTestId('program-stage');
     await stage.screenshot({ path: join(dir, `screen-${frame}.png`) });

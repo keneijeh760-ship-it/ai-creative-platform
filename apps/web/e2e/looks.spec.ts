@@ -4,7 +4,7 @@ import { BT709, compareEngines } from './engines';
 import { addToTimeline, createProject, ffmpeg, importFiles, openEditor, timeline, workFolder } from './support';
 
 const bars = ['-f', 'lavfi', '-i', 'smptebars=size=1280x720:rate=30:duration=2', '-vf', 'scale=out_color_matrix=bt709', ...BT709];
-const colours = ['-f', 'lavfi', '-i', 'gradients=size=1280x720:rate=30:duration=2:speed=0.00001:seed=4', '-vf', 'scale=out_color_matrix=bt709', ...BT709];
+const colours = ['-f', 'lavfi', '-i', 'gradients=size=1280x720:rate=30:duration=2:speed=0.00001:n=2:c0=0x9a6a3c:c1=0x2f6f8f:x0=0:y0=0:x1=1279:y1=719', '-vf', 'scale=out_color_matrix=bt709', ...BT709];
 
 test('flashes, punches, two-tone and coloured dips look the same in all three places', async ({ page }) => {
   await compareEngines(page, 'Flashes', {

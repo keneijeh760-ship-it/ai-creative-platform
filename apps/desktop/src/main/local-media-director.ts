@@ -122,8 +122,8 @@ function toContractAction(action: TimelineAction, time: (value: number) => Ratio
         duration: time(action.durationSeconds),
       };
     case 'InsertOnTop': {
-      const { type, assetId, startSeconds, inSeconds, outSeconds, layout } = action;
-      return { type, assetId, start: time(startSeconds), inPoint: time(inSeconds), outPoint: time(outSeconds), layout };
+      const { type, assetId, startSeconds, inSeconds, outSeconds, layout, silent } = action;
+      return { type, assetId, start: time(startSeconds), inPoint: time(inSeconds), outPoint: time(outSeconds), layout, ...(silent ? { silent } : {}) };
     }
     case 'AddSound':
       return { type: 'AddSound', soundId: action.soundId, start: time(action.startSeconds) };

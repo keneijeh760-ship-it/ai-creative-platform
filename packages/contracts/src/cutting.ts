@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { TrackKind } from './enums';
-import { ClipEffects, RationalTime } from './timeline';
+import { ClipCaptions, ClipEffects, ClipLook, ClipTransform, ClipTransition, ClipVideoEffect, EffectName, RationalTime, TextTitle } from './timeline';
 
 /** A place in the video that the user wants to find again. */
 export const TimelineMarker = z
@@ -65,6 +65,53 @@ export const LocalCut = z.discriminatedUnion('type', [
       type: z.literal('RemoveTimes'),
       clipIds: ClipIds,
       spans: z.array(z.object({ start: RationalTime, end: RationalTime }).strict()).min(1).max(5000),
+    })
+    .strict(),
+  /** A whole first cut in one step: places the video when it is not there yet, takes pauses out, and adds zooms, captions and music. */
+  z
+    .object({
+      type: z.literal('FirstCut'),
+      place: z.object({ clipId: z.uuid(), assetId: z.uuid() }).strict().optional(),
+      /** For upright videos in a wide project. Left out, the frame stays as it is. */
+      shape: z.enum(['9:16', '4:5']).optional(),
+      /** With `shape`: wide pictures cover the new frame, so their sides are cut off. */
+      fill: z.literal(true).optional(),
+      /** The clips of the speech, which can be the one that is placed. */
+      clipIds: ClipIds,
+      splits: z.array(z.object({ clipId: z.uuid(), times: z.array(RationalTime).min(1).max(2000) }).strict()).max(5000),
+      spans: z.array(z.object({ start: RationalTime, end: RationalTime }).strict()).max(5000),
+      /** The piece of the main track that plays at `at` when the pauses are gone. */
+      pieces: z.array(z.object({ at: RationalTime, transform: ClipTransform.optional(), captions: ClipCaptions.optional() }).strict()).max(5000),
+      /** From the start to `end`, again from its own start when it is shorter. `from` is where in the music it begins. */
+      music: z.object({ assetId: z.uuid(), from: RationalTime.optional(), end: RationalTime, gainDb: z.number().min(-40).max(12), duckUnderVoiceDb: z.number().min(-40).max(-1) }).strict().optional(),
+    })
+    .strict(),
+  /** Builds a whole recap on an empty timeline in one step: a fast opening, the clips, one voice and a title. */
+  z
+    .object({
+      type: z.literal('Recap'),
+      shape: z.enum(['9:16', '4:5']).optional(),
+      /** `silent` clips are heard only when there is no voice. `flash` comes in through white. */
+      pieces: z
+        .array(z.object({ assetId: z.uuid(), start: RationalTime, inPoint: RationalTime, duration: RationalTime, silent: z.literal(true).optional(), flash: z.literal(true).optional() }).strict())
+        .min(1)
+        .max(2000),
+      voice: z.object({ assetId: z.uuid(), duration: RationalTime }).strict().optional(),
+      titles: z.array(TextTitle).max(4),
+    })
+    .strict(),
+  /** Dresses the whole main track in one step. Each piece is the one that plays at `at` after the splits. */
+  z
+    .object({
+      type: z.literal('Style'),
+      trackId: z.uuid(),
+      /** For upright videos in a wide project. Left out, the frame stays as it is. */
+      shape: z.enum(['9:16', '4:5']).optional(),
+      splits: z.array(z.object({ clipId: z.uuid(), times: z.array(RationalTime).min(1).max(2000) }).strict()).max(5000),
+      pieces: z
+        .array(z.object({ at: RationalTime, transitionIn: ClipTransition.optional(), motion: EffectName.optional(), look: ClipLook.optional(), videoEffects: z.array(ClipVideoEffect).max(12).optional() }).strict())
+        .max(5000),
+      sounds: z.array(z.object({ soundId: EffectName, assetId: z.uuid(), start: RationalTime, gainDb: z.number().min(-40).max(0) }).strict()).max(50),
     })
     .strict(),
   z.object({ type: z.literal('Move'), moves: z.array(z.object({ clipId: z.uuid(), start: RationalTime }).strict()).min(1).max(5000) }).strict(),

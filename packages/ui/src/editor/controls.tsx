@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon, type IconName } from '../components/icons';
+import { betaState, isHidden, slug } from './beta';
 import { shownKey } from './keys';
 
 /** Icon-only button. The label is its accessible name and its tooltip, so the two can never disagree. */
@@ -29,6 +30,7 @@ export function IconButton({
   pressed?: boolean;
   size?: number;
 }) {
+  if (isHidden(`button:${slug(label)}`)) return null;
   return (
     <button
       type="button"
@@ -264,7 +266,7 @@ export function MenuPopover({
 
   return createPortal(
     <div ref={ref} className="ed-menu" role="menu" aria-label={label} onKeyDown={onKeyDown}>
-      {items.map((item) => (
+      {items.filter((item) => !isHidden(`menu:${slug(item.label)}`)).map((item) => (
         <button
           key={item.label}
           type="button"
@@ -288,12 +290,23 @@ export function MenuPopover({
           <span className="ed-menu-label">
             {item.label}
             {item.hint ? <small>{item.hint}</small> : null}
+            {betaState(`menu:${slug(item.label)}`) ? <small>Experimental</small> : null}
           </span>
           {shownKey(item.shortcut) ? <kbd>{shownKey(item.shortcut)}</kbd> : null}
         </button>
       ))}
     </div>,
     document.body,
+  );
+}
+
+/** Shows the tools that the simple view leaves out, in their own place. */
+export function MoreButton({ open, label, onToggle }: { open: boolean; label: string; onToggle: () => void }) {
+  return (
+    <button type="button" className="ed-select ed-more-tools" aria-expanded={open} aria-label={open ? `Fewer ${label}` : `More ${label}`} data-tip={open ? `Fewer ${label}` : `More ${label}`} onClick={onToggle}>
+      {open ? 'Less' : 'More'}
+      <Icon name={open ? 'chevronLeft' : 'chevronRight'} size={12} />
+    </button>
   );
 }
 

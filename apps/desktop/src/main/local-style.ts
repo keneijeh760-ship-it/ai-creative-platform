@@ -7,7 +7,7 @@ import { LocalProjectError } from './local-projects';
 export const MAX_LOOKS = 100;
 export const MAX_COLORS = 6;
 export const MAX_FONTS = 2;
-export const MAX_OWN_FONTS = 40;
+export const MAX_OWN_FONTS = 200;
 export const MAX_LOGO_BYTES = 10 * 1024 * 1024;
 
 const LookEffects = ClipEffects.pick({ color: true, look: true, videoEffects: true, motion: true }).strict();

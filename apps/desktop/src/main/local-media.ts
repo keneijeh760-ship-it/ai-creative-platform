@@ -55,6 +55,9 @@ import {
   retimedName,
   writeCleanSound,
   writeRetimedCopy,
+  type WatchedVideo,
+  pictureSheet,
+  watchVideo,
 } from '@acp/media-local';
 import type { CompositionView } from '@acp/contracts';
 import type { FrameRequest, RetimeInput } from '@acp/ui';
@@ -835,6 +838,27 @@ export class LocalMediaStore {
   }
 
   /** What is said in a file, written down on this computer and kept per file content. */
+  /** Measures the cuts of a video on this computer. Null when it is too short or too long for that. */
+  async watchAsset(projectId: string, assetId: string, signal?: AbortSignal): Promise<WatchedVideo | null> {
+    const asset = await this.binding(projectId, assetId);
+    await this.refreshBinding(asset);
+    return asset.kind === 'VIDEO' && asset.bindingStatus === 'available' ? watchVideo(asset.absolutePath, signal) : null;
+  }
+
+  /** Small pictures of these moments in one JPEG, in rows of four. */
+  async lookAt(projectId: string, pieces: readonly { assetId: string; at: number | null }[], signal?: AbortSignal): Promise<{ bytes: Uint8Array; width: number; height: number }> {
+    const files = new Map<string, DeviceMediaBinding>();
+    for (const { assetId } of pieces) {
+      if (files.has(assetId)) continue;
+      const asset = await this.binding(projectId, assetId);
+      await this.refreshBinding(asset);
+      if (asset.bindingStatus !== 'available') throw new Error(`Media is offline: ${asset.fileName}`);
+      files.set(assetId, asset);
+    }
+    const upright = [...files.values()].filter((asset) => (asset.height ?? 0) > (asset.width ?? 0)).length * 2 > files.size;
+    return pictureSheet(pieces.map(({ assetId, at }) => ({ path: files.get(assetId)!.absolutePath, at })), upright, signal);
+  }
+
   async getTranscript(
     projectId: string,
     assetId: string,

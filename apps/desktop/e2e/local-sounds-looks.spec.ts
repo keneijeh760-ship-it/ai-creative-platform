@@ -21,9 +21,9 @@ test('a sound is added at the playhead on its own track, and a look is one tap',
 
   const media = page.getByRole('region', { name: 'Media' });
   await media.getByRole('button', { name: 'Sounds' }).click();
-  await media.getByRole('button', { name: 'Play Riser' }).click();
-  await expect(media.getByRole('button', { name: 'Play Riser' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(media.getByRole('button', { name: 'Play Riser' })).toHaveAttribute('aria-pressed', 'false', { timeout: 10_000 });
+  await media.getByRole('button', { name: 'Play Riser', exact: true }).click();
+  await expect(media.getByRole('button', { name: 'Play Riser', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(media.getByRole('button', { name: 'Play Riser', exact: true })).toHaveAttribute('aria-pressed', 'false', { timeout: 10_000 });
 
   await media.getByRole('button', { name: 'Add Whoosh at the playhead' }).click();
   const effects = async () => (await tracks()).filter((track) => track.role === 'SFX').map((track) => track.clips.length);

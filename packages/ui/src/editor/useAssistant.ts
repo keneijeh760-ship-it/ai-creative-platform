@@ -83,6 +83,8 @@ export function useAssistant({
     },
     [actions, projectId],
   );
+  /** Words back instead of an edit. */
+  const answer = useCallback(({ text, context }: AssistantRequest, words: string) => assistantThreads.answer(projectId, text, context, words), [projectId]);
   const reject = useCallback(() => {
     if (active.current) assistantThreads.update(projectId, active.current, { status: 'rejected' });
     active.current = null;
@@ -100,6 +102,7 @@ export function useAssistant({
       (entry) => entry.kind === 'reply' && (entry.status === 'working' || entry.status === 'applying'),
     ),
     send,
+    answer,
     stop: actions.cancel,
     apply: actions.approve,
     reject,

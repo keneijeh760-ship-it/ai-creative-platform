@@ -13,6 +13,7 @@ import { openMedia, pictureTrack, probeFile } from './media-file';
 import type { FrameSamples, Task, TaskResults, WorkerReply } from './protocol';
 import { played, sound } from './read-sound';
 import { render, renderStill } from './render';
+import { withoutStall } from './stall';
 import { writeRetimed } from './retime-copy';
 import { writeSmall } from './small-copy';
 import { type AudioAnalysis, AudioAnalyser } from './silence';
@@ -243,7 +244,7 @@ const run = (task: Task): Promise<TaskResults[Task['type']]> => {
     case 'measure':
       return measure(task);
     case 'render':
-      return render(task, progress);
+      return withoutStall((step) => render(task, progress, step));
     case 'still':
       return renderStill(task);
   }

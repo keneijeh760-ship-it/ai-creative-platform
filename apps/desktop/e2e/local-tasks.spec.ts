@@ -118,6 +118,26 @@ test.afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+test('it learns a style from the finished videos of a folder, and forgets a line when asked', async () => {
+  // Ten seconds, upright, with another picture every second.
+  const colors = ['red', 'blue', 'yellow', 'green', 'white', 'purple', 'orange', 'navy', 'pink', 'teal'];
+  const parts = colors.flatMap((color) => ['-f', 'lavfi', '-i', `color=${color}:size=180x320:rate=30:duration=1`]);
+  for (const name of ['one.mp4', 'two.mp4']) await ffmpeg(...parts, '-filter_complex', `concat=n=${colors.length}:v=1`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', join(folder, name));
+  await stubSystem(false);
+  await allowFolder(false);
+  await folderChip().click();
+  await page.getByRole('menuitem', { name: /^Learn my style from these videos/ }).click();
+  const style = panel().getByRole('button', { name: /^Your style, learned from your videos/ });
+  await style.click({ timeout: 60_000 });
+  await expect(page.getByRole('menuitem', { name: 'Forget: Cuts about every 1 s' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Forget: Videos are about 10 seconds long' })).toBeVisible();
+  await shot('own-style');
+  await page.getByRole('menuitem', { name: 'Forget: Upright videos (9:16)' }).click();
+  await style.click();
+  await expect(page.getByRole('menuitem', { name: /^Forget: Cuts/ })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /^Forget: Upright/ })).toHaveCount(0);
+});
+
 test('jobs ask first in the conversation, and the app checks the results', async () => {
   await expect(panel().getByText('Test model, not AI')).toBeVisible();
   await expect(panel().getByRole('button', { name: 'How it works: Agent' })).toBeVisible();

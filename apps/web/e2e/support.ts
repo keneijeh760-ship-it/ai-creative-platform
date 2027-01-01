@@ -94,11 +94,19 @@ export const timeline = (page: Page) => page.getByRole('region', { name: 'Timeli
 export const media = (page: Page) => page.getByRole('region', { name: 'Media', exact: true });
 
 /** The file and save dialogs cannot be driven from a test, so the page is made to use its input and download paths. */
-export async function openEditor(page: Page): Promise<void> {
+export async function openEditor(page: Page, view: 'full' | 'simple' = 'full'): Promise<void> {
+  // The tests press every tool, so they use the full view with all settings open and the unfinished features shown.
+  if (view === 'full')
+    await page.addInitScript(() => {
+      for (const [key, value] of [['clipaide.editor-view', 'full'], ['clipaide.sections-open', 'yes'], ['clipaide.show-unfinished', 'yes']] as const)
+        if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
+    });
   await page.addInitScript(() => {
     Reflect.deleteProperty(window, 'showOpenFilePicker');
     Reflect.deleteProperty(window, 'showSaveFilePicker');
   });
+  // Says at which step an export stopped, in the log of a test that still passes at the second try.
+  page.on('console', (message) => void (message.text().includes('stopped moving') && console.warn(message.text())));
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Local projects', exact: true })).toBeVisible();
 }
@@ -130,7 +138,7 @@ export async function exportVideo(page: Page, path: string): Promise<Locator> {
   await page.getByRole('button', { name: 'Export', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Export video' });
   await dialog.getByRole('button', { name: /Start export|Export again/ }).click();
-  await expect(dialog.getByText('Rendering finished')).toBeVisible({ timeout: 150_000 });
+  await expect(dialog.getByText('Rendering finished')).toBeVisible({ timeout: process.env.CI ? 600_000 : 150_000 });
   const download = page.waitForEvent('download');
   await dialog.getByRole('button', { name: 'Save MP4' }).click();
   await (await download).saveAs(path);

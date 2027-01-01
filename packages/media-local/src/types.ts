@@ -1,4 +1,5 @@
 import type { TextLook } from './frame-layout';
+import type { Graphic } from './graphics';
 import type { LookSettings } from './visual-effects';
 
 export type LocalMediaKind = 'VIDEO' | 'AUDIO' | 'IMAGE';
@@ -67,8 +68,8 @@ export type TimelineAction =
   | { type: 'SetEffects'; clipId: string; effects: EffectsPatch }
   /** 1 is normal, 0.5 half as fast. What comes after the clip moves along. */
   | { type: 'SetSpeed'; clipId: string; speed: number }
-  | { type: 'InsertOnTop'; assetId: string; startSeconds: number; inSeconds: number; outSeconds: number; layout: PictureLayout }
-  | { type: 'AddText'; startSeconds: number; durationSeconds: number; text: string; style?: TextLook }
+  | { type: 'InsertOnTop'; assetId: string; startSeconds: number; inSeconds: number; outSeconds: number; layout: PictureLayout; silent?: boolean }
+  | { type: 'AddText'; startSeconds: number; durationSeconds: number; text: string; style?: TextLook; graphic?: Graphic }
   | { type: 'RemoveText'; textId: string }
   | { type: 'AddSound'; soundId: string; startSeconds: number };
 

@@ -82,6 +82,8 @@ test('films with the camera, waits in a pause, takes again and leaves the camera
   await expect(dialog.getByText('Recording', { exact: true })).toBeVisible();
   await page.waitForTimeout(1500);
   await press(page, 'Pause');
+  // A slow computer may still draw the frame it had begun when the button was pressed.
+  await page.waitForTimeout(300);
   const still = await moved();
   await page.waitForTimeout(2000);
   expect(await moved()).toBe(still);
@@ -180,7 +182,7 @@ test('says so and keeps the recording when the camera is unplugged, and never st
     };
   });
   await media(page).getByRole('button', { name: 'Record', exact: true }).click();
-  await expect(dialog.getByRole('status')).toHaveText('Waiting for the picture of the camera');
+  await expect(dialog.getByText('Waiting for the picture of the camera')).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Record', exact: true })).toBeDisabled();
   await expect(dialog.getByRole('alert')).toContainText('The camera gives no picture.', { timeout: 25_000 });
 });

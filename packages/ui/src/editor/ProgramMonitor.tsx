@@ -763,6 +763,7 @@ export function ProgramTransport({
   volume,
   muted,
   zoom,
+  less,
   onVolume,
   onMuted,
   onZoom,
@@ -772,6 +773,8 @@ export function ProgramTransport({
   volume: number;
   muted: boolean;
   zoom: number | null;
+  /** Only what everybody needs. */
+  less: boolean;
   onVolume: (value: number) => void;
   onMuted: (value: boolean) => void;
   onZoom: (value: number | null) => void;
@@ -825,20 +828,20 @@ export function ProgramTransport({
           <span className="ed-timecode is-dim">{timecode(duration, fps)}</span>
         </div>
         <div className="ed-transport-buttons">
-          <IconButton
+          {less ? null : <IconButton
             icon="toStart"
             label="Go to start"
             shortcut="Home"
             disabled={disabled}
             onClick={() => (clock.pause(), clock.seek(0))}
-          />
-          <IconButton
+          />}
+          {less ? null : <IconButton
             icon="stepBack"
             label="Previous frame"
             shortcut="Left"
             disabled={disabled}
             onClick={() => clock.step(-1)}
-          />
+          />}
           <IconButton
             className="ed-play"
             icon={playing ? 'pause' : 'play'}
@@ -848,20 +851,20 @@ export function ProgramTransport({
             disabled={disabled}
             onClick={clock.toggle}
           />
-          <IconButton
+          {less ? null : <IconButton
             icon="stepForward"
             label="Next frame"
             shortcut="Right"
             disabled={disabled}
             onClick={() => clock.step(1)}
-          />
-          <IconButton
+          />}
+          {less ? null : <IconButton
             icon="toEnd"
             label="Go to end"
             shortcut="End"
             disabled={disabled}
             onClick={() => (clock.pause(), clock.seek(duration))}
-          />
+          />}
         </div>
         <div className="ed-transport-side">
           {rate !== 1 ? <span className="ed-rate">{rate}x</span> : null}
@@ -884,7 +887,7 @@ export function ProgramTransport({
               onMuted(false);
             }}
           />
-          <MenuButton
+          {less && zoom === null ? null : <MenuButton
             label="Preview size"
             className="ed-select"
             align="end"
@@ -896,7 +899,7 @@ export function ProgramTransport({
           >
             {ZOOMS.find((item) => item.value === zoom)?.label ?? 'Fit'}
             <Icon name="chevronDown" size={12} />
-          </MenuButton>
+          </MenuButton>}
         </div>
       </div>
     </div>

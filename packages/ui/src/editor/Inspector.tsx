@@ -1,12 +1,15 @@
 import type { ClipAudioEffects, ClipEffects, ClipView, CompositionView, TrackView } from '@acp/contracts';
 import { clipSpeed, rationalToSeconds } from '@acp/contracts';
 import {
+  createContext,
   type CSSProperties,
   memo,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -36,7 +39,9 @@ import {
   toTime,
   trackSpans,
 } from './composition';
+import { betaState, slug } from './beta';
 import { IconButton, Tabs } from './controls';
+import { saveOpen, savedOpen, useEditorView, useEverySectionOpen } from './simpleView';
 import { EffectFields, LayoutFields, LookFields } from './ClipEffectFields';
 import { ColorFix, CurveFields, LightFields } from './ColorFix';
 import { SpeedSection } from './SpeedSection';
@@ -57,6 +62,7 @@ import type { LocalEditorCommands } from './useLocalEditor';
 const DUCK_DB = -12;
 /** Stays as it was chosen while other clips are looked at. */
 let changeAll = false;
+let showRest = false;
 
 type InspectorTab = 'video' | 'effects' | 'audio' | 'info';
 
@@ -176,6 +182,27 @@ function ClipInspector({
   togetherRef.current = together;
   const effects = draft ?? clip.effects ?? {};
   const locked = track.locked;
+  const simple = useEditorView() === 'simple';
+  const [rest, setRest] = useState(showRest);
+  /** The simple view starts with the few settings that most clips need, in one column without tabs. */
+  const compact = simple && !rest;
+  const [left, setLeft] = useState<readonly string[]>([]);
+  const sections = useMemo(
+    () => ({
+      compact,
+      leaveOut: (title: string) => {
+        setLeft((now) => [...now, title]);
+        return () => setLeft((now) => now.filter((item) => item !== title));
+      },
+    }),
+    [compact],
+  );
+  const body = useRef<HTMLDivElement>(null);
+  const chooseRest = (on: boolean) => {
+    setRest((showRest = on));
+    body.current?.scrollTo({ top: 0 });
+    body.current?.focus();
+  };
   const { platform } = useSession();
 
   const preview = useCallback(
@@ -252,13 +279,14 @@ function ClipInspector({
   const name = asset?.fileName ?? clip.label ?? 'Clip';
 
   return (
-    <>
-      <Tabs label="Clip properties" value={tab} tabs={tabs} onChange={setTab} controls="inspector-tab" />
+    <ClipSections.Provider value={sections}>
+      {compact ? null : <Tabs label="Clip properties" value={tab} tabs={tabs} onChange={setTab} controls="inspector-tab" />}
       <div
+        ref={body}
         className="ed-inspector-body"
         id="inspector-tab"
-        role="tabpanel"
-        aria-labelledby={`inspector-tab-tab-${tab}`}
+        tabIndex={-1}
+        {...(compact ? { role: 'group', 'aria-label': 'Clip settings' } : { role: 'tabpanel', 'aria-labelledby': `inspector-tab-tab-${tab}` })}
       >
         <InspectorTitle asset={asset} name={name} />
         {selectedCount > 1 ? (
@@ -275,7 +303,7 @@ function ClipInspector({
             <Icon name="lock" size={12} /> {track.name} is locked. Unlock the track to edit this clip.
           </p>
         ) : null}
-        {tab === 'video' ? (
+        {(compact ? picture : tab === 'video') ? (
           <fieldset disabled={locked} className="ed-fieldset">
             {effects.layout ? null : (
               <Section title="Transform" onReset={effects.transform ? () => resetSection('transform') : null}>
@@ -402,7 +430,7 @@ function ClipInspector({
             </Section>
           </fieldset>
         ) : null}
-        {tab === 'effects' ? (
+        {(compact ? picture : tab === 'effects') ? (
           <fieldset disabled={locked} className="ed-fieldset">
             <EffectFields
               effects={effects}
@@ -417,7 +445,7 @@ function ClipInspector({
             />
           </fieldset>
         ) : null}
-        {tab === 'audio' ? (
+        {(compact ? sound : tab === 'audio') ? (
           <fieldset disabled={locked} className="ed-fieldset">
             <Section title="Level" onReset={effects.audio ? () => resetSection('audio') : null}>
               <SliderField
@@ -501,7 +529,7 @@ function ClipInspector({
             <CleanSound clip={clip} asset={asset} commands={commands} />
           </fieldset>
         ) : null}
-        {tab === 'info' ? (
+        {tab === 'info' && !compact ? (
           asset ? (
             <MediaFacts asset={asset} onRelink={onRelink} />
           ) : (
@@ -520,8 +548,16 @@ function ClipInspector({
             />
           </>
         )}
+        {simple ? (
+          <div className="ed-more-settings">
+            <button type="button" className="btn btn-secondary" onClick={() => chooseRest(compact)}>
+              {compact ? 'More settings' : 'Fewer settings'}
+            </button>
+            {compact ? <p className="ed-hint">{[...new Set(left)].join(', ')}</p> : null}
+          </div>
+        ) : null}
       </div>
-    </>
+    </ClipSections.Provider>
   );
 }
 
@@ -634,20 +670,72 @@ function TimingSection({
   );
 }
 
+/** Open until someone folds them. A section that is in use is open as well. */
+const COMMON = new Set(['transform', 'correct-color', 'level', 'speed']);
+/** The same for text and cards, where most are open. */
+const FOLDED = new Set(['single-words', 'come-in-and-go-out', 'timing']);
+const ClipSections = createContext<{ compact: boolean; leaveOut: (title: string) => () => void } | null>(null);
+
+/** What belongs to no section and is not among the first settings. */
+export function Rest({ used = false, children }: { used?: boolean; children: ReactNode }) {
+  return useContext(ClipSections)?.compact && !used ? null : children;
+}
+
 export function Section({
   title,
+  used,
   onReset,
   children,
 }: {
   title: string;
+  /** Something is set here. Without it, a section that can be reset is in use. */ used?: boolean;
   /** Null while there is nothing to reset. */ onReset?: (() => void) | null;
   children: ReactNode;
 }) {
+  const id = slug(title);
+  const clipSections = useContext(ClipSections);
+  const simple = useEditorView() === 'simple';
+  const every = useEverySectionOpen();
+  const inUse = used ?? Boolean(onReset);
+  const standard = clipSections ? COMMON.has(id) : !FOLDED.has(id);
+  const [open, setOpen] = useState(() => inUse || every || (savedOpen(id) ?? standard));
+  // Once in use it stays where it is, so that nothing goes away under the pointer when it is taken off again.
+  const [wasUsed, setWasUsed] = useState(inUse);
+  useEffect(() => {
+    if (inUse) setWasUsed(true);
+    if (inUse || every) setOpen(true);
+  }, [every, inUse]);
+  const kept = useRef(every);
+  useEffect(() => {
+    if (kept.current && !every && !inUse) setOpen(savedOpen(id) ?? standard);
+    kept.current = every;
+  }, [every, id, inUse, standard]);
+  const state = betaState(`section:${id}`);
+  const missing = !inUse && !wasUsed && state === 'hidden';
+  const leftOut = !missing && !inUse && !wasUsed && clipSections?.compact === true && !COMMON.has(id);
+  const leaveOut = clipSections?.leaveOut;
+  useEffect(() => (leftOut ? leaveOut?.(title) : undefined), [leaveOut, leftOut, title]);
+  if (missing || leftOut) return null;
   return (
-    <section className="ed-section">
+    <section className={`ed-section${open ? '' : ' is-folded'}`}>
       <header>
-        <h4>{title}</h4>
-        {onReset === undefined ? null : (
+        <h4>
+          <button
+            type="button"
+            className="ed-fold"
+            aria-expanded={open}
+            onClick={() => {
+              setOpen(!open);
+              saveOpen(id, !open);
+            }}
+          >
+            <Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} />
+            {title}
+          </button>
+        </h4>
+        {state === 'experimental' ? <span className="ed-section-note">Experimental</span> : null}
+        {inUse ? <span className="ed-section-note is-used">In use</span> : null}
+        {onReset === undefined || (!onReset && (simple || !open)) ? null : (
           <IconButton
             icon="reset"
             size={14}
@@ -657,7 +745,7 @@ export function Section({
           />
         )}
       </header>
-      {children}
+      {open ? children : null}
     </section>
   );
 }

@@ -12,6 +12,8 @@ export default tseslint.config(
       '**/coverage/**',
       '**/playwright-report/**',
       '**/test-results/**',
+      // Copied in from other projects as they are.
+      '**/media-local/models/**',
       'services/**',
     ],
   },

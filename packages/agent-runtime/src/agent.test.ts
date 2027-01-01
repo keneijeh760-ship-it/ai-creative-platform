@@ -71,6 +71,31 @@ describe('agent loop', () => {
     expect(state.models).toEqual([SCRIPTED_MODEL]);
   });
 
+  it('asks for smaller parts when an answer was cut off, and does not accept a report instead', async () => {
+    const tool = writer();
+    const { run, state, client } = await harness(
+      [{ toolCalls: [plan] }, call('write', '{"edits": ['.padEnd(20_000, 'half an edit ')), { toolCalls: [finish('Gave up')] }, call('write'), { toolCalls: [finish()] }],
+      [tool],
+    );
+    expect((await run()).summary).toBe('Done');
+    expect(tool.runs).toBe(1);
+    const answers = state.messages.flatMap((message) => (message.role === 'tool' ? message.results.map((result) => JSON.stringify(result)) : []));
+    expect(answers.some((text) => text.includes('cut off, so nothing in this call was done'))).toBe(true);
+    expect(answers.some((text) => text.includes('Not finished'))).toBe(true);
+    expect(client.requests).toHaveLength(5);
+  });
+
+  it('shows the newest pictures of a tool to the model, and no old ones', async () => {
+    const picture = (caption: string) => ({ bytes: new Uint8Array([1]), width: 10, height: 10, caption });
+    let n = 0;
+    const look: AgentTool = { name: 'look', description: 'Look', schema: z.object({ n: z.number() }), label: () => 'Look', run: async () => ({ text: 'seen', pictures: [picture(`sheet ${++n}`)] }) };
+    const { client, state, run } = await harness([{ toolCalls: [plan] }, call('look', { n: 1 }), call('look', { n: 2 }), { toolCalls: [finish()] }], [look]);
+    await run();
+    const shown = (i: number) => client.requests[i]!.messages.flatMap((message) => (message.role === 'user' ? (message.images ?? []).map((image) => image.caption) : []));
+    expect([shown(2), shown(3)]).toEqual([['sheet 1'], ['sheet 2']]);
+    expect(state.records.map((record) => record.result)).toEqual(['seen', 'seen']);
+  });
+
   it('does nothing before there is a plan', async () => {
     const tool = writer();
     const { run } = await harness([call('write'), { toolCalls: [finish()] }], [tool]);

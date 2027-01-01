@@ -66,6 +66,12 @@ export interface AgentOverview {
   tasks: AgentTaskView[];
   /** Goes up each time an agent changes this project's timeline or media. */
   changes: Record<string, number>;
+  /** Lasting wishes that the user gave, in their own words. */
+  notes?: string[];
+  /** What was measured in finished videos that the user chose. */
+  style?: string[];
+  /** Set while those videos are being watched. */
+  learning?: { done: number; of: number } | null;
 }
 
 export interface AgentTaskInput {
@@ -89,6 +95,9 @@ export interface AgentApi {
   setFolderAccess(folderId: string, access: 'read' | 'write'): Promise<void>;
   removeFolder(folderId: string): Promise<void>;
   removeRule(folderId: string, kind: AgentActionKind): Promise<void>;
+  removeNote?(note: string): Promise<void>;
+  /** Measures the finished videos in an allowed folder, on this computer. Ends when all are watched. */
+  learnStyle?(folderId: string): Promise<void>;
   /** Returns a function that stops listening. */
   onChange(listener: (overview: AgentOverview) => void): () => void;
 }

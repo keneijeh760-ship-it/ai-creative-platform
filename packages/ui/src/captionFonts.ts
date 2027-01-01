@@ -31,6 +31,12 @@ const FONTS = [
   { family: 'Poppins Bold Italic', weight: '700', url: () => new URL('../../media-local/fonts/Poppins-BoldItalic.ttf', import.meta.url).href },
   { family: 'DM Serif Display Italic', weight: '400', url: () => new URL('../../media-local/fonts/DMSerifDisplay-Italic.ttf', import.meta.url).href },
   { family: 'Instrument Serif Italic', weight: '400', url: () => new URL('../../media-local/fonts/InstrumentSerif-Italic.ttf', import.meta.url).href },
+  { family: 'Italiana', weight: '400', url: () => new URL('../../media-local/fonts/Italiana-Regular.ttf', import.meta.url).href },
+  { family: 'Bodoni Moda Medium', weight: '500', url: () => new URL('../../media-local/fonts/BodoniModa-Medium.ttf', import.meta.url).href },
+  { family: 'Cormorant SemiBold', weight: '600', url: () => new URL('../../media-local/fonts/Cormorant-SemiBold.ttf', import.meta.url).href },
+  { family: 'Allura', weight: '400', url: () => new URL('../../media-local/fonts/Allura-Regular.ttf', import.meta.url).href },
+  { family: 'Mrs Saint Delafield', weight: '400', url: () => new URL('../../media-local/fonts/MrsSaintDelafield-Regular.ttf', import.meta.url).href },
+  { family: 'Big Shoulders ExtraBold', weight: '800', url: () => new URL('../../media-local/fonts/BigShoulders-ExtraBold.ttf', import.meta.url).href },
   { family: 'ClipAide Emoji', weight: '400', url: () => new URL('../../media-local/fonts/ClipAideEmoji-Regular.ttf', import.meta.url).href },
 ];
 

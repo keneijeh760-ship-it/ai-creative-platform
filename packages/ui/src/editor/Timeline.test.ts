@@ -8,9 +8,13 @@ import type { Visuals } from './useVisuals';
 import type { LocalMediaAsset, LocalProjectContentView, PlatformAdapter } from '../platform';
 import { SessionProvider } from '../session';
 import { PlaybackClock } from './playback';
+import { setEditorView } from './simpleView';
 import { Timeline, type TimelineHandle } from './Timeline';
 import type { LocalEditorCommands } from './useLocalEditor';
 import type { TimelineActions } from './useTimelineActions';
+
+// Every track and tool is looked at here, also the ones that the simple view leaves out.
+setEditorView('full');
 
 function clip(id: string, trackId: string, assetId: string, linkedClipId: string | null = null): ClipView {
   const zero = { numerator: 0, denominator: 1 };

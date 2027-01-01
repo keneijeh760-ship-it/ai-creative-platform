@@ -5,6 +5,7 @@ import { type SoundSettings, settingsOf, soundSettings, VOICE_EFFECTS } from '..
 import { Button, Spinner } from '../components/primitives';
 import type { LocalMediaAsset } from '../platform';
 import { useSession } from '../session';
+import { isHidden } from './beta';
 import { Section } from './Inspector';
 import type { LocalEditorCommands } from './useLocalEditor';
 
@@ -34,6 +35,7 @@ export function CleanSound({ clip, asset, commands }: { clip: ClipView; asset: L
   const [wanted, setWanted] = useState(false);
   if (!platform.cleanLocalSound || !asset || asset.kind === 'IMAGE') return null;
   const canSplit = !platform.splitting || split.data?.phase === 'ready';
+  const splits = Boolean(settings.keep) || !isHidden('part:split-voice');
   const fetching = split.data?.phase === 'downloading';
   const fetchSplit = async (work: 'start' | 'cancel') => {
     await platform.splitting![work]().catch(() => undefined);
@@ -51,7 +53,8 @@ export function CleanSound({ clip, asset, commands }: { clip: ClipView; asset: L
     }
   };
   return (
-    <Section title="Voice">
+    <Section title="Voice" used={Object.values(settings).some(Boolean)}>
+      {splits ? <>
       <div className="ed-row">
         <span>Keep</span>
       </div>
@@ -84,6 +87,7 @@ export function CleanSound({ clip, asset, commands }: { clip: ClipView; asset: L
       ) : (
         <p className="ed-hint">{settings.keep ? 'Separating a song does not give you the right to use it.' : wanted ? 'Ready. Choose what to keep.' : 'Take the music away from a voice, or the voice out of music.'}</p>
       )}
+      </> : null}
       {(
         [
           ['noise', 'Reduce background noise'],

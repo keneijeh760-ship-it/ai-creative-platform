@@ -73,7 +73,12 @@ describe('links', () => {
     }
     assert.deepEqual((await access.search(grant, 'secret', new AbortController().signal)).found, []);
     const listing = await access.list(grant, '');
-    assert.deepEqual(listing.entries.map((entry) => entry.name), ['notes.txt', 'scripts']);
+    // Folders first, then the newest file first.
+    assert.deepEqual(listing.entries.map((entry) => entry.name), ['scripts', 'notes.txt']);
+    await fs.writeFile(join(allowed, 'older.txt'), 'x');
+    await fs.utimes(join(allowed, 'older.txt'), new Date('2020-01-01'), new Date('2020-01-01'));
+    assert.deepEqual((await access.list(grant, '')).entries.map((entry) => entry.name), ['scripts', 'notes.txt', 'older.txt']);
+    await fs.rm(join(allowed, 'older.txt'));
     assert.equal(listing.hidden, 2);
     assert.deepEqual(await fs.readdir(outside), ['secret.txt']);
   });

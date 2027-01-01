@@ -19,6 +19,7 @@ import { LocalProjectStore } from '../local-projects';
 import { AgentFiles, FileLedgerStore, parseSettings } from './agent-files';
 import { FolderAccess } from './folder-access';
 import { AgentService, type AgentServiceOptions } from './service';
+import { missingWords, titleLayout } from './tools';
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
 const ASSET = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -109,7 +110,7 @@ describe('agent service', () => {
     assert.match(question.details[0]!, /Split talk\.mp4 at 0 s, at 20 s/);
     const task = await app.ended('split it');
     assert.equal(task.status, 'finished');
-    assert.deepEqual(task.report?.checks, [{ label: 'Timeline edit', ok: true, note: 'The timeline is as the agent left it.' }]);
+    assert.deepEqual(task.report?.checks, [{ label: 'Timeline edit', ok: true, note: 'The timeline is as the agent left it.' }, { label: 'Finished video', ok: true, note: 'No black bars, holes or dark ending.' }]);
     assert.equal(task.scripted, true);
     assert.equal((await content.open(PROJECT)).revision, 3);
     assert.equal(app.service.overview().changes[PROJECT], 1);
@@ -123,7 +124,7 @@ describe('agent service', () => {
     { text: 'Save', startSeconds: 5, endSeconds: 5.5 },
     { text: 'data.', startSeconds: 5.5, endSeconds: 6 },
   ];
-  const listening = { getTranscript: async () => words } as unknown as AgentServiceOptions['media'];
+  const listening = { getTranscript: async () => words, findPauses: async () => [] } as unknown as AgentServiceOptions['media'];
 
   it('adds a look, text and a sound after a yes, as one undo step, and checks the result', async () => {
     const asked: string[] = [];
@@ -159,7 +160,7 @@ describe('agent service', () => {
     assert.match(question.details.join(' '), /Sepia filter on talk\.mp4.*Add the text "Hello".*Add the sound Whoosh/);
     const done = await app.ended('dress it up');
     assert.equal(done.status, 'finished', done.error ?? '');
-    assert.deepEqual(done.report?.checks, [{ label: 'Timeline edit', ok: true, note: 'The timeline is as the agent left it.' }]);
+    assert.deepEqual(done.report?.checks, [{ label: 'Timeline edit', ok: true, note: 'The timeline is as the agent left it.' }, { label: 'Finished video', ok: true, note: 'No black bars, holes or dark ending.' }]);
     assert.deepEqual(asked, ['whoosh']);
     const { composition } = await content.open(PROJECT);
     assert.equal(composition.tracks.find((track) => track.role === 'PRIMARY_VIDEO')!.clips[0]!.effects?.look?.id, 'sepia');
@@ -199,7 +200,7 @@ describe('agent service', () => {
     const task = await app.ended('make a clip');
     assert.deepEqual(task.steps.map((item) => item.status), ['done', 'done', 'done']);
     assert.equal(task.withoutAsking, true);
-    assert.deepEqual(task.report?.checks.map((check) => check.ok), [true]);
+    assert.deepEqual(task.report?.checks.map((check) => check.ok), [true, true]);
     const clips = (await content.open(PROJECT)).composition.tracks.flatMap((track) => track.clips);
     const added = clips.find((clip) => clip.inPoint.numerator > 0)!;
     assert.ok(Math.abs(added.inPoint.numerator / added.inPoint.denominator - 4.88) < 0.05);
@@ -210,12 +211,201 @@ describe('agent service', () => {
     assert.ok(redone.composition.tracks.flatMap((track) => track.clips).some((clip) => clip.effects?.captions));
   });
 
+  it('puts a designed title over the opening, once, and says what an open request still lacks', async () => {
+    const title = { title: 'Is it worth it?', subtitle: 'an honest review', look: 'elegant', place: 'top', names: [] };
+    const app = await open({ 'give it a title': [begin, step('add_title', { ...title, title: 'Bing Chilli', names: [{ name: 'Bing Chilli', from: 'only_heard' }] }), step('add_title', title), step('add_title', title), finish('Done')] });
+    await app.start('give it a title');
+    await app.answer('give it a title', 'once');
+    const ended = await app.ended('give it a title');
+    assert.deepEqual(ended.steps.map(({ status }) => status), ['failed', 'done', 'failed'], JSON.stringify(ended.steps));
+    const { composition } = await content.open(PROJECT);
+    assert.deepEqual(composition.titles!.map(({ text, style }) => [text, style?.font, style?.animation]), [['Is it worth it?', 'bodoni', 'cinema'], ['an honest review', 'allura', 'cinema']]);
+    assert.deepEqual(['Is it?', 'Trying The New Ice Cream', 'The best ice cream in the whole town'].map((text) => titleLayout(text).lines), [1, 2, 3]);
+    assert.ok(titleLayout('Trying The New Ice Cream').under > titleLayout('Is it?').under + 0.03);
+    assert.match(missingWords(composition), /no captions/);
+    assert.doesNotMatch(missingWords(composition), /no title/);
+    await content.undo(PROJECT);
+    assert.match(missingWords((await content.open(PROJECT)).composition), /no captions .* and no title/);
+  });
+
+  it('makes a whole first cut with one tool, after a yes, and one undo takes it back', async () => {
+    const music = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const asked: string[] = [];
+    const app = await open(
+      { 'make this good': [begin, step('transcribe_media', { mediaIds: ['m1'] }), step('first_cut', { pauses: true, noCaptions: null, zooms: true, music: true }), step('first_cut', { pauses: false, noCaptions: null, zooms: false, music: true }), finish('Done')] },
+      {
+        media: {
+          ...listening,
+          getWaveform: async () => ({}),
+          findPauses: async () => [{ startSeconds: 7, endSeconds: 30 }],
+          measureSound: async (_id: string, parts: unknown[]) => parts.map(() => ({ lufs: -18 })),
+        } as unknown as AgentServiceOptions['media'],
+        addSound: async (projectId, soundId) => {
+          asked.push(soundId);
+          await content.recordImportedAssets(projectId, [{ id: music, kind: 'AUDIO', fileName: 'Clouds.mp3', mimeType: 'audio/mpeg', sha256: 'm', durationSeconds: 100, width: null, height: null }]);
+          return { id: music };
+        },
+      },
+    );
+    const { undoCount } = await content.history(PROJECT);
+    await app.start('make this good');
+    await app.answer('make this good', 'once');
+    const question = await app.answer('make this good', 'once');
+    assert.equal(question.title, 'Make a first cut');
+    assert.match(question.details.join(' '), /Removed 1 pause, 22\.8 s Added \d+ captions?\..*Zoomed in a little on 1 piece Added "/);
+    const task = await app.ended('make this good');
+    assert.deepEqual(task.steps.map((item) => item.status), ['done', 'done', 'failed'], JSON.stringify(task.steps));
+    assert.match(task.steps[2]!.note!, /Nothing to change\. Kept the captions/);
+    assert.deepEqual(task.report?.checks.map((check) => check.ok), [true, true]);
+    assert.equal(asked.length, 1);
+    assert.equal((await content.history(PROJECT)).undoCount, undoCount + 1);
+    const undone = await content.undo(PROJECT);
+    assert.equal(undone.composition.tracks.flatMap((track) => track.clips).length, 1);
+  });
+
+  it('shows a card on the words that name it, and keeps only what the user wrote for later videos', async () => {
+    const visual = (onWords: string, over = {}) => ({ onWords, untilWords: null, show: 'counter', text: '3\nthings', mediaId: null, ...over });
+    const app = await open(
+      {
+        'cards please': [begin, step('add_visuals', { visuals: [visual('coffee break')] }), step('add_visuals', { visuals: [visual('save data')] }), step('remember', { exactWords: 'send files away' }), step('remember', { exactWords: 'Always use blue captions' }), finish('Done')],
+        'second video': [begin, finish('Done')],
+      },
+      { media: { ...listening } as unknown as AgentServiceOptions['media'] },
+    );
+    await app.start('cards please, always use blue captions');
+    await app.answer('cards please', 'once');
+    const task = await app.ended('cards please');
+    assert.deepEqual(task.steps.map((item) => item.status), ['failed', 'done', 'failed', 'done'], JSON.stringify(task.steps));
+    assert.match(task.steps[0]!.note!, /"coffee break" is not said/);
+    const title = (await content.open(PROJECT)).composition.titles!.at(-1)!;
+    assert.equal(title.graphic?.id, 'counter');
+    assert.ok(Math.abs(title.startSeconds - 4.92) < 0.1, String(title.startSeconds));
+    assert.deepEqual(app.service.overview().notes, ['Always use blue captions']);
+    await app.service.removeNote('Always use blue captions');
+    assert.deepEqual(app.service.overview().notes, []);
+    await content.undo(PROJECT);
+  });
+
+  it('builds a recap with a fast opening in one step, which one undo takes back', async () => {
+    const VOICE = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    await content.undo(PROJECT);
+    const more = Array.from({ length: 12 }, (_, i) => ({ id: `cccccccc-cccc-4ccc-8ccc-cccccccccc${String(i + 10)}`, kind: 'VIDEO' as const, fileName: `IMG_${i + 1}.mp4`, mimeType: 'video/mp4', sha256: `s${i}`, durationSeconds: 3, width: 1080, height: 1920 }));
+    await content.recordImportedAssets(PROJECT, [...more, { id: VOICE, kind: 'AUDIO', fileName: 'voice.m4a', mimeType: 'audio/mp4', sha256: 'v', durationSeconds: 20, width: null, height: null }]);
+    const before = (await content.open(PROJECT)).composition;
+    const recap = (title: string, names: { name: string; from: string }[] = []) => step('make_recap', { mediaIds: more.map((_, i) => `m${i + 2}`), voiceId: 'm14', title, subtitle: 'with me', names, openingSeconds: 3.5, flash: true, shape: 'upright' });
+    const app = await open({ 'my week': [begin, recap('A Week With Essay', [{ name: 'Essay', from: 'only_heard' }]), recap('My whole weekly edit'), recap('Again'), finish('Done')] }, { media: { getWaveform: async () => ({}) } as unknown as AgentServiceOptions['media'] });
+    await app.start('my week');
+    await app.answer('my week', 'once');
+    const task = await app.ended('my week');
+    assert.deepEqual(task.steps.map((item) => item.status), ['failed', 'done', 'failed'], JSON.stringify(task.steps));
+    const { composition } = await content.open(PROJECT);
+    const main = composition.tracks.find((track) => track.role === 'PRIMARY_VIDEO')!.clips;
+    const seconds = (time: { numerator: number; denominator: number }) => time.numerator / time.denominator;
+    const first = main.findIndex((clip) => clip.effects?.transitionIn?.id === 'dip_white');
+    assert.equal(seconds(main[first]!.start), 3.5);
+    assert.ok(first > 30, String(first));
+    assert.ok(main.every((clip) => clip.effects?.audio?.gainDb === -40));
+    assert.equal(seconds(main.at(-1)!.start) + seconds(main.at(-1)!.duration), 20);
+    assert.equal(seconds(composition.tracks.find((track) => track.role === 'PRIMARY_AUDIO')!.clips[0]!.duration), 20);
+    assert.deepEqual(composition.titles!.map((item) => item.text), ['My whole weekly edit', 'with me']);
+    // The second line stays clear of a title of two lines.
+    const [top, below] = composition.titles!.map((item) => item.style!.position!.y);
+    assert.ok(below! - top! > 0.1, `${top} ${below}`);
+    assert.ok(composition.height > composition.width);
+    const plain = (await content.setFrame(PROJECT, { baseRevision: (await content.open(PROJECT)).revision, shape: '16:9' })).composition;
+    const style = { energy: 'lively', leaveOut: [], leaveOutBecause: null, transition: null, look: 'film', sounds: false };
+    const dressed = await open({ 'make it pop': [begin, step('add_style', style), finish('Done')] }, { media: { watchAsset: async () => null } as unknown as AgentServiceOptions['media'] });
+    await dressed.start('make it pop');
+    await dressed.answer('make it pop', 'once');
+    const styled = await dressed.ended('make it pop');
+    assert.equal(styled.steps[0]!.status, 'done', JSON.stringify(styled.steps));
+    const after = (await content.open(PROJECT)).composition;
+    assert.ok(after.height > after.width);
+    const shown = after.tracks.find((track) => track.role === 'PRIMARY_VIDEO')!.clips;
+    assert.ok(shown.every((clip) => clip.effects?.look?.id === 'cinema'));
+    assert.ok(shown.filter((clip) => clip.effects?.transitionIn && clip.effects.transitionIn.id !== 'dip_white').length >= 3);
+    assert.ok(shown.some((clip) => clip.effects?.motion));
+    assert.equal(shown[first]!.effects!.transitionIn!.id, 'dip_white');
+    assert.deepEqual((await content.undo(PROJECT)).composition, plain);
+    await content.undo(PROJECT);
+    assert.deepEqual((await content.undo(PROJECT)).composition, before);
+  });
+
+  it('looks at pictures only after a yes, never at a covered file, and keeps none of them', async () => {
+    const asked: number[] = [];
+    const lookAt = async (_id: string, pieces: readonly unknown[]) => (asked.push(pieces.length), { bytes: new Uint8Array([255, 216, 7, 7]), width: 864, height: 1152 });
+    const app = await open({ 'see it': [begin, step('look_at_media', { mediaIds: ['m1'] }), finish('Done')] }, { media: { lookAt } as unknown as AgentServiceOptions['media'] });
+    await app.start('see it');
+    await app.answer('see it', 'deny');
+    assert.equal((await app.ended('see it')).steps[0]!.status, 'denied');
+    assert.deepEqual(asked, []);
+    const yes = await open({ 'see it again': [begin, step('look_at_media', { mediaIds: ['m1'] }), finish('Done')] }, { media: { lookAt } as unknown as AgentServiceOptions['media'] });
+    await yes.start('see it again');
+    await yes.answer('see it again', 'once');
+    assert.equal((await yes.ended('see it again')).steps[0]!.status, 'done');
+    assert.deepEqual(asked, [12]);
+  });
+
+  it('measures the finished timeline, sends a new fault back once, and leaves old ones alone', async () => {
+    const before = await content.open(PROJECT);
+    const frame = (shape: string) => step('set_frame', { shape, fill: false });
+    const upright = before.assets.every((asset) => (asset.width ?? 0) > (asset.height ?? 0)) ? '9:16' : '16:9';
+    const app = await open({ 'other shape': [begin, frame(upright), finish('Done'), frame('16:9'), finish('Fixed')] });
+    await app.start('other shape');
+    await app.answer('other shape', 'task');
+    const task = await app.ended('other shape');
+    assert.deepEqual(task.steps.map((item) => item.status), ['done', 'done'], JSON.stringify(task));
+    assert.deepEqual(task.report!.checks.at(-1), { label: 'Finished video', ok: true, note: 'No black bars, holes or dark ending.' });
+    await content.undo(PROJECT);
+    await content.undo(PROJECT);
+  });
+
+  it('learns from finished videos in an allowed folder, and the next edit follows it until it is forgotten', async () => {
+    for (const name of ['one.mp4', 'two.mov', 'broken.mp4', 'notes.pdf']) await fs.writeFile(join(folder, name), name);
+    const seen: string[] = [];
+    const cuts = [2, 3, 4, 5, 6, 7, 8, 9];
+    const app = await open({ 'plain edit': [begin, finish('Done')] }, {
+      watchVideo: async (path) => {
+        seen.push(path.split(/[\\/]/).at(-1)!);
+        if (path.includes('broken')) throw new Error('no');
+        return { length: 60, watched: 10, cuts, opening: { seconds: 0.7, pieces: 7 }, upright: true };
+      },
+    });
+    await allowFolder(app.service, 'read');
+    const id = app.service.overview().folders[0]!.id;
+    await app.service.learnStyle(id);
+    assert.deepEqual(seen.sort(), ['broken.mp4', 'one.mp4', 'two.mov']);
+    const { style, learning } = app.service.overview();
+    assert.equal(learning, null);
+    assert.deepEqual(style, ['Cuts about every 1 s', 'Opens with a fast montage of tiny clips for about 0.7 seconds', 'Videos are about 60 seconds long', 'Upright videos (9:16)']);
+    assert.deepEqual((await new AgentFiles(join(root, 'agents')).loadSettings()).style, style);
+    await app.service.removeNote(style![0]!);
+    assert.equal(app.service.overview().style!.length, 3);
+    await app.service.removeFolder(id);
+    await assert.rejects(app.service.learnStyle(id), /no longer allowed/);
+  });
+
+  it('tells the model that a video was edited before', async () => {
+    let cuts = [1, 30];
+    const script = () => [begin, step('transcribe_media', { mediaIds: ['m1'] }), finish('Done')];
+    const app = await open({ 'raw take': script(), 'old post': script() }, { media: { ...listening, watchAsset: async () => ({ length: 60, watched: 60, cuts, opening: null, upright: true }) } as unknown as AgentServiceOptions['media'] });
+    const told = async (request: string) => {
+      await app.start(request);
+      await app.answer(request, 'once');
+      const { id } = await app.ended(request);
+      return JSON.stringify((await new AgentFiles(join(root, 'agents')).loadTasks()).find((task) => (task as { id: string }).id === id)).includes('m1 is already edited: it changes its picture every 3.0 s');
+    };
+    assert.equal(await told('raw take'), false);
+    cuts = Array.from({ length: 20 }, (_, i) => i * 3 + 1);
+    assert.equal(await told('old post'), true);
+  });
+
   it('asks before what is said goes to the model, and refuses lines that do not exist', async () => {
     const app = await open({ 'listen first': [begin, step('transcribe_media', { mediaIds: ['m1'] }), step('assemble_clips', { lines: ['m1.9'] }), finish('No')] }, { media: listening });
     await app.start('listen first');
     const question = await app.answer('listen first', 'once');
     assert.equal(question.kind, 'send_content');
-    assert.match(question.preview!, /m1\.2 \(5\.0-6\.0\) Save data\./);
+    assert.match(question.preview!, /m1\.2 \(5\.0-6\.0, 1\.0 s\) Save data\./);
     const task = await app.ended('listen first');
     assert.match(task.steps[1]!.note!, /no spoken line "m1\.9"/);
   });
@@ -451,7 +641,7 @@ describe('agent settings on disk', () => {
     assert.deepEqual(parsed.folders, [good]);
     assert.deepEqual(parsed.rules, [{ grantId: 'g', kind: 'write_new' }]);
     assert.deepEqual(parsed.caps, DEFAULT_CAPS);
-    assert.deepEqual(parseSettings('garbage'), { folders: [], rules: [], caps: DEFAULT_CAPS });
+    assert.deepEqual(parseSettings('garbage'), { folders: [], rules: [], caps: DEFAULT_CAPS, notes: [], style: [] });
   });
 
   it('forgets a saved folder that is a protected place', async () => {

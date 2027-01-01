@@ -55,3 +55,13 @@ reason = "effect, inside Prisma's command line tool. It reads only our own setti
 id = "GHSA-rr9w-vmjp-9cg9"
 ignoreUntil = 2027-03-31
 reason = "Pillow has no fixed version yet. The hole needs ImageMath, which the AI worker does not use."
+
+[[IgnoredVulns]]
+id = "GHSA-ph72-6qx5-m2gq"
+ignoreUntil = 2027-03-31
+reason = "glob, a development tool with no fix in the versions our build tools accept. Only our own file patterns reach it."
+
+[[IgnoredVulns]]
+id = "GHSA-w4g8-mp59-hhc3"
+ignoreUntil = 2027-03-31
+reason = "glob, a development tool with no fix in the versions our build tools accept. Only our own file patterns reach it."

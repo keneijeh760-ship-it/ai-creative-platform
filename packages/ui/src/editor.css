@@ -1682,6 +1682,17 @@ kbd {
   gap: 12px;
   color: var(--text-muted);
 }
+.as-folder {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+.as-folder strong {
+  color: var(--text);
+}
 .as-empty ul {
   margin: 0;
   padding: 0;
@@ -2979,4 +2990,80 @@ button.as-chip:hover {
 .ed-crop-box > [data-handle='top-right'],
 .ed-crop-box > [data-handle='left-bottom'] {
   cursor: nesw-resize;
+}
+
+/* Simple view, folded settings */
+.ed-section > header {
+  gap: 8px;
+}
+.ed-section > header h4 {
+  flex: 1;
+  min-width: 0;
+}
+.ed-section.is-folded {
+  padding-top: 0;
+}
+.ed-section.is-folded + .ed-section.is-folded {
+  margin-top: -8px;
+}
+.ed-fold {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ed-fold > svg {
+  flex: none;
+  color: var(--text-muted);
+}
+.ed-section.is-folded .ed-fold {
+  color: var(--text-muted);
+}
+.ed-fold:hover {
+  color: var(--text);
+}
+.ed-section-note {
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.ed-section-note.is-used {
+  color: var(--accent);
+}
+.ed-fieldset:empty {
+  display: none;
+}
+.ed-inspector-body:focus {
+  outline: none;
+}
+.ed-more-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.ed-more-tools {
+  white-space: nowrap;
+}
+.ed-view-switch {
+  white-space: nowrap;
+}
+.ed-viewer-head h2 {
+  padding-left: 12px;
+  font-size: 12px;
+}
+.ed-app.is-simple .add-clip {
+  opacity: 1;
+}
+.ed-monitor:last-child {
+  margin-bottom: 12px;
 }

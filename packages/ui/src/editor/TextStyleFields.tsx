@@ -2,6 +2,7 @@ import type { TextStyle } from '@acp/contracts';
 import { type CSSProperties, useEffect, useId, useRef } from 'react';
 import { canCutOut,captionLayout, type CaptionStyle, drawnLook, TEXT_ANIMATIONS, textFont } from '../../../media-local/src/frame-layout';
 import { loadCaptionFonts } from '../captionFonts';
+import { FreeFonts } from '../project/FreeFonts';
 import { useBrandColors, useBrandFonts } from '../project/useStyle';
 import { SliderField } from './Inspector';
 import { SWATCHES } from './textPresets';
@@ -123,6 +124,7 @@ export function TextStyleFields({
           </button>
         ))}
       </div>
+      <FreeFonts onPick={(font) => setNow({ font })} />
       <SliderField label="Size" unit="%" min={40} max={400} step={5} value={Math.round((style.size ?? 1) * 100)} origin={100} onPreview={(value) => set({ size: value / 100 })} onCommit={onCommit} />
       {style.cutout ? null : <ColorField label="Text color" value={layout.color} onPreview={(color) => set({ color })} onCommit={onCommit} />}
       {plain ? (

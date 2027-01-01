@@ -145,9 +145,9 @@ function applyEditAction(
     case 'SetSpeed':
       return applySpeed(content, action);
     case 'InsertOnTop': {
-      const { assetId, start, inPoint, outPoint, layout, crop } = action;
+      const { assetId, start, inPoint, outPoint, layout, crop, silent } = action;
       const added = applyAddClip(content, { assetId, trackKind: 'VIDEO', trackRole: 'BROLL', start, inPoint, outPoint }, createId);
-      return applySetClipEffects(added.content, { clipId: added.clipId, effects: { layout, ...(crop ? { crop } : {}) } }).content;
+      return applySetClipEffects(added.content, { clipId: added.clipId, effects: { layout, ...(crop ? { crop } : {}), ...(silent ? { audio: { gainDb: -40 } } : {}) } }).content;
     }
     case 'AddText': {
       const { type: _type, ...title } = action;
@@ -180,7 +180,7 @@ function applyEffectsPatch(content: LocalProjectContent, { clipId, effects }: Ac
 }
 
 /** Puts a sound of the app on a sound effects or music track that is free at that time, or on a new one. */
-function applyAddSound(content: LocalProjectContent, action: Action<'AddSound'>, createId: () => string): LocalProjectContent {
+export function applyAddSound(content: LocalProjectContent, action: Omit<Action<'AddSound'>, 'type'>, createId: () => string, gainDb?: number): LocalProjectContent {
   const sound = soundEffect(action.soundId);
   if (!sound) throw new LocalProjectError('That sound is not in this version.', 'INVALID_INPUT');
   let next = content;
@@ -204,7 +204,7 @@ function applyAddSound(content: LocalProjectContent, action: Action<'AddSound'>,
         }),
       );
   if (!free(next)) next = applyAddTrack(next, { kind: 'AUDIO', role: 'SFX', name: 'Sound effects' }, createId).content;
-  return applyAddClip(next, { assetId, trackKind: 'AUDIO', trackId: free(next)!.id, start: action.start }, createId).content;
+  return applyAddClip(next, { assetId, trackKind: 'AUDIO', trackId: free(next)!.id, start: action.start, ...(gainDb === undefined ? {} : { effects: { audio: { gainDb } } }) }, createId).content;
 }
 
 function applyMove(content: LocalProjectContent, clipId: string, start: RationalTime): LocalProjectContent {

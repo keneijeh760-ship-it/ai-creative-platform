@@ -15,11 +15,12 @@ import {
   type RunControl,
   Scheduler,
 } from '@acp/agent-runtime';
+import { describeOwnStyle, type WatchedVideo } from '@acp/media-local';
 import type { AgentActionKind, AgentDecision, AgentOverview, AgentTaskInput, AgentTaskStatus, AgentTaskView } from '@acp/ui';
 import { userFacingError } from '../ipc-validation';
-import { type AgentFiles, type AgentSettings } from './agent-files';
+import { type AgentFiles, type AgentSettings, MAX_NOTES } from './agent-files';
 import type { FolderAccess, FolderGrant } from './folder-access';
-import { AGENT_SYSTEM, createTools, type ToolDeps, verifyEffects } from './tools';
+import { AGENT_SYSTEM, createTools, timelineProblems, type ToolDeps, verifyEffects } from './tools';
 
 const USER_ID = 'local';
 const MAX_OPEN_TASKS = 10;
@@ -40,6 +41,8 @@ interface AgentTask {
   /** Full auto: the user wants no questions. */
   withoutAsking?: boolean;
   createdAt: string;
+  /** What was wrong with the timeline before the task. The user may want it like that, so it is not reported. */
+  problemsBefore?: string[];
   state: AgentState;
 }
 
@@ -53,6 +56,8 @@ export interface AgentServiceOptions {
   media: ToolDeps['media'];
   content: ToolDeps['content'];
   addSound?(projectId: string, soundId: string): Promise<{ id: string }>;
+  /** Measures one finished video on this computer. Null when it is none. */
+  watchVideo?(path: string, signal: AbortSignal): Promise<WatchedVideo | null>;
   /** Set when the model runs on this computer. */
   onThisComputer?: boolean;
   /** Says why AI cannot be used now, for example because the plan ended. Undefined leaves it to the model client. */
@@ -67,6 +72,9 @@ function isTask(value: unknown): value is AgentTask {
   return Boolean(task) && task!.version === 1 && typeof task!.id === 'string' && Array.isArray(task!.state?.messages) && Array.isArray(task!.state.records) && Array.isArray(task!.folderIds);
 }
 
+/** The newest ones. Each takes some seconds to watch. */
+const MOST_WATCHED = 12;
+
 const isOpen = (status: AgentTaskStatus): boolean => status === 'queued' || status === 'running' || status === 'waiting';
 
 /** Runs agents in the main process and answers the Agents window. The window can only send ids and choices back. */
@@ -80,6 +88,11 @@ export class AgentService {
   private closed = false;
   private folders: FolderGrant[];
   private rules: FolderRule[];
+  private notes: string[];
+  private style: string[];
+  /** How far watching the user's videos is, or null. */
+  private learning: { done: number; of: number } | null = null;
+  private readonly stopLearning = new AbortController();
   private readonly caps: BudgetCaps;
 
   constructor(private readonly options: AgentServiceOptions) {
@@ -94,6 +107,8 @@ export class AgentService {
     });
     this.rules = settings.rules.filter((rule) => this.folders.some((folder) => folder.id === rule.grantId));
     this.caps = settings.caps;
+    this.notes = settings.notes ?? [];
+    this.style = settings.style ?? [];
     this.approvals = new Approvals(this.rules, {
       onChange: () => this.changed(),
       onLog: (entry) => this.log({ type: 'approval', ...entry }),
@@ -145,6 +160,9 @@ export class AgentService {
       })),
       tasks: [...this.tasks.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((task) => this.view(task)),
       changes: { ...this.changes },
+      notes: [...this.notes],
+      style: [...this.style],
+      learning: this.learning && { ...this.learning },
     };
   }
 
@@ -197,7 +215,7 @@ export class AgentService {
   }
 
   private saveSettings(): Promise<void> {
-    return this.options.files.saveSettings({ folders: this.folders, rules: this.rules, caps: this.caps });
+    return this.options.files.saveSettings({ folders: this.folders, rules: this.rules, caps: this.caps, notes: this.notes, style: this.style });
   }
 
   async start(input: AgentTaskInput): Promise<void> {
@@ -259,17 +277,22 @@ export class AgentService {
     const deps: ToolDeps = {
       projectId: task.projectId,
       media,
+      // A model on this computer cannot read pictures.
+      sees: !this.options.onThisComputer,
       content,
       access,
       folders,
       writers: this.writers,
       ...(addSound ? { addSound: (soundId: string) => addSound(task.projectId, soundId) } : {}),
       receiver: this.receiver(),
+      instruction: task.state.instruction,
+      addNote: (note) => this.addNote(note),
       onProjectChange: () => {
         this.changes[task.projectId] = (this.changes[task.projectId] ?? 0) + 1;
         this.changed();
       },
     };
+    task.problemsBefore ??= (await timelineProblems(deps, control.signal).catch(() => [])).map(({ id }) => id);
     const logged = new Map<string, string>();
     await runAgent({
       taskId: task.id,
@@ -278,7 +301,7 @@ export class AgentService {
       state: task.state,
       model,
       models,
-      system: AGENT_SYSTEM,
+      system: this.system(),
       limits: this.options.limits,
       tools: createTools(deps),
       signal: control.signal,
@@ -303,7 +326,12 @@ export class AgentService {
         await files.saveTask(task, durable);
         this.changed();
       },
-      verify: (effects) => verifyEffects(effects, { projectId: task.projectId, content, access, folders }),
+      verify: async (effects) => {
+        const checks = await verifyEffects(effects, { projectId: task.projectId, content, access, folders });
+        if (!effects.some((effect) => effect.tool !== 'import_media' && (effect.proof as { type?: string }).type === 'timeline')) return checks;
+        const problems = (await timelineProblems(deps, control.signal).catch(() => [])).filter(({ id }) => !task.problemsBefore!.includes(id));
+        return [...checks, { label: 'Finished video', ok: problems.length === 0, note: problems.map(({ text }) => text).join('. ') || 'No black bars, holes or dark ending.' }];
+      },
     });
   }
 
@@ -364,6 +392,63 @@ export class AgentService {
     this.changed();
   }
 
+  private system(): string {
+    const list = (lines: string[]) => lines.map((line) => `- ${line}`).join('\n');
+    return [
+      AGENT_SYSTEM,
+      ...(this.notes.length > 0 ? [`What the user wants in every video, in their own words. It goes before TASTE and recipes, and after what they ask for now:\n${list(this.notes)}`] : []),
+      ...(this.style.length > 0 ? [`Measured in finished videos that the user chose as their style. Use it for pace, opening and length when they leave that open. It goes before TASTE and recipes, and after their own words:\n${list(this.style)}`] : []),
+    ].join('\n');
+  }
+
+  private async addNote(note: string): Promise<void> {
+    this.notes = [...this.notes.filter((item) => item.toLowerCase() !== note.toLowerCase()), note].slice(-MAX_NOTES);
+    await this.saveSettings();
+    this.changed();
+  }
+
+  /** Looks at the newest videos of an allowed folder. Only the lines it ends with are kept, and nothing leaves this computer. */
+  async learnStyle(folderId: string): Promise<void> {
+    const { access, watchVideo } = this.options;
+    const folder = this.folders.find((item) => item.id === folderId);
+    if (!folder || !watchVideo) throw new Error('That folder is no longer allowed.');
+    if (this.learning) throw new Error('Your videos are already being watched.');
+    const { signal } = this.stopLearning;
+    this.learning = { done: 0, of: 0 };
+    this.changed();
+    try {
+      const { entries } = await access.list(folder, '');
+      const files = entries.filter((entry) => entry.kind === 'file' && /\.(mp4|mov|m4v|webm|mkv)$/i.test(entry.name)).slice(0, MOST_WATCHED);
+      if (files.length === 0) throw new Error(`There are no videos directly in ${folder.name}.`);
+      this.learning.of = files.length;
+      const watched: WatchedVideo[] = [];
+      for (const file of files) {
+        this.changed();
+        // One file that cannot be read does not stop the others.
+        const video = await access.mediaPath(folder, file.name).then((path) => watchVideo(path, signal)).catch(() => null);
+        signal.throwIfAborted();
+        if (!this.folders.includes(folder)) throw new Error('That folder is no longer allowed.');
+        if (video) watched.push(video);
+        this.learning.done += 1;
+      }
+      const style = describeOwnStyle(watched);
+      if (style.length === 0) throw new Error(`No edited videos were found in ${folder.name}. Choose a folder with finished videos, not raw recordings.`);
+      this.style = style;
+      await this.saveSettings();
+      this.log({ type: 'style learned', videos: watched.length });
+    } finally {
+      this.learning = null;
+      this.changed();
+    }
+  }
+
+  async removeNote(note: string): Promise<void> {
+    this.notes = this.notes.filter((item) => item !== note);
+    this.style = this.style.filter((item) => item !== note);
+    await this.saveSettings();
+    this.changed();
+  }
+
   async removeRule(folderId: string, kind: AgentActionKind): Promise<void> {
     await this.approvals.removeRule(folderId, kind);
     this.changed();
@@ -381,6 +466,7 @@ export class AgentService {
   shutdown(): void {
     this.closed = true;
     if (this.notifyTimer) clearTimeout(this.notifyTimer);
+    this.stopLearning.abort();
     void this.scheduler.stopAll('paused');
   }
 

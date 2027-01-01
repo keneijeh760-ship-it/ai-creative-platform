@@ -9,11 +9,17 @@ import { ownFonts } from '../../../../packages/media-local/src/text-fonts';
 import { ownFontFile } from '../../../../packages/ui/src/captionFonts';
 import { planRender } from '../engine/render-plan';
 import type { FrameRequest } from '../../../../packages/ui/src/project/types';
+import { STUCK } from '../engine/stall';
 import { openFolder, readStored, removeStored } from '../engine/storage';
 import { exportName, saveFile } from './files';
 import type { MediaStore } from './media-store';
 
 const FOLDER = 'exports';
+/** The second is for a second try, because the browser can still hold the file of the first. */
+const fileNames = (id: string) => [id, `${id}-again`] as const;
+const discard = async (id: string) => {
+  for (const name of fileNames(id)) await removeStored(FOLDER, name).catch(() => undefined);
+};
 const STALE_MS = 24 * 60 * 60 * 1000;
 
 interface Job {
@@ -50,7 +56,7 @@ export class Exporter {
     void this.run(job, forExport(composition, options), assets).then(
       () => Object.assign(job.view, { status: 'SUCCEEDED', progress: 100 }),
       async (error: unknown) => {
-        await removeStored(FOLDER, id).catch(() => undefined);
+        await discard(id);
         const cancelled = error instanceof Error && error.message === CANCELLED;
         Object.assign(job.view, {
           status: cancelled ? 'CANCELLED' : 'FAILED',
@@ -115,11 +121,21 @@ export class Exporter {
     const { plan, files } = await this.prepare(composition, assets);
     if (job.options.kind === 'SOUND' && plan.sounds.length === 0) throw new Error('There is no sound in this timeline to export.');
     const { signal } = job.controller;
-    await runTask(
-      { type: 'render', plan, files, options: job.options, target: { folder: FOLDER, name: job.view.id } },
-      { signal, onProgress: (percent) => (job.view.progress = Math.min(99, percent)) },
-    );
-    const stored = await readStored(FOLDER, job.view.id);
+    const [first, second] = fileNames(job.view.id);
+    const renderTo = async (name: string) => {
+      await runTask(
+        { type: 'render', plan, files, options: job.options, target: { folder: FOLDER, name } },
+        { signal, onProgress: (percent) => (job.view.progress = Math.min(99, percent)) },
+      );
+      return readStored(FOLDER, name);
+    };
+    const stored = await renderTo(first).catch((error: unknown) => {
+      if (!(error instanceof Error && error.message.startsWith(STUCK))) throw error;
+      // A new worker has new decoders and encoders.
+      console.warn(`${error.message} Trying once more.`);
+      job.view.progress = 0;
+      return renderTo(second);
+    });
     if (!stored) throw new Error('The browser removed the finished export. Free some disk space and try again.');
     job.file = new File([stored], job.name, { type: job.options.kind === 'SOUND' ? 'audio/mp4' : 'video/mp4' });
     job.view.previewUrl = URL.createObjectURL(job.file);
@@ -129,7 +145,7 @@ export class Exporter {
     for (const [id, job] of this.jobs) {
       if (job.view.previewUrl) URL.revokeObjectURL(job.view.previewUrl);
       this.jobs.delete(id);
-      await removeStored(FOLDER, id).catch(() => undefined);
+      await discard(id);
     }
   }
 

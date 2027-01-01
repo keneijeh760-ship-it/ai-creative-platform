@@ -26,6 +26,13 @@ export async function launchApp(
     env: { ...process.env, ACP_USER_DATA_DIR: userDataDir, ACP_API_URL: API_URL, ACP_RENDERER_URL: '', ...options.env },
   });
   const page = await app.firstWindow();
+  // The tests press every tool, so they use the full view with all settings open and the unfinished features shown.
+  const showEverything = () => {
+    for (const [key, value] of [['clipaide.editor-view', 'full'], ['clipaide.sections-open', 'yes'], ['clipaide.show-unfinished', 'yes']] as const)
+      if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
+  };
+  await page.addInitScript(showEverything);
+  await page.evaluate(showEverything);
   return { app, page };
 }
 
@@ -204,7 +211,7 @@ export async function exportTimeline(app: ElectronApplication, page: Page, proje
         job = (await bridge(page, 'getLocalRenderJob', job.id)) ?? job;
         return job.status;
       },
-      { timeout: 90_000 },
+      { timeout: Number(process.env.ACP_E2E_EXPORT_MS ?? 90_000) },
     )
     .not.toBe('RUNNING');
   expect(job.error).toBeNull();

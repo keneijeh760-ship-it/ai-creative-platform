@@ -1,11 +1,13 @@
 import { type ClipEffects, type ClipView, clipSpeed, type CopiedClip, LocalCut, rationalSeconds, type RationalTime, rationalToSeconds, type TrackView } from '@acp/contracts';
 import { backgroundFile } from '@acp/media-local';
-import { DETACHED_PICTURE_GAIN_DB } from './local-edit-batch';
+import { applyAddSound, DETACHED_PICTURE_GAIN_DB } from './local-edit-batch';
+import { applyFirstCut } from './local-first-cut';
+import { applySetFrame } from './local-frame-shape';
 import { applyMoveClip, applyRemoveClip, applySplitClip, type LocalLinkGroup, type LocalProjectContent } from './local-project-content';
 import { LocalProjectError } from './local-projects';
 import { ZERO, addRational, compareRational, subtractRational, toSourceTime, toTimelineTime } from './local-rational';
 import { applyRemoveTimes } from './local-speech-cuts';
-import { applyAddTrack, applyLinkedMove, assertSourceBounds, compactEffects, findClip, replaceClipInContent, sourceEndOf, splitTimed, withLinks, withMarkers, withTitles } from './local-timeline-ops';
+import { applyAddTrack, applyLinkedMove, applySetClipEffects, assertSourceBounds, compactEffects, findClip, replaceClipInContent, sourceEndOf, splitTimed, withLinks, withMarkers, withTitles } from './local-timeline-ops';
 
 /** Clips closer than this touch: times from the editor are rounded to its own small steps. */
 const TOUCH = 0.001;
@@ -46,6 +48,12 @@ export function applyCut(content: LocalProjectContent, cut: LocalCut, createId: 
       return group(content, cut.clipIds, cut.name, createId);
     case 'RemoveTimes':
       return applyRemoveTimes(content, cut, createId);
+    case 'FirstCut':
+      return applyFirstCut(content, cut, createId, (now, clipId, times) => splitAt(now, clipId, times, createId));
+    case 'Recap':
+      return recap(content, cut, createId);
+    case 'Style':
+      return dress(content, cut, createId);
     case 'Move':
       return cut.moves.reduce((now, move) => (move.start.numerator < 0 ? refuse('Invalid timeline position') : applyLinkedMove(now, move, applyMoveClip).content), content);
   }
@@ -226,6 +234,44 @@ function place(content: LocalProjectContent, copies: CopiedClip[], createId: () 
   }
   const added: LocalLinkGroup[] = [...linkIds.values()].filter((ids) => ids.length > 1).map((ids) => ({ id: createId(), clipIds: ids }));
   return tidyGroups(withLinks(next, next.composition.tracks, [...next.linkGroups, ...added]));
+}
+
+const FLASH = { id: 'dip_white', seconds: 0.1 };
+
+function recap(content: LocalProjectContent, cut: Extract<LocalCut, { type: 'Recap' }>, createId: () => string): LocalProjectContent {
+  const on = (role: TrackView['role']) => content.composition.tracks.find((track) => track.role === role) ?? refuse('This project has no main tracks.');
+  const [picture, sound] = [on('PRIMARY_VIDEO'), on('PRIMARY_AUDIO')];
+  if (picture.clips.length > 0 || sound.clips.length > 0) refuse('The timeline is not empty.');
+  const framed = cut.shape ? { ...content, composition: applySetFrame(content, { baseRevision: content.revision, shape: cut.shape }).composition } : content;
+  const still = new Set(content.assets.filter((asset) => asset.kind === 'IMAGE').map((asset) => asset.id));
+  const copy = (track: TrackView, piece: { assetId: string; start: RationalTime; inPoint: RationalTime; duration: RationalTime }, effects: ClipEffects | null): CopiedClip => ({
+    trackId: track.id,
+    trackKind: track.kind,
+    assetId: piece.assetId,
+    start: piece.start,
+    duration: piece.duration,
+    inPoint: piece.inPoint,
+    outPoint: still.has(piece.assetId) ? null : addRational(piece.inPoint, piece.duration),
+    label: content.assets.find((asset) => asset.id === piece.assetId)?.fileName ?? null,
+    effects,
+  });
+  const clips = cut.pieces.map((piece) =>
+    copy(picture, piece, piece.silent || piece.flash ? { ...(piece.silent ? { audio: { gainDb: DETACHED_PICTURE_GAIN_DB } } : {}), ...(piece.flash ? { transitionIn: FLASH } : {}) } : null),
+  );
+  if (cut.voice) clips.push(copy(sound, { assetId: cut.voice.assetId, start: ZERO, inPoint: ZERO, duration: cut.voice.duration }, null));
+  const built = place(framed, clips, createId);
+  return cut.titles.length > 0 ? withTitles(built, [...(built.composition.titles ?? []), ...cut.titles]) : built;
+}
+
+function dress(content: LocalProjectContent, cut: Extract<LocalCut, { type: 'Style' }>, createId: () => string): LocalProjectContent {
+  const framed = cut.shape ? { ...content, composition: applySetFrame(content, { baseRevision: content.revision, shape: cut.shape }).composition } : content;
+  let next = cut.splits.reduce((now, { clipId, times }) => splitAt(now, clipId, times, createId), framed);
+  for (const { at, ...added } of cut.pieces) {
+    const clip = next.composition.tracks.find((track) => track.id === cut.trackId)?.clips.find((item) => compareRational(item.start, at) <= 0 && compareRational(endTime(item), at) > 0);
+    if (!clip) return refuse('The timeline changed at the same time. Try that again.');
+    next = applySetClipEffects(next, { clipId: clip.id, effects: compactEffects({ ...clip.effects, ...added }) }).content;
+  }
+  return cut.sounds.reduce((now, { gainDb, ...sound }) => applyAddSound(now, sound, createId, gainDb), next);
 }
 
 function paste(content: LocalProjectContent, clips: CopiedClip[], at: RationalTime, createId: () => string): LocalProjectContent {

@@ -80,6 +80,7 @@ describe('what is said', () => {
     expect(rounded.slice(0, 3)).toEqual([['Um,', 100, 130], ["we're", 130, 160], ['here.', 160, 200]]);
     expect(rounded[3]!.slice(0, 2)).toEqual(['Next', 400]);
     expect(wordTimeOptions('C:/x/ggml-base.en.bin')).toContain('base.en');
+    expect(wordTimeOptions('C:/x/ggml-small.en-q5_1.bin')).toContain('small.en');
     expect(wordTimeOptions('C:/x/other.bin')).toEqual([]);
   });
 });
