@@ -44,11 +44,11 @@ describe('effects in one batch', () => {
     const before = (await store.open(PROJECT)).composition;
     const done = await batch(
       { type: 'AddText', text: 'Hello', startSeconds: 1, durationSeconds: 2 },
-      { type: 'InsertOnTop', assetId: VIDEO, start: at(2), inPoint: at(0), outPoint: at(3), layout: { x: 0.75, y: 0.25, scale: 0.4 } },
+      { type: 'InsertOnTop', assetId: VIDEO, start: at(2), inPoint: at(0), outPoint: at(3), layout: { x: 0.75, y: 0.25, scale: 0.4 }, silent: true },
       { type: 'AddSound', soundId: 'pop', start: at(1) },
     );
     assert.equal(done.composition.titles?.[0]?.text, 'Hello');
-    assert.deepEqual(done.composition.tracks.find((track) => track.role === 'BROLL')!.clips[0]!.effects, { layout: { x: 0.75, y: 0.25, scale: 0.4 } });
+    assert.deepEqual(done.composition.tracks.find((track) => track.role === 'BROLL')!.clips[0]!.effects, { layout: { x: 0.75, y: 0.25, scale: 0.4 }, audio: { gainDb: -40 } });
     const sound = done.composition.tracks.find((track) => track.clips.some((clip) => clip.assetId === SOUND))!;
     assert.equal(sound.kind, 'AUDIO');
     assert.notEqual(sound.role, 'PRIMARY_AUDIO');

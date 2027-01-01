@@ -21,6 +21,8 @@ export interface FolderEntry {
   name: string;
   kind: 'file' | 'folder';
   sizeBytes: number;
+  /** When the file was last changed. 0 for a folder. */
+  changedMs: number;
 }
 
 export interface TextFile {
@@ -143,19 +145,22 @@ export class FolderAccess {
   async list(grant: FolderGrant, relative: string): Promise<{ entries: FolderEntry[]; hidden: number; more: number }> {
     const { path, stat } = await this.locate(grant, relative);
     if (!stat?.isDirectory()) throw new ToolRefusal(`${JSON.stringify(relative || '.')} is not a folder in ${grant.name}.`);
-    const entries: FolderEntry[] = [];
-    let hidden = 0;
-    let more = 0;
-    for (const entry of (await fs.readdir(path, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-      if (isProtectedName(entry.name) || !(entry.isFile() || entry.isDirectory())) hidden += 1;
-      else if (entries.length >= MAX_LISTED) more += 1;
-      else {
-        const size = entry.isFile() ? await fs.lstat(join(path, entry.name)).then((item) => item.size, () => 0) : 0;
-        entries.push({ name: entry.name, kind: entry.isFile() ? 'file' : 'folder', sizeBytes: size });
-      }
-    }
+    const inside = await fs.readdir(path, { withFileTypes: true });
+    const shown = inside.filter((entry) => !isProtectedName(entry.name) && (entry.isFile() || entry.isDirectory()));
+    const all: FolderEntry[] = [];
+    for (let i = 0; i < shown.length; i += 200)
+      all.push(
+        ...(await Promise.all(
+          shown.slice(i, i + 200).map(async (entry): Promise<FolderEntry> => {
+            const file = entry.isFile() ? await fs.lstat(join(path, entry.name)).catch(() => null) : null;
+            return { name: entry.name, kind: entry.isFile() ? 'file' : 'folder', sizeBytes: file?.size ?? 0, changedMs: file?.mtimeMs ?? 0 };
+          }),
+        )),
+      );
+    // Folders first, then the newest file first, so that "my latest video" is never among the ones left out.
+    all.sort((a, b) => Number(a.kind === 'file') - Number(b.kind === 'file') || b.changedMs - a.changedMs || a.name.localeCompare(b.name));
     await this.locate(grant, relative);
-    return { entries, hidden, more };
+    return { entries: all.slice(0, MAX_LISTED), hidden: inside.length - shown.length, more: Math.max(0, all.length - MAX_LISTED) };
   }
 
   /** Looks at names only. File contents are read one at a time, each with its own permission. */

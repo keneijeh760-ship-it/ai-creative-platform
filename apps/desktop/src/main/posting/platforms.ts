@@ -50,6 +50,8 @@ export interface Network {
   pollMs: number;
 }
 
+// Answers of the platforms. Every value that is used is checked or turned into text or a number first.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = Record<string, any>;
 const MB = 1024 * 1024;
 const busy = 'could not be reached or has a problem at the moment. Try again in a few minutes.';

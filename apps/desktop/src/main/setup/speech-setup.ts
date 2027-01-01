@@ -26,12 +26,12 @@ export const SPEECH_PROGRAM: SpeechFile = {
   sha256: 'f9ec6c52a2e949b62ab51fa21d0d497958f9e41c3010c157c4e42932d5316f3c',
 };
 export const SPEECH_MODEL: SpeechFile = {
-  name: 'ggml-base.en.bin',
-  purpose: 'Whisper base model for English, by OpenAI',
+  name: 'ggml-small.en-q5_1.bin',
+  purpose: 'Whisper small model for English, by OpenAI',
   license: 'MIT',
-  url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en.bin',
-  sizeBytes: 147_964_211,
-  sha256: 'a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002',
+  url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.en-q5_1.bin',
+  sizeBytes: 190_098_681,
+  sha256: 'bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30',
 };
 
 /** STATUS_DLL_NOT_FOUND: the program needs a library that Windows does not have. */

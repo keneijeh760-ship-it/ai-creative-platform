@@ -11,6 +11,7 @@ export const PROJECT_IPC = {
   changeStyle: 'acp:projects:change-style',
   logo: 'acp:projects:logo',
   font: 'acp:projects:font',
+  freeFont: 'acp:projects:free-font',
   placeLogo: 'acp:projects:place-logo',
 } as const;
 

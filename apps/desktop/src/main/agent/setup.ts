@@ -23,9 +23,9 @@ import {
   type ScriptedTurn,
   ServerModelClient,
 } from '@acp/agent-runtime';
-import type { PreparedFrame } from '@acp/media-local';
+import { type PreparedFrame, watchVideo } from '@acp/media-local';
 import { app, type BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, nativeImage, shell } from 'electron';
-import { AGENT_IPC, parseDecision, parseId, parseKind, parseOneOf, parseTaskInput } from '../../shared/agent-ipc';
+import { AGENT_IPC, parseDecision, parseId, parseKind, parseNote, parseOneOf, parseTaskInput } from '../../shared/agent-ipc';
 import { userFacingError } from '../ipc-validation';
 import type { LicenceService } from '../licence/licence-service';
 import type { LocalMediaStore } from '../local-media';
@@ -145,7 +145,7 @@ export async function createAgentService(options: {
     settings,
     access: new FolderAccess({ protectedRoots: protectedRoots(userData), trash: (path) => shell.trashItem(path), inUse: (path) => media.usesFile(path) }),
     model: scripted ? budgeted(scripted) : local ? budgeted(new OllamaModelClient({ baseURL: process.env.ACP_AGENT_OLLAMA_URL?.trim() || undefined, contextTokens: 4_096 })) : real,
-    models: scripted ? { small: SCRIPTED_MODEL } : local ? { small: local } : DEFAULT_MODELS,
+    models: scripted ? { small: SCRIPTED_MODEL } : local ? { small: local } : { ...DEFAULT_MODELS, ...(process.env.ACP_AGENT_MODEL?.trim() ? { small: process.env.ACP_AGENT_MODEL.trim() } : {}) },
     onThisComputer: Boolean(local),
     aiProblem: scripted || local || !aiServerUrl ? undefined : () => (licence.keyForAi() || !providerKeyPresent() ? licence.view().problem : null),
     // A model on an ordinary computer needs minutes for a long answer, and its memory is small.
@@ -153,10 +153,11 @@ export async function createAgentService(options: {
     media,
     content,
     addSound,
+    watchVideo,
     dialogs: {
       pickFolder: () =>
         ask(async (parent) => {
-          const settings = { title: 'Choose a folder the assistant may use', buttonLabel: 'Allow this folder', properties: ['openDirectory' as const] };
+          const settings = { title: 'Choose a folder the assistant may use', buttonLabel: 'Allow this folder', defaultPath: app.getPath('videos'), properties: ['openDirectory' as const] };
           const result = parent ? await dialog.showOpenDialog(parent, settings) : await dialog.showOpenDialog(settings);
           return result.canceled ? null : (result.filePaths[0] ?? null);
         }),
@@ -204,5 +205,7 @@ export function registerAgentIpc(service: AgentService, assertTrustedSender: (ev
   handle(AGENT_IPC.addFolder, () => service.addFolder());
   handle(AGENT_IPC.setFolderAccess, (id, access) => service.setFolderAccess(parseId(id), parseOneOf(access, ['read', 'write'])));
   handle(AGENT_IPC.removeFolder, (id) => service.removeFolder(parseId(id)));
+  handle(AGENT_IPC.removeNote, (note) => service.removeNote(parseNote(note)));
+  handle(AGENT_IPC.learnStyle, (id) => service.learnStyle(parseId(id)));
   handle(AGENT_IPC.removeRule, (id, kind) => service.removeRule(parseId(id), parseKind(kind)));
 }

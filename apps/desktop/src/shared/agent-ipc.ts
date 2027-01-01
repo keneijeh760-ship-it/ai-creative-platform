@@ -9,6 +9,8 @@ export const AGENT_IPC = {
   setFolderAccess: 'acp:agents:set-folder-access',
   removeFolder: 'acp:agents:remove-folder',
   removeRule: 'acp:agents:remove-rule',
+  removeNote: 'acp:agents:remove-note',
+  learnStyle: 'acp:agents:learn-style',
   changed: 'acp:agents:changed',
 } as const;
 
@@ -27,6 +29,7 @@ export function parseId(value: unknown): string {
 export function parseOneOf<T extends string>(value: unknown, options: readonly T[]): T {
   return options.find((option) => option === value) ?? invalid();
 }
+export const parseNote = (value: unknown): string => (typeof value === 'string' && value.length > 0 && value.length <= 200 ? value : invalid());
 export const parseDecision = (value: unknown): AgentDecision => parseOneOf(value, ['once', 'task', 'folder', 'deny']);
 export const parseKind = (value: unknown): AgentActionKind => parseOneOf(value, KINDS);
 
