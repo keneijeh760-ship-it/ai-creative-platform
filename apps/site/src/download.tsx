@@ -51,7 +51,7 @@ export const download: Page = {
                   `${release.sizeMb} MB for the download, and more free space for the installed app and your exports`,
                   'A window at least 960 pixels wide',
                   'Internet for the download and for the assistant. Editing and export work without it.',
-                  'About 200 MB more the first time you make captions, for the part that understands speech',
+                  'About 200 MB more before your first edit, for the part that understands speech',
                 ]}
               />
               <p>We have tested on one laptop with 14 GB of memory. We do not yet know how well it runs with 8 GB or less.</p>

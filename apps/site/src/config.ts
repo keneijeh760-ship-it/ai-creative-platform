@@ -47,10 +47,10 @@ export const site: Site = {
 
   /** Set once an installer that needs nothing else has been built, tested on a clean computer and uploaded. */
   windows: {
-    version: '0.2.1',
-    installerUrl: 'https://github.com/keneijeh760-ship-it/ai-creative-platform/releases/download/beta-0.2.1/ClipAide-Setup-0.2.1-x64.exe',
+    version: '0.2.2',
+    installerUrl: 'https://github.com/keneijeh760-ship-it/ai-creative-platform/releases/download/beta-0.2.2/ClipAide-Setup-0.2.2-x64.exe',
     sizeMb: 242,
-    sha256: '904c7b544ff94b0ccc6cb919246c30fb5f699934e48ef0d8982a03ed595fc6b8',
+    sha256: 'f79f32688bbd8ef6c3f1b8f820011251e0c7c57f034d6c2ba2b3697322787622',
     signed: false,
   },
 
