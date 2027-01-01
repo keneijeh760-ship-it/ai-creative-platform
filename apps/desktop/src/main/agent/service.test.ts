@@ -292,12 +292,12 @@ describe('agent service', () => {
     const more = Array.from({ length: 12 }, (_, i) => ({ id: `cccccccc-cccc-4ccc-8ccc-cccccccccc${String(i + 10)}`, kind: 'VIDEO' as const, fileName: `IMG_${i + 1}.mp4`, mimeType: 'video/mp4', sha256: `s${i}`, durationSeconds: 3, width: 1080, height: 1920 }));
     await content.recordImportedAssets(PROJECT, [...more, { id: VOICE, kind: 'AUDIO', fileName: 'voice.m4a', mimeType: 'audio/mp4', sha256: 'v', durationSeconds: 20, width: null, height: null }]);
     const before = (await content.open(PROJECT)).composition;
-    const recap = (title: string) => step('make_recap', { mediaIds: more.map((_, i) => `m${i + 2}`), voiceId: 'm14', title, subtitle: 'with me', openingSeconds: 3.5, flash: true, shape: 'upright' });
-    const app = await open({ 'my week': [begin, recap('Weekly edit'), recap('Again'), finish('Done')] }, { media: { getWaveform: async () => ({}) } as unknown as AgentServiceOptions['media'] });
+    const recap = (title: string, names: { name: string; from: string }[] = []) => step('make_recap', { mediaIds: more.map((_, i) => `m${i + 2}`), voiceId: 'm14', title, subtitle: 'with me', names, openingSeconds: 3.5, flash: true, shape: 'upright' });
+    const app = await open({ 'my week': [begin, recap('A Week With Essay', [{ name: 'Essay', from: 'only_heard' }]), recap('My whole weekly edit'), recap('Again'), finish('Done')] }, { media: { getWaveform: async () => ({}) } as unknown as AgentServiceOptions['media'] });
     await app.start('my week');
     await app.answer('my week', 'once');
     const task = await app.ended('my week');
-    assert.deepEqual(task.steps.map((item) => item.status), ['done', 'failed'], JSON.stringify(task.steps));
+    assert.deepEqual(task.steps.map((item) => item.status), ['failed', 'done', 'failed'], JSON.stringify(task.steps));
     const { composition } = await content.open(PROJECT);
     const main = composition.tracks.find((track) => track.role === 'PRIMARY_VIDEO')!.clips;
     const seconds = (time: { numerator: number; denominator: number }) => time.numerator / time.denominator;
@@ -307,7 +307,10 @@ describe('agent service', () => {
     assert.ok(main.every((clip) => clip.effects?.audio?.gainDb === -40));
     assert.equal(seconds(main.at(-1)!.start) + seconds(main.at(-1)!.duration), 20);
     assert.equal(seconds(composition.tracks.find((track) => track.role === 'PRIMARY_AUDIO')!.clips[0]!.duration), 20);
-    assert.deepEqual(composition.titles!.map((item) => item.text), ['Weekly edit', 'with me']);
+    assert.deepEqual(composition.titles!.map((item) => item.text), ['My whole weekly edit', 'with me']);
+    // The second line stays clear of a title of two lines.
+    const [top, below] = composition.titles!.map((item) => item.style!.position!.y);
+    assert.ok(below! - top! > 0.1, `${top} ${below}`);
     assert.ok(composition.height > composition.width);
     const plain = (await content.setFrame(PROJECT, { baseRevision: (await content.open(PROJECT)).revision, shape: '16:9' })).composition;
     const style = { energy: 'lively', leaveOut: [], leaveOutBecause: null, transition: null, look: 'film', sounds: false };

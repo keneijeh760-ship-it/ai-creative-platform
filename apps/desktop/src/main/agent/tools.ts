@@ -121,6 +121,14 @@ const seconds = (value: number): string => `${Math.round(value * 100) / 100} s`;
 const size = (bytes: number): string => (bytes < 1024 ? `${bytes} bytes` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 const hashText = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
 
+/** Every name in a title, and where its spelling comes from. */
+const TITLE_NAMES = z.array(z.object({ name: z.string().max(40), from: z.enum(['written_in_picture', 'written_by_user', 'only_heard']) })).max(6).describe('Every name of a shop, brand, place or person in the title and subtitle, and where you read its spelling. Empty when there is none');
+/** A misheard name in a title is worse than none. */
+function refuseGuessedNames(names: z.infer<typeof TITLE_NAMES>): void {
+  const guessed = names.filter(({ from }) => from === 'only_heard').map(({ name }) => name);
+  if (guessed.length > 0) throw new ToolRefusal(`The spelling of ${guessed.join(' and ')} is only a guess from the sound, and a wrong name in a title is embarrassing. Look for it on a sign, menu or product in the pictures, or write a title without it.`, true);
+}
+
 const TITLE_SECONDS = 2.8;
 /** How big a title is and how far under its middle a second line goes, so that the two never touch. The widest title font fits about 12 capitals a line at size 1.35. */
 export function titleLayout(title: string): { size: number; lines: number; under: number } {
@@ -731,12 +739,14 @@ export function createTools(deps: ToolDeps): AgentTool[] {
         voiceId: z.string().nullable().describe('The voice-over or song, or the video that is spoken in. Null to hear the clips themselves'),
         title: z.string().max(40).nullable(),
         subtitle: z.string().max(40).nullable().describe('A short second line under the title'),
+        names: TITLE_NAMES,
         openingSeconds: z.number().min(2).max(6).describe('3.5 unless the user says otherwise'),
         flash: z.boolean().describe('A white flash after the opening'),
         shape: z.enum(['match', 'upright', 'wide']).describe('match takes the shape of the clips. Anything else only if the user asks for that shape'),
       }),
       label: () => 'Build a recap with a fast opening',
       run: async (input, context) => {
+        refuseGuessedNames(input.names);
         const { current, timeline, aliases } = await load();
         const pictures = input.mediaIds
           ? [...new Set(input.mediaIds)].map((id) => findMedia(current, aliases, id)).filter((asset) => asset.kind !== 'AUDIO')
@@ -764,6 +774,7 @@ export function createTools(deps: ToolDeps): AgentTool[] {
         const from = Math.round(openingEnd * 0.42) / RECAP_FPS;
         const title = (text: string | null, font: string, size: number, color: string, y: number, upperCase: boolean) =>
           text?.trim() ? [{ id: randomUUID(), startSeconds: from, durationSeconds: openingEnd / RECAP_FPS - from, text: text.trim(), style: { font, size, color, upperCase, position: { x: 0.5, y }, animation: 'fade' } }] : [];
+        const { size: big, under: below } = titleLayout(input.title?.trim() ?? '');
         const cut: LocalCut = {
           type: 'Recap',
           ...(upright ? { shape: '9:16' as const } : {}),
@@ -776,7 +787,7 @@ export function createTools(deps: ToolDeps): AgentTool[] {
             ...(input.flash && piece.at === openingEnd ? { flash: true as const } : {}),
           })),
           ...(voice ? { voice: { assetId: voice.id, duration: time(plan.end) } } : {}),
-          titles: [...title(input.title, 'bodoni', 1.3, '#ffffff', 0.47, true), ...title(input.subtitle, 'allura', 1.3, '#f2d21b', 0.525, false)],
+          titles: [...title(input.title, 'bodoni', big, '#ffffff', 0.47, true), ...title(input.subtitle, 'allura', 1.2, '#f2d21b', input.title?.trim() ? 0.47 + below : 0.47, false)],
         };
         const lines = [
           `Open with ${plan.opening.length} tiny pieces in ${seconds(openingEnd / RECAP_FPS)}${input.title ? `, with the title "${input.title}"` : ''}`,
@@ -809,7 +820,7 @@ export function createTools(deps: ToolDeps): AgentTool[] {
       schema: z.object({
         title: z.string().min(1).max(40).describe('2 to 6 words that say why to watch'),
         subtitle: z.string().max(40).nullable().describe('A short second line, such as a place, a day or a name that was said. Null for none'),
-        names: z.array(z.object({ name: z.string().max(40), from: z.enum(['written_in_picture', 'written_by_user', 'only_heard']) })).max(6).describe('Every name of a shop, brand, place or person in the title and subtitle, and where you read its spelling. Empty when there is none'),
+        names: TITLE_NAMES,
         look: z.enum(Object.keys(TITLE_LOOKS) as [TitleLook, ...TitleLook[]]).describe('elegant for food, beauty, fashion, travel and days out; bold for tips, business, sport and strong claims; clean for lessons, tech and news; playful for jokes, children and friends; handmade for diaries and crafts; retro for memories and stories; romantic for weddings and love'),
         place: z.enum(['top', 'middle', 'low']).describe('Where no face is in the first picture. low is just above the captions'),
       }),
@@ -819,8 +830,7 @@ export function createTools(deps: ToolDeps): AgentTool[] {
         const length = timelineLength(timeline);
         if (length === 0) throw new ToolRefusal('The timeline is empty. Put the video on it first.');
         if ((current.composition.titles ?? []).some((text) => text.startSeconds < TITLE_SECONDS)) throw new ToolRefusal('There is a text over the first seconds already.');
-        const guessed = input.names.filter(({ from }) => from === 'only_heard').map(({ name }) => name);
-        if (guessed.length > 0) throw new ToolRefusal(`The spelling of ${guessed.join(' and ')} is only a guess from the sound, and a wrong name in a title is embarrassing. Look for it on a sign, menu or product in the pictures, or write a title without it.`, true);
+        refuseGuessedNames(input.names);
         const { main, second, color, animation, upperCase } = TITLE_LOOKS[input.look];
         const y = { top: 0.17, middle: 0.47, low: 0.6 }[input.place];
         const { size: big, under: below } = titleLayout(input.title.trim());
