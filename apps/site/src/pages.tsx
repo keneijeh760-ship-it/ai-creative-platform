@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { type BuildKind, EDITOR_DOWNLOAD_MB, LEGAL, type LegalId, missingForLaunch, type Site, site as config } from './config';
+import { type BuildKind, LEGAL, type LegalId, missingForLaunch, type Site, site as config } from './config';
 import { Demo } from './DemoMarkup';
 import { Film } from './FilmMarkup';
 import { Layers } from './Layers';
@@ -11,9 +11,6 @@ import { Closing, limits, List, Open, type Page, PageHead, PhoneNote, EditorInUs
 import { pricing } from './pricing';
 import { support } from './support';
 
-/** A one minute 1080p recording at 8 megabits a second, a common phone setting. */
-const CLIP_MB = 60;
-
 const home: Page = {
   id: 'home',
   title: 'ClipAide: say “make this good”, get a first cut',
@@ -24,7 +21,7 @@ const home: Page = {
       <section className="hero" aria-labelledby="hero-title">
         <div className="hero-copy">
           <h1 id="hero-title">Type three words. Get a first cut.</h1>
-          <p>Give ClipAide your video and say “make this good”. The assistant cuts the pauses and adds captions, a title, movement and music. Then you change whatever you like.</p>
+          <p>Give ClipAide your video and say “make this good”. It cuts the pauses and adds captions, a title and music.</p>
           <div className="actions">
             <a className="button" href="/download/">
               Download for Windows
@@ -36,24 +33,12 @@ const home: Page = {
         <Film />
       </section>
 
-      <section className="room" aria-labelledby="room-title" data-scrolled="rise">
-        <video data-room src="/film/desk.mp4" poster="/film/desk.webp" width={1280} height={720} muted loop playsInline preload="none" aria-hidden="true" />
-        <div className="wrap">
-          <h2 id="room-title">Nobody films this part</h2>
-          <p>The pauses, the captions, the third export of the night. Hand that part over, and keep the decisions.</p>
-        </div>
-      </section>
-
-      <Layers />
-
-      <Wall />
-
       <section className="stage" aria-labelledby="editor-title">
         <div className="wrap">
           <div className="split">
             <h2 id="editor-title">It is all still yours to change</h2>
             <p>
-              The assistant works on a normal timeline, not in a locked box. Move a cut, rewrite a caption, swap the music, or press undo once to take the whole edit back. <a href="/features/">See every feature</a>
+              The assistant asks before each edit and works on a normal timeline, so you can move a cut, fix a caption or undo it all. Your whole video never leaves your computer. <a href="/how-it-works/">What the AI gets to see</a>
             </p>
           </div>
           <div className="camera" data-scrolled="rise">
@@ -63,43 +48,7 @@ const home: Page = {
         </div>
       </section>
 
-      <section className="wrap band assistant" aria-labelledby="ask-title">
-        <div>
-          <h2 id="ask-title">It asks before it changes anything</h2>
-          <p>The question names the exact edit or file. Allow it once, allow the whole job, or say no. It only sees the folders you choose.</p>
-          <p>Your whole video is never uploaded. With your permission the assistant gets the words that were said, the timing and sometimes small still pictures. <a href="/how-it-works/">What it sends, and what it gets wrong</a></p>
-        </div>
-        <img
-          className="proposal"
-          src="/img/agent-questions.webp"
-          width={290}
-          height={342}
-          alt="A question that asks to let the AI read a file. It shows the text that would be sent, with buttons Allow and Don’t allow."
-          loading="lazy"
-          decoding="async"
-        />
-      </section>
-
-      <section className="wrap band is-after" aria-labelledby="data-title">
-        <div className="split">
-          <h2 id="data-title">Your data plan will notice</h2>
-          <p>An editor that works on a server needs your footage first. ClipAide does the cutting and the export on your own computer.</p>
-        </div>
-        <figure className="scale" data-scrolled>
-          <div className="scale-row">
-            <span>Sending a one minute 1080p clip to a server</span>
-            <strong>{CLIP_MB} MB</strong>
-            <i style={{ width: '100%' }} />
-          </div>
-          <div className="scale-row is-ours">
-            <span>
-              Opening ClipAide in a browser <strong>{EDITOR_DOWNLOAD_MB} MB</strong>
-            </span>
-            <i style={{ width: `${(EDITOR_DOWNLOAD_MB / CLIP_MB) * 100}%` }} />
-          </div>
-          <figcaption>Drawn to scale. The clip is one minute at 8 megabits per second. The Windows app is a larger download, once.</figcaption>
-        </figure>
-      </section>
+      <Layers />
 
       <section className="closing" aria-labelledby="closing-title">
         <div className="wrap">
@@ -141,7 +90,7 @@ const features: Page = {
   id: 'features',
   title: 'Features | ClipAide',
   description: 'What the ClipAide video editor can do today, what it cannot do yet, and which files and browsers it works with.',
-  script: 'plain',
+  script: 'main',
   body: ({ site, editor }) => (
     <>
       <PageHead title="What it does today">
@@ -159,6 +108,7 @@ const features: Page = {
           </section>
         ))}
       </div>
+      <Wall />
       <section className="stage" aria-labelledby="look-title">
         <div className="wrap">
           <h2 id="look-title" className="only-read">

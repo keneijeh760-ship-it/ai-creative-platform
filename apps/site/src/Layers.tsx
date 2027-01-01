@@ -6,11 +6,9 @@ const quietShare = edit.loudness.filter((level) => level < QUIET).length / Math.
 
 /** What is said beside the layers. The number of a step is the moment of the scroll that it belongs to. */
 const STEPS: [string, string][] = [
-  ['It takes out the silence', 'It finds the pauses between your sentences and closes them, without cutting into a word.'],
-  ['It writes your words down', 'The app listens on your own computer and writes English captions, timed to each word. Correct a name and it stays corrected.'],
-  ['It adds a title and labels', 'They match the subject, and keep out of the way of your face and your captions.'],
-  ['It picks the music', 'Chosen by mood, and turned down while you talk.'],
-  ['Then it is one film again', 'With every layer still there, for the day you want to change one.'],
+  ['It takes out the silence', 'The pauses between your sentences close, without cutting into a word.'],
+  ['It adds the rest', 'Captions timed to each word, a title, and music that drops while you talk.'],
+  ['You get one finished video', 'Every layer is still there when you want to change one.'],
 ];
 
 /** The edit taken apart. Scrolling lifts each layer off the picture and then lays them down again as the finished film. */

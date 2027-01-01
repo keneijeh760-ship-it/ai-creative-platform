@@ -5,7 +5,7 @@ import { edit } from './edit';
 const place = (from: number, rawLength: number, at: number, length: number) =>
   ({ '--a': from / edit.rawSeconds, '--b': rawLength / edit.rawSeconds, '--c': at / edit.rawSeconds, '--d': length / edit.rawSeconds }) as CSSProperties;
 
-const LANES = ['Clips', 'Voice', 'Captions', 'Title', 'Music'];
+const LANES = ['Clips', 'Captions', 'Music'];
 
 /** The film on the home page. `film.ts` brings it to life. Every block is read from the project that the assistant made. */
 export function Film() {
@@ -50,17 +50,15 @@ export function Film() {
       </div>
       <div className="film-desk">
         <div className="wrap">
-          <div className="lanes" data-film="lanes" role="img" aria-label={`The timeline: ${edit.clips.length} pieces of picture, the voice cut in the same places, captions, a title and music. ${Math.round(edit.rawSeconds)} seconds became ${Math.round(edit.seconds)}.`}>
+          <div className="lanes" data-film="lanes" role="img" aria-label={`The timeline: ${edit.clips.length} pieces of picture, captions and music. ${Math.round(edit.rawSeconds)} seconds became ${Math.round(edit.seconds)}.`}>
             {LANES.map((name, lane) => (
               <div className={`lane is-${name.toLowerCase()}`} key={name}>
                 <span>{name}</span>
                 <div>
                   {lane === 0 &&
                     edit.clips.map((c, i) => <i key={i} style={{ ...place(c.from, c.length, c.at, c.length), backgroundImage: `url(/film/thumb-${c.source}.webp)` }} />)}
-                  {lane === 1 && edit.clips.map((v, i) => <i key={i} style={{ ...place(v.from, v.length, v.at, v.length), '--wave': v.from / edit.rawSeconds } as CSSProperties} data-from={v.from} data-length={v.length} />)}
-                  {lane === 2 && edit.captions.map(([at, length, words], i) => <b key={i} style={place(at, length, at, length)}>{words}</b>)}
-                  {lane === 3 && <b style={place(edit.title.at, edit.title.length, edit.title.at, edit.title.length)}>{edit.title.words}</b>}
-                  {lane === 4 && edit.music && <b style={place(0, edit.seconds, 0, edit.seconds)}>{edit.music}</b>}
+                  {lane === 1 && edit.captions.map(([at, length, words], i) => <b key={i} style={place(at, length, at, length)}>{words}</b>)}
+                  {lane === 2 && edit.music && <b style={place(0, edit.seconds, 0, edit.seconds)}>{edit.music}</b>}
                 </div>
               </div>
             ))}
@@ -68,7 +66,7 @@ export function Film() {
               <i data-film="playhead" />
             </div>
           </div>
-          <p className="film-note">This is the timeline the assistant really made. It got one recording and those three words. The footage is licensed stock and the voice is made by a computer. The edit is real.</p>
+          <p className="film-note">The real timeline of this edit. The footage is licensed stock and the voice is made by a computer.</p>
         </div>
       </div>
     </div>

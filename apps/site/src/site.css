@@ -391,9 +391,6 @@ a:hover {
 .lane.is-clips > div {
   height: 62px;
 }
-.lane.is-voice > div {
-  height: 46px;
-}
 .lane > div > * {
   --t: 1;
   position: absolute;
@@ -406,15 +403,6 @@ a:hover {
 }
 .is-clips i {
   background: var(--clip) left center / auto 100% repeat-x;
-}
-.is-voice i {
-  background: #24506a;
-  color: #b7e1f5;
-}
-.is-voice svg {
-  display: block;
-  width: 100%;
-  height: 100%;
 }
 .lane b {
   padding-inline: 7px;
@@ -461,46 +449,6 @@ a:hover {
   padding-left: 84px;
   color: #b9b9be;
   font-size: 0.94rem;
-}
-
-.room {
-  --p: 1;
-  position: relative;
-  display: grid;
-  align-items: end;
-  min-height: min(86vh, 820px);
-  overflow: hidden;
-  background: #0b0d24;
-  color: #fff;
-}
-.room video {
-  transform: scale(calc(1.28 - var(--p) * 0.28));
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.room::after {
-  content: '';
-  position: absolute;
-  inset: 30% 0 0;
-  background: linear-gradient(transparent, rgb(6 7 24 / 88%));
-}
-.room .wrap {
-  position: relative;
-  z-index: 1;
-  padding-block: 64px;
-}
-.room h2 {
-  max-width: 10ch;
-  font-size: clamp(2.6rem, 1rem + 6.4vw, 6.4rem);
-  line-height: 0.96;
-}
-.room p {
-  max-width: 40ch;
-  margin-top: 20px;
-  font-size: 1.2rem;
 }
 
 /* The edit taken apart. Without the `is-played` class, which comes from the script, it stands still and shows every step. */
@@ -660,7 +608,7 @@ a:hover {
   background: #6d6d75;
 }
 .layers.is-played {
-  height: 520vh;
+  height: 300vh;
 }
 .is-played .layers-view {
   position: sticky;
@@ -681,9 +629,7 @@ a:hover {
 }
 .is-played[data-step='0'] [data-of='0'],
 .is-played[data-step='1'] [data-of='1'],
-.is-played[data-step='2'] [data-of='2'],
-.is-played[data-step='3'] [data-of='3'],
-.is-played[data-step='4'] [data-of='4'] {
+.is-played[data-step='2'] [data-of='2'] {
   opacity: 1;
   transform: none;
 }
@@ -782,9 +728,6 @@ a:hover {
     max-width: 420px;
     margin: 0 auto;
   }
-}
-.is-after {
-  padding-top: 0;
 }
 .try {
   display: grid;
@@ -1031,40 +974,6 @@ a:hover {
   align-items: end;
   margin-bottom: clamp(28px, 4vw, 56px);
 }
-.scale-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 2px 24px;
-  margin-bottom: 26px;
-}
-.scale-row strong {
-  font-size: 1.5rem;
-  font-stretch: 116%;
-  font-weight: 750;
-}
-.scale-row i {
-  flex: none;
-  min-width: 4px;
-  height: 56px;
-  background: var(--clip);
-}
-.scale-row.is-ours {
-  flex-wrap: nowrap;
-  justify-content: flex-start;
-  align-items: center;
-  gap: 16px;
-}
-.scale-row.is-ours strong {
-  margin-left: 12px;
-  white-space: nowrap;
-}
-.scale-row.is-ours i {
-  order: -1;
-  height: 56px;
-  background: var(--yellow-deep);
-}
 figcaption {
   max-width: 70ch;
   color: var(--slate);
@@ -1078,19 +987,9 @@ figcaption {
   width: 100%;
   border-radius: 8px;
 }
-.assistant {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 440px);
-  gap: 40px 72px;
-  align-items: center;
-}
-.assistant h2 + p,
 .columns h2 + *,
 .columns h3 + * {
   margin-top: 20px;
-}
-.assistant p + p {
-  margin-top: 1em;
 }
 .beats span {
   white-space: nowrap;
@@ -1103,9 +1002,6 @@ figcaption {
 .before-after img {
   width: 100%;
   background: var(--desk);
-}
-.proposal {
-  border-radius: 8px;
 }
 .closing {
   padding-block: clamp(56px, 7vw, 96px);
@@ -1424,7 +1320,6 @@ th[scope='row'] {
   }
   .split,
   .closing .wrap,
-  .assistant,
   .plans,
   .stages section,
   .feature-list section {

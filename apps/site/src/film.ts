@@ -4,17 +4,6 @@ import { edit } from './edit';
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-/** The voice as bars, drawn once for each piece from the loudness that was measured in the recording. */
-function drawVoice(root: HTMLElement): void {
-  const perSecond = edit.loudness.length / edit.rawSeconds;
-  for (const piece of root.querySelectorAll<HTMLElement>('[data-from]')) {
-    const from = Number(piece.dataset.from);
-    const bars = edit.loudness.slice(Math.floor(from * perSecond), Math.ceil((from + Number(piece.dataset.length)) * perSecond));
-    const path = bars.map((level, i) => `M${i * 4 + 2} ${20 - Math.max(1, level * 17)}V${20 + Math.max(1, level * 17)}`).join('');
-    piece.innerHTML = `<svg viewBox="0 0 ${bars.length * 4} 40" preserveAspectRatio="none"><path d="${path}" stroke="currentColor" stroke-width="2.4"/></svg>`;
-  }
-}
-
 export function startFilm(root: HTMLElement): void {
   const find = <T extends HTMLElement>(name: string) => root.querySelector<T>(`[data-film="${name}"]`)!;
   const raw = find<HTMLVideoElement>('raw');
@@ -31,8 +20,6 @@ export function startFilm(root: HTMLElement): void {
   let shown = cut;
   /** Goes up when a person takes over, which ends the opening wherever it is. */
   let turn = 0;
-
-  drawVoice(root);
 
   const assemble = (done: boolean, move: boolean) => {
     lanes.classList.toggle('is-raw', !done);
@@ -131,7 +118,7 @@ const between = (p: number, from: number, to: number) => {
 
 /** Short films that go round. They load and play only while they are on the screen. */
 function startLoops(): void {
-  const loops = document.querySelectorAll<HTMLVideoElement>('[data-loop], [data-room]');
+  const loops = document.querySelectorAll<HTMLVideoElement>('[data-loop]');
   if (calm.matches) return;
   const wall = document.querySelector<HTMLElement>('[data-wall]');
   const stopped = (video: HTMLVideoElement) => wall?.classList.contains('is-stopped') && wall.contains(video);
@@ -165,12 +152,12 @@ export function startScrolled(): void {
   layers.classList.add('is-played');
   scroll((p: number) => {
     const set = (name: string, value: number) => layers.style.setProperty(name, value.toFixed(4));
-    set('--cut', between(p, 0.02, 0.16));
-    set('--open', between(p, 0.18, 0.34) - between(p, 0.8, 0.93));
-    set('--words', between(p, 0.22, 0.34));
-    set('--title', between(p, 0.42, 0.52));
-    set('--sound', between(p, 0.6, 0.7));
-    set('--done', between(p, 0.9, 0.95));
-    layers.dataset.step = String([0.2, 0.41, 0.59, 0.79].filter((at) => p >= at).length);
+    set('--cut', between(p, 0.03, 0.22));
+    set('--open', between(p, 0.26, 0.48) - between(p, 0.72, 0.9));
+    set('--words', between(p, 0.3, 0.44));
+    set('--title', between(p, 0.36, 0.5));
+    set('--sound', between(p, 0.42, 0.56));
+    set('--done', between(p, 0.86, 0.93));
+    layers.dataset.step = String([0.27, 0.74].filter((at) => p >= at).length);
   }, { target: layers, offset: ['start start', 'end end'] });
 }

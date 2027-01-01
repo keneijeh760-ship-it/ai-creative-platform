@@ -160,14 +160,14 @@ test('scrolling takes the edit apart and puts it together again', async ({ page 
   };
   await expect(await at(0.02)).toHaveAttribute('data-step', '0');
   await expect(layers.getByRole('heading', { name: 'It takes out the silence' })).toBeInViewport();
-  await expect(await at(0.7)).toHaveAttribute('data-step', '3');
+  await expect(await at(0.62)).toHaveAttribute('data-step', '1');
   expect(Number(await layers.evaluate((element) => getComputedStyle(element).getPropertyValue('--open')))).toBeGreaterThan(0.9);
-  await expect(await at(0.99)).toHaveAttribute('data-step', '4');
+  await expect(await at(0.99)).toHaveAttribute('data-step', '2');
   expect(Number(await layers.evaluate((element) => getComputedStyle(element).getPropertyValue('--done')))).toBe(1);
 });
 
 test('the moving wall can be stopped', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/features/');
   const wall = page.locator('[data-wall]');
   const button = wall.getByRole('button', { name: 'Stop the motion' });
   await button.scrollIntoViewIfNeeded();
