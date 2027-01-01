@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedNothing, describeFirstCut, type FirstCutHost, musicFor, musicLevel, heardWords, planFirstCut, prepareFirstCut, type SpeechPiece, wantsCaptions, wantsFirstCut } from './first-cut';
+import { changedNothing, describeFirstCut, type FirstCutHost, musicFor, musicLevel, heardWords, planFirstCut, planVoiceOver, prepareFirstCut, type SpeechPiece, wantsCaptions, wantsFirstCut } from './first-cut';
 
 const clip = (over: Partial<SpeechPiece> = {}): SpeechPiece => ({ id: 'c', assetId: 'a', start: 0, duration: 12, inPoint: 0, speed: 1, framed: false, captioned: false, ...over });
 const word = (text: string, startSeconds: number, endSeconds: number) => ({ text, startSeconds, endSeconds });
@@ -156,4 +156,36 @@ describe('requests', () => {
   it.each(['make this clip brighter', 'cut this at 3s', 'remove the silences', 'make this 2x faster', 'edit the title', 'trim it to 5 seconds', 'make the captions better'])('"%s" does not', (text) => expect(wantsFirstCut(text)).toBe(false));
   it.each(['add captions', 'caption this', 'Add subtitles to my video', 'please make captions', 'put captions on it'])('"%s" asks for captions', (text) => expect(wantsCaptions(text)).toBe(true));
   it.each(['remove the captions', 'make the captions bigger', 'add captions and music', 'add a title'])('"%s" does not', (text) => expect(wantsCaptions(text)).toBe(false));
+});
+
+describe('a voice-over on silent pictures', () => {
+  const piece = (id: string, start: number, duration: number, over: Partial<SpeechPiece> = {}): SpeechPiece => ({ id, assetId: id, start, duration, inPoint: 0, speed: 1, framed: false, captioned: false, ...over });
+  const voice = [piece('v', 0, 12)];
+  const words = new Map([['v', [word('Hello', 1, 1.5), word('there.', 1.5, 2), word('New', 6, 6.4), word('day.', 6.4, 7)]]]);
+  const pauses = new Map([['v', [{ startSeconds: 2.2, endSeconds: 5.8 }]]]);
+  const plan = (pictures: SpeechPiece[]) => planVoiceOver({ voice, pictures, pauses, words, fps: 30, choices: { pauses: true, captions: true } });
+
+  it('takes the pause out and writes each word on the picture that shows it', () => {
+    const { spans, pieces, seconds } = plan([piece('a', 0, 5), piece('b', 5, 7)]);
+    expect(spans).toHaveLength(1);
+    expect(spans[0]!.start).toBeCloseTo(2.3, 1);
+    expect(spans[0]!.end).toBeCloseTo(5.7, 1);
+    expect(pieces.map((item) => item.cues.map((cue) => cue.text))).toEqual([['Hello there.'], ['New day.']]);
+    expect(pieces[1]!.cues[0]!.startSeconds).toBeCloseTo(6 - 5.7, 1);
+    expect(seconds).toBeCloseTo(12 - 3.4, 1);
+  });
+
+  it('leaves no flash of a picture beside the cut', () => {
+    const [span] = plan([piece('a', 0, 2.2), piece('b', 2.2, 3.7), piece('c', 5.9, 6.1)]).spans;
+    expect(span!.start - 2.2).toBeGreaterThanOrEqual(0.35);
+    expect(5.9 - span!.end).toBeGreaterThanOrEqual(0.35);
+  });
+
+  it('keeps the timing of a fast opening, and writes nothing on it', () => {
+    const opening = Array.from({ length: 60 }, (_, i) => piece(`o${i}`, i / 10, 0.1));
+    const { spans, pieces } = plan([...opening, piece('b', 6, 6)]);
+    expect(spans).toEqual([]);
+    expect(pieces.slice(0, 60).every((item) => item.cues.length === 0)).toBe(true);
+    expect(pieces.at(-1)!.cues.map((cue) => cue.text)).toEqual(['New day.']);
+  });
 });

@@ -233,6 +233,53 @@ export function planFirstCut(input: {
   return { spans, splits, pieces, seconds: end - gone };
 }
 
+/** A picture that is shorter belongs to a fast opening: it keeps its timing and gets no captions. */
+const SHORTEST_CAPTIONED = 0.6;
+
+/**
+ * The same for a voice that is a recording of its own, with silent pictures over it. The pauses of the voice go out of
+ * the pictures too, and its words are written on the pictures.
+ */
+export function planVoiceOver(input: {
+  voice: readonly SpeechPiece[];
+  pictures: readonly SpeechPiece[];
+  pauses: ReadonlyMap<string, readonly Range[]>;
+  words: ReadonlyMap<string, readonly TranscriptWord[]>;
+  fps: number;
+  choices: Pick<FirstCutChoices, 'pauses' | 'captions'>;
+}): CutPlan {
+  const { voice, pauses, fps, choices } = input;
+  const pictures = [...input.pictures].sort((a, b) => a.start - b.start);
+  const edges = pictures.flatMap((clip) => [clip.start, clip.start + clip.duration]);
+  const spans = planFirstCut({ ...input, clips: voice, choices: { pauses: choices.pauses, captions: false, zooms: false } }).spans.flatMap((span) => {
+    if (pictures.some((clip) => clip.duration < SHORTEST_CAPTIONED && clip.start < span.end && clip.start + clip.duration > span.start)) return [];
+    // What is left of a picture beside the cut must be long enough to see.
+    const before = Math.max(...edges.filter((edge) => edge < span.start - 1e-6), -SHORTEST_PIECE);
+    const after = Math.min(...edges.filter((edge) => edge > span.end + 1e-6), Infinity);
+    const start = Math.ceil(Math.max(span.start, before + SHORTEST_PIECE) * fps - 1e-6) / fps;
+    const end = Number.isFinite(after) ? Math.floor(Math.min(span.end, after - SHORTEST_PIECE) * fps + 1e-6) / fps : span.end;
+    return end - start < LEAST_CUT - 1e-6 ? [] : [{ start, end }];
+  });
+  const moved = (at: number) => at - spans.reduce((sum, span) => sum + Math.max(0, Math.min(span.end, at) - span.start), 0);
+  const heard = new Map([...input.words].map(([id, list]) => [id, heardWords(list, pauses.get(id) ?? []).filter((word) => !isFiller(word.text))]));
+  const said = wordsOnTimeline(voice, heard).map((word) => ({ ...word, startSeconds: moved(word.startSeconds), endSeconds: moved(word.endSeconds) }));
+  const pieces = pictures.flatMap((clip): PlannedPiece[] => {
+    let from = clip.start;
+    const parts: Span[] = [];
+    for (const span of [...spans, { start: clip.start + clip.duration, end: Infinity }]) {
+      const end = Math.min(span.start, clip.start + clip.duration);
+      if (end - from > 0.5 / fps) parts.push({ start: from, end });
+      from = Math.max(from, span.end);
+    }
+    return parts.map(({ start, end }) => {
+      const length = end - start;
+      const cues = choices.captions && !clip.captioned && clip.duration >= SHORTEST_CAPTIONED ? toClipCaptions(said, { inPointSeconds: moved(start), durationSeconds: length }) : [];
+      return { at: moved(start) + length / 2, zoom: null, cues };
+    });
+  });
+  return { spans, splits: [], pieces, seconds: moved(Math.max(0, ...edges, ...voice.map((clip) => clip.start + clip.duration))) };
+}
+
 /** Calm tracks without a strong beat, so that nothing pulls against the voice. One that is long enough comes first. */
 export function musicFor(length: number, mood?: string, liftAt: number | null = null): MusicTrack {
   const fits = MUSIC.filter((track) => track.mood === mood);
@@ -312,6 +359,17 @@ const frameTime = (at: number, fps: number): Time => ({ numerator: Math.max(0, M
 /** Loudness of the start says enough, and a long file takes long to read. */
 const HEARD_SECONDS = 60;
 
+const toPiece = (clip: CutClip): SpeechPiece => ({
+  id: clip.id,
+  assetId: clip.assetId,
+  start: seconds(clip.start),
+  duration: seconds(clip.duration),
+  inPoint: seconds(clip.inPoint),
+  speed: clip.effects?.retimed?.backwards ? 0 : (clip.effects?.speed ?? 1),
+  framed: Boolean(clip.effects?.transform || clip.effects?.layout || clip.effects?.keyframes),
+  captioned: Boolean(clip.effects?.captions),
+});
+
 /** Listens and plans. Nothing is changed yet, and the music is not in the project before `withMusic`. */
 export async function prepareFirstCut(timeline: CutTimeline, assets: readonly CutAsset[], choices: FirstCutChoices, videoId: string | null, host: FirstCutHost) {
   const files = new Map(assets.map((asset) => [asset.id, asset]));
@@ -323,16 +381,7 @@ export async function prepareFirstCut(timeline: CutTimeline, assets: readonly Cu
   let clips: SpeechPiece[];
   if (main) {
     if (main.locked) throw new Error('The track with the video is locked. Unlock it first.');
-    clips = main.clips.filter(video).map((clip) => ({
-      id: clip.id,
-      assetId: clip.assetId,
-      start: seconds(clip.start),
-      duration: seconds(clip.duration),
-      inPoint: seconds(clip.inPoint),
-      speed: clip.effects?.retimed?.backwards ? 0 : (clip.effects?.speed ?? 1),
-      framed: Boolean(clip.effects?.transform || clip.effects?.layout || clip.effects?.keyframes),
-      captioned: Boolean(clip.effects?.captions),
-    }));
+    clips = main.clips.filter(video).map(toPiece);
   } else {
     const file = videoId ? files.get(videoId) : assets.find((asset) => asset.kind === 'VIDEO');
     if (!file?.durationSeconds || file.kind !== 'VIDEO') throw new Error('Import a video first.');
@@ -341,15 +390,23 @@ export async function prepareFirstCut(timeline: CutTimeline, assets: readonly Cu
     clips = [{ id: place.clipId, assetId: file.id, start: 0, duration: file.durationSeconds, inPoint: 0, speed: 1, framed: false, captioned: false }];
   }
 
-  const ids = [...new Set(clips.map((clip) => clip.assetId))];
+  const starts = new Set(clips.map((clip) => `${clip.assetId}:${Math.round((clip.start - clip.inPoint) * 20)}`));
+  /** Recordings on other tracks. The sound of a clip itself, on its own track, is not one of them. */
+  const others = main
+    ? spokenClips({ tracks: timeline.tracks.filter((track) => track !== main) }, assets).filter(({ clip }) => !starts.has(`${clip.assetId}:${Math.round((seconds(clip.start) - seconds(clip.inPoint)) * 20)}`))
+    : [];
+  // Pictures without any sound of their own are there for a voice-over.
+  const silent = main !== undefined && others.length > 0 && spokenClips({ tracks: [main] }, assets).length === 0;
+  const voiceOver = silent ? others.map(({ clip }) => toPiece(clip)) : null;
+  const talking = voiceOver ?? clips;
+  const ids = [...new Set(talking.map((clip) => clip.assetId))];
   const loud: string[] = [];
   for (const id of ids) {
     host.signal.throwIfAborted();
     if (await host.hasSound(id)) loud.push(id);
   }
-  // Another recording at the same time would no longer fit the picture. The sound of the clip itself, on its own track, is no other voice.
-  const starts = new Set(clips.map((clip) => `${clip.assetId}:${Math.round((clip.start - clip.inPoint) * 20)}`));
-  const otherVoice = main !== undefined && spokenClips({ tracks: timeline.tracks.filter((track) => track !== main) }, assets).some(({ clip }) => !starts.has(`${clip.assetId}:${Math.round((seconds(clip.start) - seconds(clip.inPoint)) * 20)}`));
+  // Another recording at the same time would no longer fit the picture.
+  const otherVoice = others.length > 0 && !voiceOver;
   const pauses = new Map<string, readonly Range[]>();
   if (choices.pauses || choices.zooms) {
     for (const id of loud) {
@@ -362,7 +419,9 @@ export async function prepareFirstCut(timeline: CutTimeline, assets: readonly Cu
   const words = ((choices.captions && !kept) || (choices.music && choices.liftOn)) && loud.length > 0 ? await host.words(loud) : new Map<string, readonly TranscriptWord[]>();
   host.signal.throwIfAborted();
   const removes = choices.pauses && !otherVoice;
-  const plan = planFirstCut({ clips, pauses, words, fps, choices: { ...choices, pauses: removes } });
+  const plan = voiceOver
+    ? planVoiceOver({ voice: voiceOver, pictures: clips, pauses, words, fps, choices })
+    : planFirstCut({ clips, pauses, words, fps, choices: { ...choices, pauses: removes } });
 
   // An upright video in a wide frame has black on both sides. Only when every picture is upright, so nothing else gets cut off.
   const shown = [...pictures.flatMap((item) => item.clips.map((clip) => clip.assetId)), ...(place ? [place.assetId] : [])].map((id) => files.get(id));
@@ -373,7 +432,7 @@ export async function prepareFirstCut(timeline: CutTimeline, assets: readonly Cu
   const fill = shape !== null && choices.upright === true && tall.some((ratio) => ratio < 1.5);
 
   const hasMusic = timeline.tracks.some((track) => track.kind === 'AUDIO' && track.role === 'MUSIC' && !/^voiceover\b/i.test(track.name) && track.clips.length > 0);
-  const said = choices.music && !hasMusic && choices.liftOn ? findSaid(wordsOnTimeline(clips, words), choices.liftOn) : null;
+  const said = choices.music && !hasMusic && choices.liftOn ? findSaid(wordsOnTimeline(talking, words), choices.liftOn) : null;
   const liftAt = said && said.startSeconds - plan.spans.reduce((sum, span) => sum + Math.max(0, Math.min(span.end, said.startSeconds) - span.start), 0);
   const track = choices.music && !hasMusic ? musicFor(plan.seconds, choices.mood, liftAt) : null;
   const lift = track && musicLift(track);
@@ -392,7 +451,7 @@ export async function prepareFirstCut(timeline: CutTimeline, assets: readonly Cu
     type: 'FirstCut' as const,
     ...(place ? { place } : {}),
     ...(shape ? { shape, ...(fill ? { fill: true as const } : {}) } : {}),
-    clipIds: clips.map((clip) => clip.id),
+    clipIds: [...clips, ...(voiceOver ?? [])].map((clip) => clip.id),
     splits: plan.splits.map(({ clipId, times }) => ({ clipId, times: times.map((at) => frameTime(at, fps)) })),
     spans: plan.spans.map((span) => ({ start: frameTime(span.start, fps), end: frameTime(span.end, fps) })),
     pieces: plan.pieces
@@ -405,7 +464,7 @@ export async function prepareFirstCut(timeline: CutTimeline, assets: readonly Cu
     track,
     /** The same edit with the music, which is in the project by now. */
     async withMusic(assetId: string) {
-      const voice = clips.filter((clip) => loud.includes(clip.assetId)).slice(0, 5);
+      const voice = talking.filter((clip) => loud.includes(clip.assetId)).slice(0, 5);
       const heard = await host.loudness([...voice.map((clip) => ({ assetId: clip.assetId, from: clip.inPoint, seconds: Math.min(HEARD_SECONDS, clip.duration * (clip.speed || 1)) })), { assetId, from: 0, seconds: HEARD_SECONDS }]);
       const levels = heard.slice(0, -1).flatMap((item) => (item?.lufs == null ? [] : [item.lufs]));
       const level = musicLevel(levels.length > 0 ? Math.min(...levels) : null, heard.at(-1)?.lufs ?? null);

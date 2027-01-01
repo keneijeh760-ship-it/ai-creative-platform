@@ -267,7 +267,7 @@ describe('agent service', () => {
     const visual = (onWords: string, over = {}) => ({ onWords, untilWords: null, show: 'counter', text: '3\nthings', mediaId: null, ...over });
     const app = await open(
       {
-        'cards please': [begin, step('add_visuals', { visuals: [visual('coffee break')] }), step('add_visuals', { visuals: [visual('save data')] }), step('remember', { exactWords: 'send files away' }), step('remember', { exactWords: 'Always use blue captions' }), finish('Done')],
+        'cards please': [begin, step('add_visuals', { visuals: [visual('coffee break')] }), step('add_visuals', { visuals: [visual('save data')] }), step('add_visuals', { visuals: [visual('save data', { show: 'words', text: 'SAVE DATA', untilWords: null })] }), step('remember', { exactWords: 'send files away' }), step('remember', { exactWords: 'Always use blue captions' }), finish('Done')],
         'second video': [begin, finish('Done')],
       },
       { media: { ...listening } as unknown as AgentServiceOptions['media'] },
@@ -275,7 +275,8 @@ describe('agent service', () => {
     await app.start('cards please, always use blue captions');
     await app.answer('cards please', 'once');
     const task = await app.ended('cards please');
-    assert.deepEqual(task.steps.map((item) => item.status), ['failed', 'done', 'failed', 'done'], JSON.stringify(task.steps));
+    assert.deepEqual(task.steps.map((item) => item.status), ['failed', 'done', 'failed', 'failed', 'done'], JSON.stringify(task.steps));
+    assert.match(task.steps[2]!.note!, /another text is there/);
     assert.match(task.steps[0]!.note!, /"coffee break" is not said/);
     const title = (await content.open(PROJECT)).composition.titles!.at(-1)!;
     assert.equal(title.graphic?.id, 'counter');

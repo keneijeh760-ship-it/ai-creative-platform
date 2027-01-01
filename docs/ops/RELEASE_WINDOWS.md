@@ -36,6 +36,15 @@ It installs for the current user into that folder, starts the app with only the 
 
 ### Last result
 
+1 January 2027, version 0.2.1, on the development computer, without the speech set-up: passed.
+
+- Installer: 241,788,974 bytes, not signed, SHA-256 `904c7b544ff94b0ccc6cb919246c30fb5f699934e48ef0d8982a03ed595fc6b8`.
+- It installed, started in 3.1 s, imported a clip and exported 59.7 s of 1920x1080 video with sound in 40 s.
+- After the uninstall the projects stayed.
+- The packaged app also made and exported an edit from "make this good" with the real AI.
+
+Before that:
+
 26 December 2026, version 0.1.0 with the name ClipAide, on the development computer (Windows 11 Pro, build 26300): passed twice in a row, with the speech set-up.
 
 - Installer: 147,476,721 bytes, not signed, SHA-256 `96e846e8f343b89e575b7e251e75132eb21e073185dd93f6c998d03abf26ad7e`. A new build has a different checksum.

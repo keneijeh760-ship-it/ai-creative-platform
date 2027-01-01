@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findSaid, timeVisuals, wordsOnTimeline } from './spoken-moments';
+import { clearOfTexts, findSaid, timeVisuals, wordsOnTimeline } from './spoken-moments';
 
 const say = (text: string, from: number) => text.split(' ').map((word, i) => ({ text: word, startSeconds: from + i * 0.5, endSeconds: from + i * 0.5 + 0.4 }));
 
@@ -43,4 +43,14 @@ describe('timeVisuals', () => {
     expect(() => timeVisuals(words, [{ onWords: 'water' }, { onWords: 'first tip' }], 20)).toThrow('after the visual before it');
     expect(() => timeVisuals(words, [{ onWords: 'first' }, { onWords: 'tip' }], 20)).toThrow('less than a second');
   });
+});
+
+it('keeps labels off the title and off each other, and takes them away again', () => {
+  const label = (start: number, end: number) => ({ start, end, label: true });
+  const title = [{ start: 0, end: 2.8 }];
+  expect(clearOfTexts([label(0.1, 4.5), label(11, 12.6), label(20, 26)], title)).toEqual([{ start: 2.8, end: 4.5 }, { start: 11, end: 12.6 }, { start: 20, end: 22.5 }]);
+  expect(clearOfTexts([label(0.1, 2)], title)).toEqual([null]);
+  expect(clearOfTexts([label(5, 7)], [{ start: 6.5, end: 9 }])).toEqual([{ start: 5, end: 6.5 }]);
+  expect(clearOfTexts([label(0.1, 4.5), label(3.8, 6)], title)).toEqual([{ start: 2.8, end: 3.8 }, { start: 3.8, end: 6 }]);
+  expect(clearOfTexts([{ start: 5, end: 12, label: false }], title)).toEqual([{ start: 5, end: 12 }]);
 });
