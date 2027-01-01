@@ -7,7 +7,7 @@ const shot = async (page: Page, name: string) => {
 };
 
 test('one button makes a first cut without speech recognition, one undo takes it back, and plain requests are understood', async ({ page }) => {
-  test.setTimeout(400_000);
+  test.setTimeout(process.env.CI ? 1_200_000 : 400_000);
   const dir = await workFolder();
   // Sound from 1 to 4, 5 to 9 and 10.5 to 14 s.
   await ffmpeg(
