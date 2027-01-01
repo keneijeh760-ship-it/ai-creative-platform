@@ -5,38 +5,24 @@ import { Closing, List, type Page, PageHead, Shot } from './parts';
 export const how: Page = {
   id: 'how',
   title: 'How it works | ClipAide',
-  description: 'Cut on a timeline yourself, or give the job to an agent that writes a plan, asks before it changes things and reports what it did.',
+  description: 'Give the job to an AI agent that writes a plan, asks before it changes things and reports what it did, or cut on the timeline yourself.',
   script: 'plain',
   body: ({ site, editor }) => (
     <>
       <PageHead title="How it works">
-        <p>Cut the video yourself, or describe the job and let an agent do the steps. Both work on the same timeline, so you can take over at any point.</p>
+        <p>Describe the job and let an AI agent do the steps, or cut the video yourself. Both work on the same timeline, so you can take over at any point.</p>
       </PageHead>
-
-      <section className="stage" aria-labelledby="self-title">
-        <div className="wrap">
-          <div className="split">
-            <h2 id="self-title">Cut it yourself</h2>
-            <ol className="steps">
-              <li>Import clips, sound and pictures from your computer.</li>
-              <li>Put them on the timeline. Split, trim and move them, and set zoom, colour and volume.</li>
-              <li>Export an MP4. Your own computer makes it.</li>
-            </ol>
-          </div>
-          <Shot alt="The editor with four clips on a timeline, a bus crossing a bridge in the preview, and panels for media, clip settings and the assistant." />
-        </div>
-      </section>
 
       <section className="wrap band" aria-labelledby="agents-title">
         <div className="split">
-          <h2 id="agents-title">Or give the job to an agent</h2>
+          <h2 id="agents-title">Say what you want</h2>
           <p>
-            An agent takes a request such as “remove the silences and export the video to my Exports folder”. Type it or say it. It works in the Windows app, in folders you choose, and you can stop it at any time.
+            “Make this good” is enough. So is “remove the silences and export it to my Exports folder”. Type it or say it. The assistant is an AI agent in the Windows app. It works in folders you choose, and you can stop it at any time.
           </p>
         </div>
         {checkoutOpen(site) ? null : (
           <p className="notice">
-            You cannot use agents yet. They will come with the paid plan. So far we have tried them with the AI models customers will use, but only on short test clips of our own.
+            Agents work in the Windows app with a tester key. We are still testing them, so check every cut before you post it.
           </p>
         )}
 
@@ -93,6 +79,20 @@ export const how: Page = {
         </div>
       </section>
 
+      <section className="stage" aria-labelledby="self-title">
+        <div className="wrap">
+          <div className="split">
+            <h2 id="self-title">Or cut it yourself</h2>
+            <ol className="steps">
+              <li>Import clips, sound and pictures from your computer.</li>
+              <li>Put them on the timeline. Split, trim and move them, and set zoom, colour and volume.</li>
+              <li>Export an MP4. Your own computer makes it.</li>
+            </ol>
+          </div>
+          <Shot alt="The editor with an upright video in the preview, its clips and music on the timeline, and the assistant beside them." />
+        </div>
+      </section>
+
       <section className="mist" aria-labelledby="can-title">
         <div className="wrap band columns">
           <section>
@@ -112,7 +112,7 @@ export const how: Page = {
             <h2>What they cannot do</h2>
             <List
               items={[
-                'Look at the picture to find your best shots',
+                'Hear music, or judge which take was acted best',
                 'Open folders you have not allowed, or see passwords, keys and browser data inside the ones you have',
                 'Run commands on your computer or search the web',
                 'Get everything right. Check the cut before you publish it.',
@@ -129,7 +129,7 @@ export const how: Page = {
         </div>
       </section>
 
-      <Closing editor={editor} title="Start with your own hands" />
+      <Closing editor={editor} title="Try the editor first" />
     </>
   ),
 };

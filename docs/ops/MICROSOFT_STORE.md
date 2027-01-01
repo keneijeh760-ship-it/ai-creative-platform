@@ -4,7 +4,7 @@ The Store signs the app, so people who install it from there get no warning from
 
 ## What only the owner can do
 
-1. Open an account at https://partner.microsoft.com/dashboard. Choose **Individual**, because LIPAID is not a registered company. Microsoft checks an identity document.
+1. Do not open an account before the business is registered. The free sign-up starts at https://storedeveloper.microsoft.com. An **Individual** account is for apps that are not part of a business, and it cannot be changed to **Company** later. A Company account needs proof of a registered business. Ask storesupport@service.microsoft.com first whether a CAC business name certificate is enough.
 2. Choose **Apps and games**, **New product**, **MSIX or PWA app**, and reserve the name **ClipAide**.
 3. Open **Product identity** and copy three values: `Package/Identity/Name`, `Package/Identity/Publisher` and `Package/Properties/PublisherDisplayName`. They are not secret.
 

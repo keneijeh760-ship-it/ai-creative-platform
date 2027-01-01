@@ -14,7 +14,7 @@ Kind of file, such as MP4 from an iPhone, and its length:
 `;
 
 const questions = (site: Site): [string, ReactNode][] => [
-  ['Is my video uploaded?', 'No. Import, editing and export happen on your computer. When AI is part of the paid plan, it will send text and sometimes small still pictures, never the whole video. The privacy page has the list.'],
+  ['Is my video uploaded?', 'No. Import, editing and export happen on your computer. The AI in the Windows app receives text, and small still pictures after you press Allow. It never receives the whole video. The privacy page has the list.'],
   ['Do I need an account?', 'Not for the web editor. There is no sign in.'],
   ['Can I edit on my phone?', 'Not comfortably. The timeline needs a wide window and a mouse or trackpad. You can open the editor on a phone, but it warns you first.'],
   ['Which browsers work?', 'We have tested Edge, Chrome and Firefox on Windows. Safari has not been tested.'],
@@ -22,7 +22,7 @@ const questions = (site: Site): [string, ReactNode][] => [
   ['Is there a watermark or a length limit?', 'There is no watermark and no set limit. Free disk space and memory decide how long a video your computer can handle.'],
   ['Where did my project go?', 'Projects in the web editor belong to one browser on one computer. Look in the browser you used before. If its site data was cleared, the project is gone, but your original files are untouched.'],
   ['Why will my phone clip not import?', 'Your browser may not be able to read it. That happens with some H.265 recordings, which newer phones make by default. Set the phone camera to its most compatible format, or convert the clip to H.264 first.'],
-  ['Does it use AI?', 'The web editor does not. Its assistant follows built-in rules and shows you each change before you apply it. Agents in the Windows app use AI and are part of the paid plan, which is not free.'],
+  ['Does it use AI?', 'The assistant in the Windows app does, and it needs a key. During the beta we give keys to testers. The web editor does not use AI: its assistant follows built-in rules.'],
   ...(site.newFeatures
     ? ([
         ['Can I make a vertical video?', 'Yes. Choose vertical, square or wide for the project.'],

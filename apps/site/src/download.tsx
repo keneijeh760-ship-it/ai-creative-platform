@@ -14,7 +14,7 @@ export const download: Page = {
         <PageHead title={release ? 'ClipAide for Windows' : 'The Windows app is not ready to download'}>
           {release ? (
             <>
-              <p>This is a beta. Keep your original files, and read what it cannot do before you use it for paid work.</p>
+              <p>Free while we test it. The whole editor works without an account. The assistant needs a key, which testers get from us.</p>
               <div className="actions">
                 <a className="button" href={release.installerUrl}>
                   Download for Windows
@@ -50,7 +50,8 @@ export const download: Page = {
                   'Windows 11, 64-bit. We have not tested Windows 10.',
                   `${release.sizeMb} MB for the download, and more free space for the installed app and your exports`,
                   'A window at least 960 pixels wide',
-                  'Internet for the download and for AI. Editing and export work without it.',
+                  'Internet for the download and for the assistant. Editing and export work without it.',
+                  'About 200 MB more the first time you make captions, for the part that understands speech',
                 ]}
               />
               <p>We have tested on one laptop with 14 GB of memory. We do not yet know how well it runs with 8 GB or less.</p>
@@ -96,8 +97,8 @@ export const download: Page = {
                   {[
                     ['Can you use it today', 'Yes', release ? 'Yes, as a beta' : 'Not yet'],
                     ['Your media', 'Copied into the browser. Very large files can stay in place in Edge and Chrome.', 'Stays where it is on your disk'],
-                    ['Agents', 'No', checkoutOpen(site) ? 'With the paid plan' : 'With the paid plan, when it opens'],
-                    ['Animated GIF', 'No', 'Yes'],
+                    ['The assistant with AI', 'No', checkoutOpen(site) ? 'With the paid plan' : 'With a tester key'],
+                    ['Animated GIF', 'Yes', 'Yes'],
                     ['Projects survive clearing browser data', 'No', 'Yes'],
                     ...(site.newFeatures ? [] : [['Export', 'MP4, 1920 by 1080, 30 frames per second', 'MP4, 1920 by 1080, 30 frames per second']]),
                   ].map(([name, web, app]) => (
