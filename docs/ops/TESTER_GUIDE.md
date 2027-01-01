@@ -24,7 +24,7 @@ About 30 minutes. If something fails, write it down and go on to the next one.
 
 1. Make a **New local project**. Choose vertical if you post to TikTok or Reels.
 2. **Import media**, add a clip to the timeline, split it, cut a piece out and undo it.
-3. Open captions. The first time, the app asks to download speech recognition (157 MB, so use Wi-Fi). It understands English only and will get some names and Pidgin wrong. Correct a few words.
+3. Open captions. The first time, the app asks to download speech recognition (199 MB, so use Wi-Fi). It understands English only and will get some names and Pidgin wrong. Correct a few words.
 4. **Export** the video, save it, and play it on your phone.
 5. Close the app in the middle of an edit, open it again and check that your work is there.
 

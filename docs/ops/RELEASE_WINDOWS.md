@@ -32,7 +32,7 @@ Run this on a computer where ClipAide is not installed:
 pnpm --filter @acp/desktop check:installer <installer.exe> <empty folder> <clip.mp4> [folder with the speech files]
 ```
 
-It installs for the current user into that folder, starts the app with only the Windows folders on PATH, imports the clip and exports it through the real windows, and uninstalls. It fails if anything stays behind or if the user's projects are gone. The last argument is a folder with `whisper-bin-x64.zip` and `ggml-base.en.bin`; with it the check also downloads, cancels and continues the speech set-up.
+It installs for the current user into that folder, starts the app with only the Windows folders on PATH, imports the clip and exports it through the real windows, and uninstalls. It fails if anything stays behind or if the user's projects are gone. The last argument is a folder with `whisper-bin-x64.zip` and `ggml-small.en-q5_1.bin`; with it the check also downloads, cancels and continues the speech set-up.
 
 ### Last result
 
@@ -99,7 +99,7 @@ Not in the installer. The user downloads it from **About, Set up speech recognit
 | File | Size | SHA-256 |
 |---|---|---|
 | whisper.cpp b5130, `whisper-bin-x64.zip`, from GitHub, MIT | 8,573,270 bytes | `f9ec6c52a2e949b62ab51fa21d0d497958f9e41c3010c157c4e42932d5316f3c` |
-| `ggml-base.en.bin`, from Hugging Face at a fixed commit, MIT | 147,964,211 bytes | `a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002` |
+| `ggml-small.en-q5_1.bin`, from Hugging Face at a fixed commit, MIT | 190,098,681 bytes | `bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30` |
 
 - The files go to `speech` in the app's data folder. An unfinished download stays there and goes on later, also after a restart. A file with a wrong checksum is deleted.
 - The program needs the **Microsoft Visual C++ runtime**, which a new Windows computer may not have. The app starts the program once before it calls it ready. If the runtime is missing, the window says so and opens Microsoft's page. That installer asks for an administrator. We do not ship the runtime files, because Microsoft allows that only under the Visual Studio licence; the owner can decide to accept it and include them.

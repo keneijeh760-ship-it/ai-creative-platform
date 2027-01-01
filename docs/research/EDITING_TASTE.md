@@ -46,3 +46,26 @@ One person chose these videos because they like them. They show a style, not wha
 
 - The assistant cannot see pictures or hear music. It works from speech, names and times, so it can misjudge a video with no speech.
 - The rules still have to be tried on real edits.
+
+## The default order of work, from a creator's own AI workflow (1 January 2027)
+
+The owner chose a reel in which a creator explains how AI edits his talking videos, and asked for that method as the default. It gives the AI one small job at a time instead of "edit this".
+
+| Step | What the reel does | What ClipAide does |
+|---|---|---|
+| 1. Dead space | Times for every word, the best take of each line, cuts on the edges of words | `transcribe_media`, `assemble_clips`, `first_cut` with pauses |
+| 2. Captions | 2 to 3 words at a time, lower third, away from the face and the buttons | `first_cut` with captions, up to 4 short words |
+| 3. B-roll | Something new every 2 to 3 s, on the key word of a line. It comes and goes with words, not with times | `add_visuals`: the model names words, and the app finds their times |
+| 4. Music | Mood of the script, a library by mood, 11 dB under the voice, the drop on a chosen moment | `first_cut` with `mood` and `liftOn`. 14 LU under the voice while somebody speaks |
+| 5. Review | Each note is written down for the next video | `remember`: the user's own words only, shown in the assistant, where they can be taken away |
+
+Not taken over: pictures and screenshots from the web, because their rights are usually unknown, and animations that the AI writes as code. The cards of the app are used instead. After a visual is placed it has a fixed time, so a later cut can move the words away from it.
+
+One weekly recap was measured shot by shot as well. It opens with about 40 pieces of 2 to 5 frames that run through the whole week in order, brings in the title halfway, ends that with a white flash at 3.6 s, and then cuts about once a second under the voice. That is now in the `voiceover` recipe.
+
+## Looking, styling and checking (1 January 2027)
+
+- **Looking:** `look_at_media` sends one sheet of at most 12 small pictures, after the user says yes. Never from a file in which something is covered, and never to a model on the user's computer. The pictures are not saved with the task.
+- **Styling:** `add_style` adds transitions, movement, and one color look in one step. Sounds on the transitions come only when the user asks, which the owner decided after watching a test. The rest is on unless left out, because the model turned them off when it had to choose. Real transitions go only between different files. Cuts inside one file get punch-ins and flashes.
+- **Checking:** before the task ends, the app measures the timeline for black bars, holes, sound without a picture, a dark ending and text that is too short to read. A new fault goes back to the model once. Faults that were there before the task are left alone.
+- **Titles:** thin serif with a script under it for calm subjects, a heavy or narrow font for loud ones.
