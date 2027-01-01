@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { openGif } from './gifPlayer';
 import type { PlaybackClock } from './playback';
 
@@ -7,7 +7,8 @@ export function GifPicture({ src, start, fps, clock, attach, onReady, onError }:
   const canvas = useRef<HTMLCanvasElement>(null);
   const calls = useRef({ onReady, onError });
   calls.current = { onReady, onError };
-  useEffect(() => attach(canvas.current), [attach]);
+  // Before the monitor styles its layers, or a GIF on top keeps the black ground that hides what is under it.
+  useLayoutEffect(() => attach(canvas.current), [attach]);
   useEffect(() => {
     let closed = false;
     let stop = () => {};
