@@ -16,8 +16,10 @@ test('every font draws the same letters in all three places, with missing letter
   await compareEngines(page, 'Fonts', { files: grey(4), clips: [{ file: 'grey.mp4', startSeconds: 0, seconds: 4 }], titles, frames: [15, 45, 75, 105] });
 });
 
-test('every text animation is at the same point in all three places', async ({ page }) => {
-  const titles = TEXT_ANIMATIONS.map((animation, i): TestTitle => ({
+const FIRST = new Set<string>(['fade', 'rise', 'slide', 'blur', 'pop', 'stomp', 'flicker', 'words', 'typewriter']);
+test('the first text animations are at the same point in all three places', async ({ page }) => {
+  // As many as fit in the frame. The rest is in text-looks.spec.ts.
+  const titles = TEXT_ANIMATIONS.filter(({ id }) => FIRST.has(id)).map((animation, i): TestTitle => ({
     id: testId(i + 1),
     startSeconds: 0,
     durationSeconds: 2,

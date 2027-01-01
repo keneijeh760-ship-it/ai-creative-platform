@@ -105,6 +105,8 @@ export async function openEditor(page: Page, view: 'full' | 'simple' = 'full'): 
     Reflect.deleteProperty(window, 'showOpenFilePicker');
     Reflect.deleteProperty(window, 'showSaveFilePicker');
   });
+  // Says at which step an export stopped, in the log of a test that still passes at the second try.
+  page.on('console', (message) => void (message.text().includes('stopped moving') && console.warn(message.text())));
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Local projects', exact: true })).toBeVisible();
 }

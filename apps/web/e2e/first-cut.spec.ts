@@ -65,11 +65,14 @@ test('one button makes a first cut without speech recognition, one undo takes it
   await choose.getByRole('checkbox', { name: 'Quiet music' }).uncheck();
   await choose.getByRole('button', { name: 'Make the cut' }).click();
   await expect(done.getByRole('listitem')).toHaveCount(3);
+  // What is typed behind an open window is lost, and a slow computer needs a moment to close it.
   await done.getByRole('button', { name: 'Undo all' }).click();
+  await expect(done).toHaveCount(0);
   await expect(timeline(page).locator('.timeline-clip')).toHaveCount(0);
   await ask('edit this for me');
   await choose.getByRole('button', { name: 'Make the cut' }).click();
   await done.getByRole('button', { name: 'Keep it' }).click();
+  await expect(done).toHaveCount(0);
   await ask('caption this');
   await expect(assistant.getByText(/Captions cannot be made from speech in the browser yet/)).toBeVisible();
   await expect(page.getByRole('region', { name: 'Captions', exact: true }).getByRole('button', { name: 'Open SRT file' })).toBeVisible();

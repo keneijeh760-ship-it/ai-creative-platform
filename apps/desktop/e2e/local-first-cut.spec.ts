@@ -25,13 +25,13 @@ test('makes a first cut of real speech, and falls back to it when the agent does
   // Speech with two pauses that are surely there.
   await ffmpeg('-i', talk!, '-t', '30', '-af', "volume=0:enable='between(t,8,9.5)+between(t,18,20)'", '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', clip);
   const scripts = join(dir, 'scripts.json');
-  const all = { pauses: true, captions: true, zooms: true, music: true };
+  const all = { pauses: true, zooms: true, music: true, noCaptions: 'user_does_not_want_them' };
   await writeFile(
     scripts,
     JSON.stringify([
       // Runs out of turns after an edit, which counts as a failure of the model.
-      { match: 'make this good', turns: [plan, step('first_cut', { ...all, captions: false })] },
-      { match: 'edit this for me', turns: [plan, step('first_cut', { ...all, captions: false }), step('finish', { summary: 'The cut is made.', leftUndone: [] })] },
+      { match: 'make this good', turns: [plan, step('first_cut', all)] },
+      { match: 'edit this for me', turns: [plan, step('first_cut', all), step('finish', { summary: 'The cut is made.', leftUndone: [] })] },
     ]),
   );
   ({ app, page } = await launchApp(dir, { env: { ACP_LOCAL_DIRECTOR_MODE: 'mock', ACP_AGENT_SCRIPTED_MODEL: scripts } }));
@@ -100,6 +100,7 @@ test('makes a first cut of real speech, and falls back to it when the agent does
   await choose.getByRole('checkbox', { name: 'Captions' }).uncheck();
   await choose.getByRole('button', { name: 'Make the cut without AI' }).click();
   await done.getByRole('button', { name: 'Undo all' }).click({ timeout: 90_000 });
+  await expect(done).toHaveCount(0);
   await expect.poll(async () => allClips(await content()).length).toBe(0);
 
   // The agent finishes, and all of it goes back at once.

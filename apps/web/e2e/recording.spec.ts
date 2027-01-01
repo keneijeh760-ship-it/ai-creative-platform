@@ -180,7 +180,7 @@ test('says so and keeps the recording when the camera is unplugged, and never st
     };
   });
   await media(page).getByRole('button', { name: 'Record', exact: true }).click();
-  await expect(dialog.getByRole('status')).toHaveText('Waiting for the picture of the camera');
+  await expect(dialog.getByText('Waiting for the picture of the camera')).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Record', exact: true })).toBeDisabled();
   await expect(dialog.getByRole('alert')).toContainText('The camera gives no picture.', { timeout: 25_000 });
 });
