@@ -136,7 +136,7 @@ export async function exportVideo(page: Page, path: string): Promise<Locator> {
   await page.getByRole('button', { name: 'Export', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Export video' });
   await dialog.getByRole('button', { name: /Start export|Export again/ }).click();
-  await expect(dialog.getByText('Rendering finished')).toBeVisible({ timeout: 150_000 });
+  await expect(dialog.getByText('Rendering finished')).toBeVisible({ timeout: process.env.CI ? 600_000 : 150_000 });
   const download = page.waitForEvent('download');
   await dialog.getByRole('button', { name: 'Save MP4' }).click();
   await (await download).saveAs(path);

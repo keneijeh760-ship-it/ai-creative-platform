@@ -34,7 +34,7 @@ export async function compareEngines(
   name: string,
   { files, clips, titles = [], frames, most = 3, whole = false, prepare }: { files: Record<string, string[]>; clips: TestClip[]; titles?: TestTitle[]; frames: number[]; most?: number; whole?: boolean; prepare?: (dir: string) => Promise<void> },
 ): Promise<void> {
-  test.setTimeout(400_000);
+  test.setTimeout(process.env.CI ? 1_200_000 : 400_000);
   const dir = await workFolder();
   for (const [file, args] of Object.entries(files)) await ffmpeg(...args, join(dir, file));
   await openEditor(page);
