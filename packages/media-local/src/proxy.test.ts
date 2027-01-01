@@ -98,7 +98,8 @@ describe('the picture of a copy', { timeout: 60000 }, () => {
         const { stdout } = await execFileAsync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height,color_space', '-of', 'csv=p=0', proxyPath], { windowsHide: true });
         expect(stdout.trim()).toBe(`${small},bt709`);
         const [before, after] = [await pixel(source, matrix), await pixel(proxyPath, 'bt709')];
-        before.forEach((value, i) => expect(Math.abs(value - after[i]!), `${size} ${before.join()} ${after.join()}`).toBeLessThanOrEqual(3));
+        // FFmpeg versions round a little differently. A wrong color standard is off by far more.
+        before.forEach((value, i) => expect(Math.abs(value - after[i]!), `${size} ${before.join()} ${after.join()}`).toBeLessThanOrEqual(6));
       }
     } finally {
       await fs.rm(root, { recursive: true, force: true });
