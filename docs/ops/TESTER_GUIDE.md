@@ -28,7 +28,7 @@ This is the main thing we want to know about.
 
 1. Choose **AI and licence** on the start page and paste your key: [licence key].
 2. Make a **New local project** and **Import media**: one video of yourself talking, 1 to 3 minutes, not edited before.
-3. The first time, set up speech recognition when the app asks. It is a 199 MB download, so use Wi-Fi. It understands English only.
+3. The first time, the assistant asks to set up speech recognition. Press **Download**. It is a 199 MB download, so use Wi-Fi. The edit starts by itself when it is done. It understands English only.
 4. Type **"make this good"** to the assistant, and nothing else. It asks before it starts.
 5. Watch the result. Correct the words in the captions: names, places, accents and Pidgin are often wrong.
 6. Ask for one change, such as "make the title shorter" or "no music".

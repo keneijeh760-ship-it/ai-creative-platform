@@ -36,6 +36,15 @@ It installs for the current user into that folder, starts the app with only the 
 
 ### Last result
 
+1 January 2027, version 0.2.2, on the development computer, with the speech set-up: passed.
+
+- Installer: 241,805,533 bytes, not signed, SHA-256 `f79f32688bbd8ef6c3f1b8f820011251e0c7c57f034d6c2ba2b3697322787622`.
+- It installed, started in 4.4 s, set up speech recognition after a cancelled download, imported a clip and exported 59.7 s of 1920x1080 video with sound in 42 s. After the uninstall the projects stayed.
+- The packaged app, started without speech files, asked for them at "make this good", got them from the internet in about 3 minutes, and then made and exported the edit with the real AI.
+- Version 0.2.1 edited without captions on a tester's new computer, because the assistant did not ask for the speech files.
+
+Before that:
+
 1 January 2027, version 0.2.1, on the development computer, without the speech set-up: passed.
 
 - Installer: 241,788,974 bytes, not signed, SHA-256 `904c7b544ff94b0ccc6cb919246c30fb5f699934e48ef0d8982a03ed595fc6b8`.

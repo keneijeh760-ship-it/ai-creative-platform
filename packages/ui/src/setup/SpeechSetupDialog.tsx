@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import { type CSSProperties, useEffect, useRef } from 'react';
 import { Button, Modal, Notice, Spinner } from '../components/primitives';
 import type { SpeechPhase, SpeechStatus } from './types';
 import { useSpeechSetup } from './useSpeechSetup';
@@ -32,22 +32,39 @@ export function describePhase(status: SpeechStatus): string {
 
 /**
  * Asks before it downloads anything, then shows the progress. Closing the window does not stop the download.
- * Any screen that needs a transcript can open this.
+ * Any screen that needs a transcript can open this. `before` is for work that waits for it: it says why, offers to go on
+ * without it, and goes on by itself when the files are ready.
  */
-export function SpeechSetupDialog({ onClose, onReady }: { onClose: () => void; onReady?: () => void }) {
+export function SpeechSetupDialog({ onClose, onReady, before }: { onClose: () => void; onReady?: () => void; before?: { why: string; skip: () => void } }) {
   const { api, status, error, run } = useSpeechSetup();
   const phase = status?.phase;
   const busy = phase === 'downloading' || phase === 'checking';
   const startLabel = phase && START_LABEL[phase];
+  const goOn = useRef(onReady);
+  useEffect(() => {
+    goOn.current = onReady;
+  });
+  const waits = before !== undefined && phase === 'ready';
+  useEffect(() => {
+    if (waits) goOn.current?.();
+  }, [waits]);
   return (
     <Modal
       title="Set up speech recognition"
       onClose={onClose}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
-            {busy ? 'Keep working' : phase === 'ready' ? 'Close' : 'Not now'}
-          </Button>
+          {before ? (
+            busy || phase === 'ready' ? null : (
+              <Button variant="ghost" onClick={before.skip}>
+                Edit without it
+              </Button>
+            )
+          ) : (
+            <Button variant="ghost" onClick={onClose}>
+              {busy ? 'Keep working' : phase === 'ready' ? 'Close' : 'Not now'}
+            </Button>
+          )}
           {phase === 'paused' ? <Button onClick={() => run((speech) => speech.discard())}>Delete partial download</Button> : null}
           {busy ? <Button onClick={() => run((speech) => speech.cancel())}>Cancel</Button> : null}
           {phase === 'needs-runtime' ? (
@@ -66,6 +83,7 @@ export function SpeechSetupDialog({ onClose, onReady }: { onClose: () => void; o
         </>
       }
     >
+      {before ? <p>{before.why}</p> : null}
       {!api ? <Notice tone="info">Speech recognition is not part of this version.</Notice> : null}
       {api && !status && !error ? <Spinner label="Checking this computer" /> : null}
       {status ? (
