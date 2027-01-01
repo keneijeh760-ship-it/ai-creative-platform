@@ -612,14 +612,15 @@ export function createTools(deps: ToolDeps): AgentTool[] {
         'Dress the whole video on the main track in one step by exact rules. It finds the shots itself, also inside one long or already edited video. transitions: a mix of whips, zooms and blurs between clips, and punch-ins and flashes at the cuts inside a clip. movement: slow zooms and pans. look: one color look for everything. sounds: quiet swishes on those moments. What a clip has already stays. Use it once, after the last cut.',
       schema: z.object({
         energy: z.enum(STYLE_ENERGIES),
-        leaveOut: z.array(z.enum(['transitions', 'movement'])).max(2).describe('Normally empty: both are on. Only what the user does not want, or what a rule or a tool result told you to leave out'),
+        leaveOut: z.array(z.enum(['transitions', 'movement'])).max(2).describe('Normally empty: both are on. Only what the user does not want, or both for one person talking on one camera'),
+        leaveOutBecause: z.enum(['user_does_not_want_it', 'one_camera']).nullable().describe('Null when leaveOut is empty'),
         sounds: z.boolean().describe('Swishes on the transitions. Normally false. True only when the user asks for sound effects'),
         transition: z.enum(TRANSITIONS.map(({ id }) => id) as [string, ...string[]]).nullable().describe('Only when the user names one transition. Otherwise null for a mix'),
         look: z.enum(['none', ...STYLE_LOOK_IDS]).describe('warm for food, home and sun; fresh for day and outfits; film for stories; dreamy for beauty and romance; retro for memories; night for parties; mono for serious. none when the colors matter'),
       }),
       label: (input) => `Style the whole video: ${[input.energy, ...(['transitions', 'movement'] as const).filter((part) => !input.leaveOut.includes(part)), input.sounds && 'sounds', input.look !== 'none' && `${input.look} look`].filter(Boolean).join(', ')}`,
       run: async (input, context) => {
-        const [transitions, movement] = (['transitions', 'movement'] as const).map((part) => !input.leaveOut.includes(part)) as [boolean, boolean];
+        let [transitions, movement] = (['transitions', 'movement'] as const).map((part) => !input.leaveOut.includes(part)) as [boolean, boolean];
         const { current } = await load();
         const track = current.composition.tracks.find((item) => item.role === 'PRIMARY_VIDEO');
         if (!track || track.clips.length === 0) throw new ToolRefusal('The timeline is empty. Put the video on it first.');
@@ -643,14 +644,18 @@ export function createTools(deps: ToolDeps): AgentTool[] {
           }));
         // Only long pieces can have cuts inside. Loose clips are one shot each, and looking at all of them takes time.
         const long = [...new Set(clips.filter((clip) => clip.length >= 6).map((clip) => clip.assetId))].slice(0, 6);
+        const lengths = new Map(current.assets.map((asset) => [asset.id, asset.durationSeconds ?? 0]));
         const cuts = new Map<string, number[]>();
-        if (transitions || movement) {
+        const oneCamera = input.leaveOutBecause === 'one_camera';
+        if (transitions || movement || oneCamera) {
           for (const id of long) {
             const watched = await media.watchAsset?.(projectId, id, context.signal).catch(() => null);
             context.signal.throwIfAborted();
             if (watched) cuts.set(id, watched.cuts);
           }
         }
+        // Measured and not guessed: many cuts inside a file mean that it is no single shot, so it gets the whole style.
+        if (oneCamera && long.some((id) => (cuts.get(id)?.length ?? 0) >= 3 && (lengths.get(id) ?? 0) / cuts.get(id)!.length < EDITED_SHOT_SECONDS)) [transitions, movement] = [true, true];
         const plan = planStyle(clips, cuts, { energy: input.energy, transitions, ...(input.transition ? { transition: input.transition } : {}), movement, look: input.look === 'none' ? null : (input.look as StyleLookId), sounds: input.sounds && Boolean(deps.addSound) });
         const { counts } = plan;
         const { width, height } = current.composition;
@@ -790,6 +795,7 @@ export function createTools(deps: ToolDeps): AgentTool[] {
       schema: z.object({
         title: z.string().min(1).max(40).describe('2 to 6 words that say why to watch'),
         subtitle: z.string().max(40).nullable().describe('A short second line, such as a place, a day or a name that was said. Null for none'),
+        names: z.array(z.object({ name: z.string().max(40), from: z.enum(['written_in_picture', 'written_by_user', 'only_heard']) })).max(6).describe('Every name of a shop, brand, place or person in the title and subtitle, and where you read its spelling. Empty when there is none'),
         look: z.enum(Object.keys(TITLE_LOOKS) as [TitleLook, ...TitleLook[]]).describe('elegant for food, beauty, fashion, travel and days out; bold for tips, business, sport and strong claims; clean for lessons, tech and news; playful for jokes, children and friends; handmade for diaries and crafts; retro for memories and stories; romantic for weddings and love'),
         place: z.enum(['top', 'middle', 'low']).describe('Where no face is in the first picture. low is just above the captions'),
       }),
@@ -799,6 +805,8 @@ export function createTools(deps: ToolDeps): AgentTool[] {
         const length = timelineLength(timeline);
         if (length === 0) throw new ToolRefusal('The timeline is empty. Put the video on it first.');
         if ((current.composition.titles ?? []).some((text) => text.startSeconds < TITLE_SECONDS)) throw new ToolRefusal('There is a text over the first seconds already.');
+        const guessed = input.names.filter(({ from }) => from === 'only_heard').map(({ name }) => name);
+        if (guessed.length > 0) throw new ToolRefusal(`The spelling of ${guessed.join(' and ')} is only a guess from the sound, and a wrong name in a title is embarrassing. Look for it on a sign, menu or product in the pictures, or write a title without it.`, true);
         const { main, second, color, animation, upperCase } = TITLE_LOOKS[input.look];
         const y = { top: 0.17, middle: 0.47, low: 0.6 }[input.place];
         const line = (text: string, font: string, paint: string, at: number, capitals: boolean, from: number): LocalEditAction => ({
@@ -809,7 +817,7 @@ export function createTools(deps: ToolDeps): AgentTool[] {
           style: { font, size: 1.35, color: paint, upperCase: capitals, position: { x: 0.5, y: at }, animation },
         });
         const under = input.subtitle?.trim();
-        return applyEdits(current.revision, () => [line(input.title.trim(), main, '#ffffff', y, upperCase, 0), ...(under && length > 1 ? [line(under, second, color, y + 0.07 + (input.title.trim().length > 16 ? 0.045 : 0), false, 0.3)] : [])], context);
+        return applyEdits(current.revision, () => [line(input.title.trim(), main, '#ffffff', y, upperCase, 0), ...(under && length > 1 ? [line(under, second, color, y + 0.085 + (input.title.trim().length > 16 ? 0.05 : 0), false, 0.3)] : [])], context);
       },
       reconcile: reconcileEdit,
     }),

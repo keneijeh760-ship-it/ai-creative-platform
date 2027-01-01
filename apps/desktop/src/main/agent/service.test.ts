@@ -212,12 +212,12 @@ describe('agent service', () => {
   });
 
   it('puts a designed title over the opening, once, and says what an open request still lacks', async () => {
-    const title = { title: 'Is it worth it?', subtitle: 'an honest review', look: 'elegant', place: 'top' };
-    const app = await open({ 'give it a title': [begin, step('add_title', title), step('add_title', title), finish('Done')] });
+    const title = { title: 'Is it worth it?', subtitle: 'an honest review', look: 'elegant', place: 'top', names: [] };
+    const app = await open({ 'give it a title': [begin, step('add_title', { ...title, title: 'Bing Chilli', names: [{ name: 'Bing Chilli', from: 'only_heard' }] }), step('add_title', title), step('add_title', title), finish('Done')] });
     await app.start('give it a title');
     await app.answer('give it a title', 'once');
     const ended = await app.ended('give it a title');
-    assert.deepEqual(ended.steps.map(({ status }) => status), ['done', 'failed'], JSON.stringify(ended.steps));
+    assert.deepEqual(ended.steps.map(({ status }) => status), ['failed', 'done', 'failed'], JSON.stringify(ended.steps));
     const { composition } = await content.open(PROJECT);
     assert.deepEqual(composition.titles!.map(({ text, style }) => [text, style?.font, style?.animation]), [['Is it worth it?', 'bodoni', 'cinema'], ['an honest review', 'allura', 'cinema']]);
     assert.match(missingWords(composition), /no captions/);
@@ -308,7 +308,7 @@ describe('agent service', () => {
     assert.deepEqual(composition.titles!.map((item) => item.text), ['Weekly edit', 'with me']);
     assert.ok(composition.height > composition.width);
     const plain = (await content.setFrame(PROJECT, { baseRevision: (await content.open(PROJECT)).revision, shape: '16:9' })).composition;
-    const style = { energy: 'lively', leaveOut: [], transition: null, look: 'film', sounds: false };
+    const style = { energy: 'lively', leaveOut: [], leaveOutBecause: null, transition: null, look: 'film', sounds: false };
     const dressed = await open({ 'make it pop': [begin, step('add_style', style), finish('Done')] }, { media: { watchAsset: async () => null } as unknown as AgentServiceOptions['media'] });
     await dressed.start('make it pop');
     await dressed.answer('make it pop', 'once');
