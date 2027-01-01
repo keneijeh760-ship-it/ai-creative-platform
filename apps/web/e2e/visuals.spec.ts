@@ -12,7 +12,7 @@ test('filters, transitions, movement, effects and text look the same in the prev
   const tags = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-c:v', 'libx264', '-pix_fmt', 'yuv420p'];
   await Promise.all([
     ffmpeg('-f', 'lavfi', '-i', 'smptebars=size=1280x720:rate=30:duration=3', '-vf', 'scale=out_color_matrix=bt709', ...tags, join(dir, 'bars.mp4')),
-    ffmpeg('-f', 'lavfi', '-i', 'gradients=size=1280x720:rate=30:duration=3:speed=0.00001:seed=4', '-vf', 'scale=out_color_matrix=bt709', ...tags, join(dir, 'second.mp4')),
+    ffmpeg('-f', 'lavfi', '-i', 'gradients=size=1280x720:rate=30:duration=3:speed=0.00001:n=2:c0=0x9a6a3c:c1=0x2f6f8f:x0=0:y0=0:x1=1279:y1=719', '-vf', 'scale=out_color_matrix=bt709', ...tags, join(dir, 'second.mp4')),
   ]);
   await openEditor(page);
   await createProject(page, 'Visuals');
@@ -76,7 +76,7 @@ test('green screen, blurred background, an opened caption file and closing gaps'
   const dir = await workFolder();
   const tags = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-c:v', 'libx264', '-pix_fmt', 'yuv420p'];
   await Promise.all([
-    ffmpeg('-f', 'lavfi', '-i', 'gradients=size=406x720:rate=30:duration=3:speed=0.00001:seed=9', '-vf', 'scale=out_color_matrix=bt709', ...tags, join(dir, 'tall.mp4')),
+    ffmpeg('-f', 'lavfi', '-i', 'gradients=size=406x720:rate=30:duration=3:speed=0.00001:n=2:c0=0x9a6a3c:c1=0x2f6f8f:x0=0:y0=0:x1=405:y1=719', '-vf', 'scale=out_color_matrix=bt709', ...tags, join(dir, 'tall.mp4')),
     ffmpeg('-f', 'lavfi', '-i', 'color=c=0x1eb43c:size=1280x720:rate=30:duration=2', '-vf', 'drawbox=440:160:400:400:0xc89678:fill,scale=out_color_matrix=bt709', ...tags, join(dir, 'screen.mp4')),
     writeFile(join(dir, 'words.srt'), '1\r\n00:00:00,500 --> 00:00:01,500\r\nẸ káàárọ̀, ₦500 only\r\n'),
   ]);
