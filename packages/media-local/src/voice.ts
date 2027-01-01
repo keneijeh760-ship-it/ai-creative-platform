@@ -260,7 +260,7 @@ function compressed(pull: Pull, rate: number, lufs: number): Pull {
   let turned = 0;
   return async (count) => {
     const sound = await pull(count);
-    const out = sound.map((channel) => new Float32Array(count));
+    const out = sound.map(() => new Float32Array(count));
     for (let i = 0; i < count; i++) {
       let sum = 0;
       for (const channel of sound) sum += channel[i]! ** 2;

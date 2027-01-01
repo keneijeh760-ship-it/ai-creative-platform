@@ -1,3 +1,4 @@
+import { cpus } from 'node:os';
 import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { delimiter, join } from 'node:path';
@@ -70,6 +71,9 @@ export function audioContext(seconds: number): number {
   return Math.min(1500, Math.max(512, Math.ceil(seconds * 50) + 200));
 }
 
+/** Two thirds of the computer, so that the editor stays usable. Above 8 it gets no faster. */
+const THREADS = String(Math.min(8, Math.max(2, Math.floor((cpus().length * 2) / 3))));
+
 /** Without it whisper leaves these sounds out: of 135 in test speech it wrote none, and with it 110. */
 const FILLER_WORDS = 'Um, so, uh, I was, um, thinking, uh, you know. Er, hmm.';
 
@@ -91,7 +95,7 @@ export async function transcribe(absolutePath: string, workDir: string, opts: { 
     const out = join(dir, 'words');
     const request = opts.prompt ? ['--prompt', opts.prompt, '-ac', String(audioContext((await fs.stat(wav)).size / 32_000))] : ['--prompt', FILLER_WORDS, '--carry-initial-prompt', ...wordTimeOptions(found.model)];
     await new Promise<void>((resolve, reject) => {
-      const child = execFile(found.program, ['-m', found.model, '-f', wav, '-oj', '-of', out, '-ml', '1', '-np', '-pp', '-t', '4', ...request], { windowsHide: true, signal: opts.signal, maxBuffer: 16 * 1024 * 1024 }, (error) =>
+      const child = execFile(found.program, ['-m', found.model, '-f', wav, '-oj', '-of', out, '-ml', '1', '-np', '-pp', '-t', THREADS, ...request], { windowsHide: true, signal: opts.signal, maxBuffer: 16 * 1024 * 1024 }, (error) =>
         error ? reject(opts.signal?.aborted ? new Error('Cancelled') : new Error('The speech in this file could not be written down.')) : resolve(),
       );
       child.stderr?.on('data', (chunk: string | Buffer) => {

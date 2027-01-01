@@ -207,7 +207,7 @@ export type ClipColorEffects = z.infer<typeof ClipColorEffects>;
  * Names of filters, transitions, movements and picture effects are open text: a project made in a newer version still
  * opens, and a name this version does not know draws nothing. The names it knows are in `visual-effects.ts`.
  */
-const EffectName = z.string().min(1).max(40);
+export const EffectName = z.string().min(1).max(40);
 
 /** Heights at five places from black to white. */
 const ColorCurve = z.array(z.number().min(0).max(1)).length(5);
@@ -551,6 +551,8 @@ export const LocalTimelineEditAction = z.discriminatedUnion('type', [
       inPoint: RationalTime,
       outPoint: RationalTime,
       layout: ClipLayout,
+      /** Shows a video without its own sound. */
+      silent: z.boolean().optional(),
       crop: ClipCrop.optional(),
     })
     .strict(),
@@ -561,6 +563,7 @@ export const LocalTimelineEditAction = z.discriminatedUnion('type', [
       durationSeconds: z.number().min(0.1).max(3600),
       text: z.string().trim().min(1).max(300),
       style: TextStyle.optional(),
+      graphic: TextGraphic.optional(),
     })
     .strict(),
   z.object({ type: z.literal('RemoveText'), textId: z.uuid() }).strict(),

@@ -241,7 +241,7 @@ export const EFFECT_INSTRUCTIONS = [
   `Filter (strength 0 to 1 or null): ${ids(FILTERS)}.`,
   `Transition, on the clip that starts at the cut, 0.05 to 5 s: ${ids(TRANSITIONS)}.`,
   `Motion, for the whole clip: ${ids(MOTIONS)}.`,
-  `AddText: x and y are the middle of the text from 0 to 1, size 1 is normal and 2 a big title, color like #ffe14d. Fonts: ${ids(TEXT_FONTS)}. Animations: ${ids(TEXT_ANIMATIONS)}.`,
+  `AddText: x and y are the middle of the text from 0 to 1, size 1 is normal and 2 a big title, color like #ffe14d. Fonts: ${ids(TEXT_FONTS)}. For an elegant title (vlog, fashion, food, love) use italiana, bodoni or cormorant, with a second line in allura or delafield; for a loud one montserrat, anton or shoulders; for a story typewriter. Animations: ${ids(TEXT_ANIMATIONS)}. Calm videos suit cinema, dream, focus and grow; loud ones slam, punch, bounce and whip.`,
   'SetSpeed: 1 is normal, 0.5 slow motion, 2 twice as fast, 0.25 to 4. The clip gets longer or shorter and what follows on its track moves along, so later times change. Not for pictures.',
   'PictureOnTop puts media over the video as a smaller picture; x and y are its middle and scale 1 fills the frame.',
   `AddSound plays a sound of the app at a time: ${ids(SOUND_EFFECTS)}.`,

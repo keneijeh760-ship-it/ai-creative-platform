@@ -36,7 +36,7 @@ export const EDIT_RECIPES: readonly EditRecipe[] = [
     id: 'talking',
     when: 'one person speaking to the camera: advice, opinion, news, a story',
     steps: [
-      'Open on the claim or the payoff. Cut greetings, false starts and repeated takes; keep the best full take of each point.',
+      'Open on the claim, the payoff or the line that says what the viewer will get. Cut greetings, false starts and repeated takes; keep the best full take of each point.',
       'Short video: pauses of 0.1 to 0.2 s and something new in the picture every 1.3 to 2.5 s. Calm video: pauses of 0.3 to 0.5 s and a change every 4 to 6 s.',
       'Choose one main way to change the picture. If there are pictures or clips of what is said, show those: on the word that names them, for 1 to 3 s, above the head or beside the face. If not, punch in 1.1 to 1.25 on every second or third piece.',
       'Captions of 1 to 4 words, small, in one place under the face; 4 to 6 words for a calm video. Text only for names, numbers and key terms.',
@@ -57,10 +57,10 @@ export const EDIT_RECIPES: readonly EditRecipe[] = [
   },
   {
     id: 'voiceover',
-    when: 'a voice telling a story or explaining over many short clips, where the speaker is mostly not on screen',
+    when: 'a voice telling a story or explaining over many short clips, such as a week, a visit or a review, where the speaker is mostly not on screen',
     steps: [
       'The voice leads. Put a new clip where the subject of the sentence changes, about every 1.2 to 2 s.',
-      'For a story or a series, open with 5 to 7 pieces of 0.6 to 0.8 s from later in the video, with the title over them.',
+      'For a story or a series, open with 5 to 7 pieces of 0.6 to 0.8 s from later in the video, with the title over them. For a week or a day, the opening can be the whole video at high speed instead: 30 to 40 pieces of 2 to 4 frames in their order, for about 3.5 s under the first sentence, the title from the middle of it, and one white flash into the first real shot. make_recap builds all of that in one step.',
       'Captions of 1 to 4 words, plain white, one style and one place for the whole video. Color only a word that matters.',
       'Show proof, such as a screenshot, as a picture on top for 1 to 3 s with the clip still visible behind it.',
       'Plain phone clips are fine. No zoom on every clip.',
