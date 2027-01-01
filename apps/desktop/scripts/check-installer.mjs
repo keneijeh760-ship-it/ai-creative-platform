@@ -150,7 +150,10 @@ try {
   await save.click();
   await fileDialog(output);
   await dialog.getByText('Export complete.').waitFor();
-  await page.screenshot({ path: join(work, 'exported.png') });
+  // Windows stops drawing a window that is covered by another one, so a picture can fail. A click shows that the app still answers.
+  await page.screenshot({ path: join(work, 'exported.png'), timeout: 15_000 }).catch(() => step('No picture of the finished export'));
+  await dialog.getByRole('button', { name: /^(Close|Done)$/ }).first().click();
+  await dialog.waitFor({ state: 'detached' });
   const probe = JSON.parse(
     execFileSync(join(installDir, 'resources/ffmpeg/bin/ffprobe.exe'), ['-v', 'error', '-count_packets', '-show_entries', 'stream=codec_name,profile,width,height,r_frame_rate,nb_read_packets,duration:format=duration,size', '-of', 'json', output], { encoding: 'utf8' }),
   );

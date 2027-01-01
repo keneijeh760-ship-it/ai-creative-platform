@@ -1,5 +1,5 @@
-import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { defineConfig, type Plugin } from 'vite';
 import { type BuildKind, EDITOR_DOWNLOAD_MB, site } from './src/config';
@@ -24,6 +24,24 @@ function staticPages(kind: BuildKind): Plugin {
   };
 }
 
+/**
+ * What opening the editor downloads: the page, and the files that it and its scripts load at once, compressed. Music, fonts,
+ * models and their programs come only when someone uses them, so they do not count.
+ */
+function openingBytes(folder: string): number {
+  const page = readFileSync(join(folder, 'index.html'), 'utf8');
+  const files = new Set<string>();
+  const add = (path: string): void => {
+    if (files.has(path) || !existsSync(path)) return;
+    files.add(path);
+    if (!path.endsWith('.js')) return;
+    for (const [, next] of readFileSync(path, 'utf8').matchAll(/(?:^|[;}\s])(?:import|export)\s*(?:[\w$*{}\s,]+\s*from\s*)?["'](\.[^"']+)["']/g)) add(join(dirname(path), next!));
+  };
+  for (const [, address] of page.matchAll(/(?:src|href)="([^"]+)"/g)) add(join(folder, address!.replace(/^\.?\/(app\/)?/, '')));
+  if (![...files].some((path) => path.endsWith('.js'))) throw new Error('The page of the editor loads no script that could be measured.');
+  return [...files].reduce((sum, path) => sum + gzipSync(readFileSync(path)).length, gzipSync(page).length);
+}
+
 /** The site and the editor ship as one folder, so one free host and one address cover both. */
 function includeEditor(kind: BuildKind, folder: string): Plugin {
   return {
@@ -34,19 +52,7 @@ function includeEditor(kind: BuildKind, folder: string): Plugin {
       if (problems.length > 0) this.error(`The site is not ready to go live. Fix these in apps/site/src/config.ts:\n- ${problems.join('\n- ')}`);
       if (!existsSync(join(editor, 'index.html'))) this.error('Build the editor first: pnpm --filter @acp/web build');
       if (kind === 'live' && !existsSync(join(editor, 'speech'))) this.error('The speech model is missing. Run node apps/web/scripts/speech-files.mjs and build the editor again.');
-      const size = (folder: string): number =>
-        readdirSync(folder, { withFileTypes: true }).reduce((sum, entry) => {
-          const path = join(folder, entry.name);
-          // The speech model and its program are downloaded only when someone asks for captions from speech.
-          if (entry.name.startsWith('speech') || entry.name.startsWith('ort-wasm')) return sum;
-          if (entry.isDirectory()) return sum + size(path);
-          const file = readFileSync(path);
-          // Not part of opening the editor: the Firefox sound encoder loads during an export there, a caption font
-          // with the first caption, and a sound effect when it is chosen.
-          if (entry.name.includes('aac-encoder') || entry.name.endsWith('.ttf') || file.subarray(0, 60).includes('data:audio/')) return sum;
-          return sum + gzipSync(file).length;
-        }, 0);
-      const megabytes = size(editor) / 1e6;
+      const megabytes = openingBytes(editor) / 1e6;
       if (megabytes > EDITOR_DOWNLOAD_MB) this.error(`The editor is now ${megabytes.toFixed(2)} MB. Update EDITOR_DOWNLOAD_MB, which the site quotes.`);
     },
     closeBundle() {

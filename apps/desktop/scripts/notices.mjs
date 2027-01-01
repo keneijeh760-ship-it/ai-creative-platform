@@ -102,7 +102,7 @@ export function noticesText(files, ffmpegVersion) {
     RULE,
     '',
     'whisper.cpp b5130, MIT licence, Copyright (c) 2023-2026 The ggml authors, https://github.com/ggml-org/whisper.cpp',
-    'Whisper base model for English, MIT licence, Copyright (c) 2022 OpenAI, https://github.com/openai/whisper',
+    'Whisper small model for English, MIT licence, Copyright (c) 2022 OpenAI, https://github.com/openai/whisper',
     '',
     ...fonts,
     ...npm,
