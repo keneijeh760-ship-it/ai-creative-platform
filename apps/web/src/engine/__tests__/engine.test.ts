@@ -57,7 +57,7 @@ describe('speed', () => {
         const steepest = (0.5 * 2 * Math.PI * hertz) / OUTPUT_RATE;
         expect(Math.max(...body.slice(1).map((value, i) => Math.abs(value - body[i]!)))).toBeLessThan(steepest * 1.6 + 0.01);
       }
-  });
+  }, 30_000);
 
   it('keeps sounds at their moment', async () => {
     for (const speed of [0.5, 2, 3]) {

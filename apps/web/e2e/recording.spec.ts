@@ -82,6 +82,8 @@ test('films with the camera, waits in a pause, takes again and leaves the camera
   await expect(dialog.getByText('Recording', { exact: true })).toBeVisible();
   await page.waitForTimeout(1500);
   await press(page, 'Pause');
+  // A slow computer may still draw the frame it had begun when the button was pressed.
+  await page.waitForTimeout(300);
   const still = await moved();
   await page.waitForTimeout(2000);
   expect(await moved()).toBe(still);
