@@ -479,6 +479,7 @@ interface OpacityFiles {
   mask: string | null;
   /** Blur of transitions and of a changing focus, for every frame. */
   smear: string | null;
+  blurred: [number, number][];
   glitch: string | null;
   grain: string | null;
   /** One for each of `LIGHTS`. */
@@ -561,6 +562,14 @@ async function writeOpacityFiles(folder: string, prefix: string, input: number, 
   };
   const refocused = effectAmount(clip.videoEffects, 'focus_in') + effectAmount(clip.videoEffects, 'focus_out') > 0;
   const smeared = !clip.layout && Boolean(incoming?.smear || outgoing?.smear || refocused);
+  /** The first and last frame of each stretch with blur: FFmpeg needs as long for no blur as for a strong one. */
+  const blurred: [number, number][] = [];
+  for (let n = 0; smeared && n < frames; n++) {
+    if (!blurAt(n).some((sigma) => sigma >= 0.005)) continue;
+    const last = blurred.at(-1);
+    if (last && last[1] === n - 1) last[1] = n;
+    else blurred.push([n, n]);
+  }
   const glitch = clip.layout ? 0 : effectAmount(clip.videoEffects, 'glitch');
   const grain = clip.layout ? 0 : effectAmount(clip.videoEffects, 'grain');
   /** The first and last picture show everything, and stand for all frames outside the move. */
@@ -580,7 +589,8 @@ async function writeOpacityFiles(folder: string, prefix: string, input: number, 
       ? await keep(`${prefix}-hide${input}.cmd`, commands(frames, rate, (n) => hideSettings(clip.hide!, clip.assetId, clip.pictureSize!, `hide${input}x`, hideSecond(false, clip.inPointSeconds, secondsAt(n), clip.speed ?? 1))))
       : null,
     cards: { arrives: await cards(incoming, arrives?.frames, 'a'), leaves: await cards(outgoing, leaves?.frames, 'l') },
-    smear: smeared
+    blurred,
+    smear: blurred.length > 0
       ? await keep(`${prefix}-smear${input}.cmd`, commands(frames, rate, (n) => {
           const [x, y] = blurAt(n);
           return `gblur@smear${input} sigma ${x!.toFixed(2)}, gblur@smear${input} sigmaV ${y!.toFixed(2)}`;
@@ -878,7 +888,7 @@ function pictureChain(input: number, source: PlannedSource, window: FrameWindow,
 
   const { arrives, leaves } = source;
   // All colours at full size, or their blur would be twice as wide.
-  if (opacity.smear) steps.push('format=yuv444p', `sendcmd=f=${opacity.smear}`, `gblur@smear${input}=sigma=0:sigmaV=0:steps=3`);
+  if (opacity.smear) steps.push('format=yuv444p', `sendcmd=f=${opacity.smear}`, `gblur@smear${input}=sigma=0:sigmaV=0:steps=3:enable='${opacity.blurred.map(([first, last]) => `between(n,${first},${last})`).join('+')}'`);
   /** `first` is the frame here that the move starts on. */
   const rounded = (file: string | null, first: number) => {
     if (!file) return;
