@@ -19,7 +19,7 @@ import { LocalProjectStore } from '../local-projects';
 import { AgentFiles, FileLedgerStore, parseSettings } from './agent-files';
 import { FolderAccess } from './folder-access';
 import { AgentService, type AgentServiceOptions } from './service';
-import { missingWords } from './tools';
+import { missingWords, titleLayout } from './tools';
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
 const ASSET = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -220,6 +220,8 @@ describe('agent service', () => {
     assert.deepEqual(ended.steps.map(({ status }) => status), ['failed', 'done', 'failed'], JSON.stringify(ended.steps));
     const { composition } = await content.open(PROJECT);
     assert.deepEqual(composition.titles!.map(({ text, style }) => [text, style?.font, style?.animation]), [['Is it worth it?', 'bodoni', 'cinema'], ['an honest review', 'allura', 'cinema']]);
+    assert.deepEqual(['Is it?', 'Trying The New Ice Cream', 'The best ice cream in the whole town'].map((text) => titleLayout(text).lines), [1, 2, 3]);
+    assert.ok(titleLayout('Trying The New Ice Cream').under > titleLayout('Is it?').under + 0.03);
     assert.match(missingWords(composition), /no captions/);
     assert.doesNotMatch(missingWords(composition), /no title/);
     await content.undo(PROJECT);

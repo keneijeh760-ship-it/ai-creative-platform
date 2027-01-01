@@ -122,6 +122,20 @@ const size = (bytes: number): string => (bytes < 1024 ? `${bytes} bytes` : bytes
 const hashText = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
 
 const TITLE_SECONDS = 2.8;
+/** How big a title is and how far under its middle a second line goes, so that the two never touch. The widest title font fits about 12 capitals a line at size 1.35. */
+export function titleLayout(title: string): { size: number; lines: number; under: number } {
+  const size = title.length > 12 ? 1.1 : 1.35;
+  const fits = Math.floor(16.2 / size);
+  let lines = 1;
+  let used = 0;
+  for (const { length } of title.split(/\s+/)) {
+    if (used > 0 && used + 1 + length > fits) {
+      lines += 1;
+      used = length;
+    } else used += (used > 0 ? 1 : 0) + length;
+  }
+  return { size, lines, under: ((lines - 1) / 2) * 0.062 * size + 0.08 };
+}
 type TitleLook = 'elegant' | 'bold' | 'clean' | 'playful' | 'handmade' | 'retro' | 'romantic';
 /** Fonts that go together, and the movement that suits them. */
 const TITLE_LOOKS: Record<TitleLook, { main: string; second: string; color: string; animation: (typeof TEXT_ANIMATIONS)[number]['id']; upperCase: boolean }> = {
@@ -809,15 +823,16 @@ export function createTools(deps: ToolDeps): AgentTool[] {
         if (guessed.length > 0) throw new ToolRefusal(`The spelling of ${guessed.join(' and ')} is only a guess from the sound, and a wrong name in a title is embarrassing. Look for it on a sign, menu or product in the pictures, or write a title without it.`, true);
         const { main, second, color, animation, upperCase } = TITLE_LOOKS[input.look];
         const y = { top: 0.17, middle: 0.47, low: 0.6 }[input.place];
-        const line = (text: string, font: string, paint: string, at: number, capitals: boolean, from: number): LocalEditAction => ({
+        const { size: big, under: below } = titleLayout(input.title.trim());
+        const line = (text: string, font: string, paint: string, at: number, capitals: boolean, from: number, size: number): LocalEditAction => ({
           type: 'AddText',
           startSeconds: from,
           durationSeconds: Math.min(TITLE_SECONDS, length) - from,
           text,
-          style: { font, size: 1.35, color: paint, upperCase: capitals, position: { x: 0.5, y: at }, animation },
+          style: { font, size, color: paint, upperCase: capitals, position: { x: 0.5, y: at }, animation },
         });
         const under = input.subtitle?.trim();
-        return applyEdits(current.revision, () => [line(input.title.trim(), main, '#ffffff', y, upperCase, 0), ...(under && length > 1 ? [line(under, second, color, y + 0.085 + (input.title.trim().length > 16 ? 0.05 : 0), false, 0.3)] : [])], context);
+        return applyEdits(current.revision, () => [line(input.title.trim(), main, '#ffffff', y, upperCase, 0, big), ...(under && length > 1 ? [line(under, second, color, y + below, false, 0.3, 1.2)] : [])], context);
       },
       reconcile: reconcileEdit,
     }),
